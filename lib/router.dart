@@ -18,7 +18,7 @@ import 'screens/receive/receive_pilot_screen.dart';
 import 'screens/send/send_pilot_screen.dart';
 import 'screens/guide/guide_screen.dart';
 import 'screens/guide/guide_article_screen.dart';
-import 'theme/colors.dart';
+import 'theme/instrument.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
@@ -127,7 +127,7 @@ final router = GoRouter(
 /// Wrap screens in mobile constraint to match AppShell on web.
 Widget _mobileWrap(Widget child) {
   return ColoredBox(
-    color: SoquColors.void_,
+    color: Instrument.void0,
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 430),

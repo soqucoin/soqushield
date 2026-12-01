@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'colors.dart';
 import 'instrument.dart';
 
-/// SoquShield Material 3 theme — Arrival aesthetic.
+/// SoquShield Material 3 theme, on the Soqucoin identity's tokens (Instrument).
 /// Fonts: Archivo (display, titles, body), Martian Mono (data), both bundled.
-/// Atmosphere: misty grays, matte obsidian, glass surfaces.
+/// Material's own widgets (switches, progress, selection) take UI Copper, the
+/// one interactive accent the brand allows on protocol surfaces.
 class AppTheme {
   AppTheme._();
 
@@ -16,36 +16,40 @@ class AppTheme {
       // without an explicit family inherits it); Martian Mono (kMono) owns
       // every number; SF Pro (kLabel) keeps the tiny eyebrows crisp.
       fontFamily: 'Archivo',
-      scaffoldBackgroundColor: SoquColors.void_,
+      scaffoldBackgroundColor: Instrument.void0,
       colorScheme: const ColorScheme.dark(
-        primary: SoquColors.guardian,
-        onPrimary: SoquColors.void_,
-        secondary: SoquColors.system,
-        onSecondary: SoquColors.iso,
-        tertiary: SoquColors.admin,
-        error: SoquColors.threat,
-        surface: SoquColors.surface,
-        onSurface: SoquColors.textPrimary,
+        primary: Instrument.signal,
+        onPrimary: Instrument.onSignal,
+        secondary: Instrument.soq,
+        onSecondary: Instrument.onSignal,
+        tertiary: Instrument.leadEdge,
+        onTertiary: Instrument.onSignal,
+        error: Instrument.threat,
+        surface: Instrument.void2,
+        onSurface: Instrument.readout,
+        onSurfaceVariant: Instrument.label,
+        outline: Instrument.lineHi,
+        outlineVariant: Instrument.line,
       ),
       cardTheme: CardThemeData(
-        color: SoquColors.card,
+        color: Instrument.void2,
         elevation: 0,
-        shape: RoundedRectangleBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.zero,
-          side: BorderSide(color: SoquColors.fog.withValues(alpha: 0.3)),
+          side: BorderSide(color: Instrument.line),
         ),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: SoquColors.void_,
-        foregroundColor: SoquColors.textPrimary,
+        backgroundColor: Instrument.void0,
+        foregroundColor: Instrument.readout,
         elevation: 0,
         centerTitle: true,
         titleTextStyle: _displayFont.copyWith(fontSize: 18, letterSpacing: 3),
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
-        backgroundColor: SoquColors.surface,
-        selectedItemColor: SoquColors.ice,
-        unselectedItemColor: SoquColors.textSecondary,
+        backgroundColor: Instrument.void2,
+        selectedItemColor: Instrument.readout,
+        unselectedItemColor: Instrument.label,
         type: BottomNavigationBarType.fixed,
         elevation: 0,
         selectedLabelStyle: _dataFont.copyWith(fontSize: 10, letterSpacing: 1),
@@ -69,19 +73,19 @@ class AppTheme {
         // Body — Archivo: for descriptions, paragraphs
         bodyLarge: _bodyFont.copyWith(fontSize: 16),
         bodyMedium: _bodyFont.copyWith(fontSize: 14),
-        bodySmall: _bodyFont.copyWith(fontSize: 12, color: SoquColors.textSecondary),
+        bodySmall: _bodyFont.copyWith(fontSize: 12, color: Instrument.label),
         // Label — Martian Mono: for stats, data values
         labelLarge: _dataFont.copyWith(fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 0.8),
         labelMedium: _dataFont.copyWith(fontSize: 12, fontWeight: FontWeight.w400, letterSpacing: 0.5),
         labelSmall: _dataFont.copyWith(fontSize: 10, fontWeight: FontWeight.w400, letterSpacing: 1,
-            color: SoquColors.textSecondary),
+            color: Instrument.label),
       ),
       // foundry .btn-pour / .btn: primary = solid copper slab + iron-ink text;
       // secondary = transparent + seam-hi border + text-hi. Uppercase mono.
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: Instrument.signal,
-          foregroundColor: const Color(0xFF16100A),
+          foregroundColor: Instrument.onSignal,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
@@ -140,8 +144,8 @@ class AppTheme {
         hintStyle: const TextStyle(
             color: Instrument.faint, fontFamily: kMono, fontSize: 14),
       ),
-      dividerTheme: DividerThemeData(
-        color: SoquColors.fog.withValues(alpha: 0.3),
+      dividerTheme: const DividerThemeData(
+        color: Instrument.line,
         thickness: 0.5,
       ),
       // SnackBar text defaults to onInverseSurface, which this scheme leaves
@@ -166,28 +170,28 @@ class AppTheme {
   /// Archivo — display headlines, hero numbers
   static TextStyle get _displayFont => const TextStyle(
         fontFamily: kSans,
-        color: SoquColors.textPrimary,
+        color: Instrument.readout,
         fontWeight: FontWeight.w400,
       );
 
   /// Archivo — section titles, sub-headers (medium weight)
   static TextStyle get _titleFont => const TextStyle(
         fontFamily: kSans,
-        color: SoquColors.textPrimary,
+        color: Instrument.readout,
         fontWeight: FontWeight.w500,
       );
 
   /// Martian Mono — data values, stats, hashes
   static TextStyle get _dataFont => const TextStyle(
         fontFamily: kMono,
-        color: SoquColors.textPrimary,
+        color: Instrument.readout,
         fontWeight: FontWeight.w400,
       );
 
   /// Archivo — body text, descriptions
   static TextStyle get _bodyFont => const TextStyle(
         fontFamily: kSans,
-        color: SoquColors.textPrimary,
+        color: Instrument.readout,
         fontWeight: FontWeight.w400,
       );
 }
