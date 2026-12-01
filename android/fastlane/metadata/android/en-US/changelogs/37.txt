@@ -1,0 +1,1 @@
+This version replaces the SOQUPOOL card on the Network tab. That pool closed on 20 November 2026. The new POOLS card shows every pool that found a block in the last 1,440 blocks, with its share and its block count. The app also takes the new Soqucoin mark: on the app icon, on the opening screen and beside SOQ on Home, in the brand's colors.
