@@ -4,9 +4,10 @@
 // differs. Screens construct a painter per frame from their animation values.
 //
 // Every figure here carries real data at its call site. What remains:
-// NttButterflyPainter (Send's signing phase), the AssetGlyph marks, and
+// NttButterflyPainter (Send's signing phase) and
 // TxAnatomyPainter (the Send instrument's stat schematic). The mark and the
-// lattice of the onboarding screens are in point_scene.dart.
+// lattice of the onboarding screens are in point_scene.dart; the SOQ mark
+// on an asset row is soq_mark.dart.
 //
 // Copyright 2026 Soqucoin Labs Inc.
 
@@ -150,62 +151,6 @@ class NttButterflyPainter extends CustomPainter {
       old.accent != accent;
 }
 
-/// A small precise asset mark next to an asset row: a lattice node (SOQ,
-/// value in the lattice), echoing the figure vocabulary.
-enum AssetMark { node }
-
-class AssetGlyph extends StatelessWidget {
-  final AssetMark mark;
-  final Color color;
-  final double size;
-  const AssetGlyph(
-      {super.key, required this.mark, required this.color, this.size = 18});
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: size,
-        height: size,
-        child: CustomPaint(painter: _AssetMarkPainter(mark, color)),
-      );
-}
-
-class _AssetMarkPainter extends CustomPainter {
-  final AssetMark mark;
-  final Color color;
-  _AssetMarkPainter(this.mark, this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
-    final r = size.width * 0.40;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..strokeCap = StrokeCap.round
-      ..color = color.withValues(alpha: 0.85);
-    final fill = Paint()
-      ..style = PaintingStyle.fill
-      ..color = color;
-
-    switch (mark) {
-      case AssetMark.node:
-        // a lattice node: a rhombus outline + a lit centre dot
-        final path = Path()
-          ..moveTo(c.dx, c.dy - r)
-          ..lineTo(c.dx + r, c.dy)
-          ..lineTo(c.dx, c.dy + r)
-          ..lineTo(c.dx - r, c.dy)
-          ..close();
-        canvas.drawPath(path, stroke);
-        canvas.drawCircle(c, 1.6, fill);
-        break;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _AssetMarkPainter old) =>
-      old.mark != mark || old.color != color;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // TRANSACTION ANATOMY — the Send instrument, built to the merge-mining
 // diagram's construction rules (soqupool/redesign/index.html #pourStage):
@@ -227,7 +172,7 @@ class TxAnatomyPainter extends CustomPainter {
   final double breath;
   final double pulse;
   final int dir; // kept for the figure contract; the pour always runs L→R
-  final Color accent; // the flow colour: SOQ cyan / USDSOQ peg / private violet
+  final Color accent; // the flow colour (UI copper for SOQ)
 
   // The transaction, as display strings (the painter stays presentational).
   final String balanceValue; // '490.98'

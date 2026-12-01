@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'theme/app_theme.dart';
-import 'theme/colors.dart';
+import 'theme/instrument.dart';
 import 'router.dart';
 import 'providers/auth_provider.dart';
 import 'providers/display_prefs_provider.dart';
@@ -55,7 +55,7 @@ void main() {
       // Layer 2: Replace the red error screen with a graceful fallback
       ErrorWidget.builder = (FlutterErrorDetails details) {
         return Material(
-          color: SoquColors.void_,
+          color: Instrument.void0,
           child: Center(
             child: Padding(
               padding: const EdgeInsets.all(32),
@@ -64,14 +64,14 @@ void main() {
                 children: [
                   Icon(
                     Icons.shield_outlined,
-                    color: SoquColors.guardian.withValues(alpha: 0.5),
+                    color: Instrument.label,
                     size: 48,
                   ),
                   const SizedBox(height: 16),
                   const Text(
                     'Something went wrong',
                     style: TextStyle(
-                      color: SoquColors.ice,
+                      color: Instrument.readout,
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
                     ),
@@ -80,7 +80,7 @@ void main() {
                   Text(
                     'Your funds are safe. Try navigating back.',
                     style: TextStyle(
-                      color: SoquColors.textMuted,
+                      color: Instrument.label,
                       fontSize: 14,
                     ),
                   ),

@@ -39,25 +39,34 @@ class Instrument {
   // FOUNDRY_DESIGN_RATIONALE.md. A pool is a foundry; a wallet pours value.
   //   • Ground = iron, seams = welded hairlines, ZERO border-radius.
   //   • COPPER is the pour: live data + primary action ONLY, never decoration.
-  //   • The metals are the asset encoding: SOQ violet ("the new element"),
-  //     brass and silver reserved for the pool side.
   //   • Labels are MUTED slate (not accent-coloured) — copper stays scarce.
-  static const void0 = Color(0xFF0B0D10); // iron-950 — equipment, not a void
-  static const void2 = Color(0xFF141922); // iron-850 — raised panel
-  static const signal = Color(0xFFD96F32); // COPPER — the pour (live/action only)
+  //
+  // Brand (28 Nov 2026, the Forged Q-Spur identity, soqu.org/media-kit
+  // § 04): the chassis is the site's tokens (soqu-web/css/tokens.css), and
+  // the mark rides only the approved metals: Lattice Copper, Burnished
+  // Copper, Deep Obsidian and Crisp White. No violet, no neon, no glow.
+  static const void0 = Color(0xFF0B0D10); // Iron Ground — --paper
+  static const void2 = Color(0xFF10141A); // Iron 2 — --paper-2, raised panel
+  static const signal = Color(0xFFD96F32); // UI Copper — --accent (live/action only)
   static const signalDim = Color(0xFF8A4A26); // copper-dim (figure idle tone)
-  static const readout = Color(0xFFE9EDF2); // text-hi (data/values)
-  static const label = Color(0xFFAAB4C0); // text-mid (keys, labels)
+  static const onSignal = Color(0xFF1A0E06); // --accent-on, text on a copper slab
+  static const readout = Color(0xFFE9EDF2); // Ink — --ink (data/values)
+  static const label = Color(0xFFAAB4C0); // --muted (keys, labels)
   // text-lo (tertiary): the site's --muted-2, 6:1 on the ground, so the
   // small print under a heading reads without effort.
   static const faint = Color(0xFF8591A0);
-  static const line = Color(0xFF232C38); // seam hairline
+  static const line = Color(0xFF232A33); // seam hairline — --rule
   static const lineHi = Color(0xFF313D4C); // seam-hi — button borders, hover seams
-  static const leadEdge = Color(0xFFF0A36E); // copper-hot — a wavefront's crest
+  static const leadEdge = Color(0xFFF0A36E); // copper-hot — --accent-ink, a wavefront's crest
 
-  // The SOQ metal — a cold quantum-violet, foundry --soq ("the new element");
-  // the SOQ asset mark and the key nodes of the custody line ride it.
-  static const soq = Color(0xFF8E7CF0);
+  // The SOQ metal: the mark's Lattice Copper. The SOQ asset mark and the key
+  // node of the custody line ride it.
+  static const soq = Color(0xFFD47E4A);
+
+  // The mark's own metals, for drawing the Forged Q-Spur (soq_mark.dart).
+  static const markCopperHi = Color(0xFFEBA06C); // the gradient's lit end
+  static const markCopperLo = Color(0xFFA9552A); // the gradient's deep end
+  static const markWhite = Color(0xFFF5F6F8); // Crisp White, the S ribbon
 
   // Reject / failure — warm-cold red.
   static const threat = Color(0xFFD96A5B); // foundry --down (desaturated, encoding only)
@@ -105,6 +114,10 @@ const String kMono = 'MartianMono';
 /// app_theme so most Text inherits it; named here for explicit uses.
 const String kSans = 'Archivo';
 
+/// Wordmark typeface — Outfit SemiBold, the brand's lockup face, bundled as
+/// the one weight the wordmark uses. Nothing else is set in it.
+const String kWordmark = 'Outfit';
+
 
 /// Small-label typeface — the iOS system font (SF Pro). iOS hints its own font
 /// razor-sharp at any point size, where a bundled font (Plex Mono) aliases /
@@ -118,22 +131,22 @@ const String kLabel = '.SF Pro Text';
 // Instrument widgets — the proven, reusable parts of the first instrument pilot.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The wordmark, as the splash sets it: heavy, widely tracked capitals. The
-/// tracking trails the last letter, so the same space in front keeps the
-/// word on its axis.
+/// The wordmark, as the brand sets its lockups: Outfit SemiBold capitals
+/// tracked +0.16em (soqu.org/media-kit § 05). The tracking trails the last
+/// letter, so the same space in front keeps the word on its axis.
 class InstrumentWordmark extends StatelessWidget {
   final double size;
   const InstrumentWordmark({super.key, this.size = 19});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.only(left: size * 0.26),
+        padding: EdgeInsets.only(left: size * 0.16),
         child: Text('SOQUSHIELD',
             style: TextStyle(
                 color: Instrument.readout,
                 fontSize: size,
-                fontFamily: kSans,
-                fontWeight: FontWeight.w700,
-                letterSpacing: size * 0.26)),
+                fontFamily: kWordmark,
+                fontWeight: FontWeight.w600,
+                letterSpacing: size * 0.16)),
       );
 }
 

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.7.0+36
+version: 2.8.0+37
 environment:
   sdk: ^3.11.0
 
@@ -75,8 +75,14 @@ flutter_launcher_icons:
   android: true
   ios: true
   image_path: "assets/images/soqucoin-LOGO 1024.png"
-  adaptive_icon_background: "#0a1628"
-  adaptive_icon_foreground: "assets/images/soqucoin-LOGO 1024.png"
+  # The adaptive layers are the brand's Forged Q-Spur mark
+  # (soqucoin-sites soqu-web/images/brand) at half the canvas, which puts the
+  # spur's tip 32dp from the centre, inside the 33dp safe circle. The inset is
+  # in the image, so the XML adds none. Deep Obsidian is the badge ground.
+  adaptive_icon_background: "#0D0F12"
+  adaptive_icon_foreground: "store-assets/brand/adaptive-foreground.png"
+  adaptive_icon_foreground_inset: 0
+  adaptive_icon_monochrome: "store-assets/brand/adaptive-monochrome.png"
   remove_alpha_ios: true
 
 # For information on the generic Dart part of this file, see the
@@ -105,6 +111,13 @@ flutter:
           weight: 600
         - asset: assets/fonts/Archivo-700.ttf
           weight: 700
+    # Outfit SemiBold: the brand's wordmark face (soqu.org/media-kit § 05),
+    # converted from the site's own soqu-web/fonts/outfit-semibold-latin.woff2.
+    # Licence: assets/fonts/OFL.txt.
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-600.ttf
+          weight: 600
     - family: MartianMono
       fonts:
         - asset: assets/fonts/MartianMono-400.ttf

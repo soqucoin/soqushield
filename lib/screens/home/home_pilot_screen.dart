@@ -25,9 +25,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../theme/instrument.dart';
-import '../../theme/figures.dart';
 import '../../theme/fmt.dart';
 import '../../theme/motion.dart';
+import '../../theme/soq_mark.dart';
 import '../../models/wallet_keys.dart';
 import '../../providers/display_prefs_provider.dart';
 import '../../providers/price_provider.dart';
@@ -457,8 +457,7 @@ class _HomePilotScreenState extends ConsumerState<HomePilotScreen>
           Text('ASSETS', style: Instrument.eyebrow(size: 10)),
           const SizedBox(height: 8),
           _AssetRow(
-            mark: AssetMark.node,
-            markColor: Instrument.soq,
+            mark: const SoqMark(),
             name: wallet.network.ticker,
             balance: n(wallet.displayBalance, 2),
             subValue: assetFiat,
@@ -583,8 +582,7 @@ class _HomePilotScreenState extends ConsumerState<HomePilotScreen>
 
 // ── austere asset row ──
 class _AssetRow extends StatelessWidget {
-  final AssetMark mark;
-  final Color markColor;
+  final Widget mark;
   final String name;
   final String balance;
 
@@ -594,7 +592,6 @@ class _AssetRow extends StatelessWidget {
   final VoidCallback? onTap;
   const _AssetRow({
     required this.mark,
-    required this.markColor,
     required this.name,
     required this.balance,
     this.subValue,
@@ -610,7 +607,7 @@ class _AssetRow extends StatelessWidget {
             children: [
               SizedBox(
                 width: 20,
-                child: Center(child: AssetGlyph(mark: mark, color: markColor)),
+                child: Center(child: mark),
               ),
               const SizedBox(width: 8),
               Text(name,
@@ -660,7 +657,7 @@ class _AssetRow extends StatelessWidget {
 //
 //   • LIVE: the run is copper at full weight, breathing slowly at rest — you
 //     are connected, value can pour. SYNCING/OFFLINE: a dashed slate run.
-//   • the key-node and chain-node are SOQ violet (the key's metal).
+//   • the key-node and chain-node are the SOQ metal, Lattice Copper.
 //   • motion = one billet travelling the run (in = chain→key on settle,
 //     out = key→chain), leadEdge crest + copper halo.
 //
@@ -783,7 +780,7 @@ class CustodyLinePainter extends CustomPainter {
         font: kLabel, ls: 7.5 * 0.10);
     sig.paint(canvas, Offset(gateX - sig.width / 2, cy + gr + 6));
 
-    // ── the nodes — SOQ violet: a key-diamond and a chain-dot ──
+    // ── the nodes — the SOQ metal: a key-diamond and a chain-dot ──
     final node = Paint()..color = Instrument.soq;
     canvas.drawPath(dia(lineX0, 3.4), node);
     canvas.drawCircle(Offset(lineX1, cy), 3.0, node);
@@ -798,7 +795,8 @@ class CustodyLinePainter extends CustomPainter {
       // The gate flashes as the bead crosses it.
       final atGate = math.exp(-(bx - gateX).abs() / 16);
       paintGlowDot(canvas, Offset(gateX, cy), 11, 0.85 * atGate * fade);
-      // The node the bead left flares: violet at the key, copper at the chain.
+      // The node the bead left flares: mark copper at the key, UI copper at
+      // the chain.
       final left = decay(pulse * 1.2, 0.35);
       if (dir > 0) {
         paintGlowDot(canvas, Offset(lineX0, cy), 8, 0.8 * left,

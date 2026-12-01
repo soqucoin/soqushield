@@ -244,6 +244,11 @@ void main() {
     // row starts below the fold and the lazy list has not built it yet.
     await t.scrollUntilVisible(find.text('Mainnet'), 300,
         scrollable: find.byType(Scrollable).first);
+    // scrollUntilVisible stops as soon as the row is in the viewport, which
+    // on a tall screen (a Pixel 9 Pro) is the bottom edge, under the shell's
+    // overlay: bring the row to the top of the list before the tap.
+    await t.ensureVisible(find.text('Mainnet').first);
+    await pumpFor(t, const Duration(milliseconds: 500));
     await t.tap(find.text('Mainnet').first);
     await pumpFor(t, const Duration(milliseconds: 600));
     await tapText(t, 'Stagenet', last: true);
@@ -319,6 +324,7 @@ void main() {
     // The settings list builds lazily: scroll until the row exists.
     await t.scrollUntilVisible(find.text('Wipe wallet'), 300,
         scrollable: find.byType(Scrollable).first);
+    await t.ensureVisible(find.text('Wipe wallet').first); // as for Mainnet
     await pumpFor(t, const Duration(milliseconds: 500));
     await tapText(t, 'Wipe wallet');
     await until(t, find.text('WIPE WALLET'));
