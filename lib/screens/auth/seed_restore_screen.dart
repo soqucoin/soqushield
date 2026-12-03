@@ -6,6 +6,9 @@
 //
 // Copyright 2026 Soqucoin Labs Inc.
 
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,8 +17,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../providers/wallet_provider.dart';
+import '../../services/backup_service.dart';
 import '../../services/key_service.dart';
 import '../../services/screen_capture.dart';
+import '../../services/secure_storage_service.dart';
 import '../../theme/instrument.dart';
 import '../../widgets/seed_word_grid.dart';
 
@@ -103,10 +108,21 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
                     size: 22,
                   ),
                   const SizedBox(height: 12),
-                  InstrumentActionChip(
-                    label: 'Paste from clipboard',
-                    icon: Icons.content_paste_rounded,
-                    onTap: _pasteAll,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      InstrumentActionChip(
+                        label: 'Paste from clipboard',
+                        icon: Icons.content_paste_rounded,
+                        onTap: _pasteAll,
+                      ),
+                      InstrumentActionChip(
+                        label: 'Open encrypted backup',
+                        icon: Icons.folder_open_rounded,
+                        onTap: _openBackupFile,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -192,25 +208,174 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
         ),
       );
 
+  /// The prefix the export puts before the backup, base64, on the clipboard
+  /// when the share sheet is unavailable (settings_pilot_screen.dart).
+  static const _clipboardBackupPrefix = 'soqbackup:';
+
   Future<void> _pasteAll() async {
     try {
       final data = await Clipboard.getData('text/plain');
       if (data?.text == null) return;
 
-      final words = data!.text!.trim().split(RegExp(r'\s+'));
+      final text = data!.text!.trim();
+      if (text.startsWith(_clipboardBackupPrefix)) {
+        // The export's clipboard form of the encrypted backup.
+        final Uint8List bytes;
+        try {
+          bytes = base64Decode(text.substring(_clipboardBackupPrefix.length));
+        } on FormatException {
+          setState(() => _error = 'The clipboard holds a damaged backup');
+          return;
+        }
+        await _fillFromBackup(bytes);
+        return;
+      }
+
+      final words = text.split(RegExp(r'\s+'));
       if (words.length != 24) {
         setState(() => _error = 'Clipboard must contain exactly 24 words');
         return;
       }
 
-      for (var i = 0; i < 24; i++) {
-        _controllers[i].text = words[i].toLowerCase();
-      }
-      setState(() => _error = null);
-      if (!kIsWeb) HapticFeedback.mediumImpact();
+      _fillWords(words);
     } catch (e) {
       setState(() => _error = 'Unable to read clipboard');
     }
+  }
+
+  /// The encrypted backup Settings writes (`.soqbackup`), picked from the
+  /// device's files. Its phrase goes into the word cells for the same
+  /// restore as a typed phrase: the words are checked and shown before
+  /// anything is stored, and nothing is stored on a device that holds a
+  /// wallet.
+  Future<void> _openBackupFile() async {
+    final FilePickerResult? picked;
+    try {
+      picked = await FilePicker.pickFiles(withData: true);
+    } catch (e) {
+      setState(() => _error = 'Unable to open the file picker');
+      return;
+    }
+    final bytes = picked?.files.single.bytes;
+    if (bytes == null) return; // nothing picked
+    await _fillFromBackup(bytes);
+  }
+
+  /// Asks for the backup's password, opens [bytes] with it, and puts the
+  /// phrase in the word cells. The file is read by BackupService.importBackup,
+  /// the one reader of the format the export writes.
+  Future<void> _fillFromBackup(Uint8List bytes) async {
+    final password = await _askBackupPassword();
+    if (password == null || password.isEmpty) return;
+    setState(() => _error = null);
+    try {
+      final mnemonic = await BackupService(SecureStorageService())
+          .importBackup(bytes, password);
+      final words = mnemonic.trim().split(RegExp(r'\s+'));
+      if (words.length != 24) {
+        setState(() => _error = 'The backup does not hold a 24-word phrase');
+        return;
+      }
+      _fillWords(words);
+    } on BackupException catch (e) {
+      setState(() => _error = e.message);
+    } catch (e) {
+      setState(() => _error = 'Unable to read the backup');
+    }
+  }
+
+  void _fillWords(List<String> words) {
+    for (var i = 0; i < 24; i++) {
+      _controllers[i].text = words[i].toLowerCase();
+    }
+    setState(() => _error = null);
+    if (!kIsWeb) HapticFeedback.mediumImpact();
+  }
+
+  /// The password the backup was encrypted with. Null when dismissed.
+  Future<String?> _askBackupPassword() {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Instrument.void2,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.zero,
+            side: BorderSide(color: Instrument.line.withValues(alpha: 0.6))),
+        title: const Text('Encrypted backup',
+            style: TextStyle(
+                color: Instrument.readout,
+                fontSize: 16,
+                fontWeight: FontWeight.w500)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Enter the password the backup was made with.',
+                style: TextStyle(
+                    color: Instrument.faint, fontSize: 12, height: 1.5)),
+            const SizedBox(height: 16),
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              cursorColor: Instrument.signal,
+              style: const TextStyle(color: Instrument.readout, fontSize: 14),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+              decoration: InputDecoration(
+                hintText: 'Password',
+                hintStyle: TextStyle(color: Instrument.faint, fontSize: 13),
+                filled: true,
+                fillColor: Instrument.void0,
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.zero,
+                    borderSide: BorderSide(
+                        color: Instrument.line.withValues(alpha: 0.5))),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.zero,
+                    borderSide: BorderSide(
+                        color: Instrument.line.withValues(alpha: 0.5))),
+                focusedBorder: const OutlineInputBorder(
+                    borderRadius: BorderRadius.zero,
+                    borderSide: BorderSide(color: Instrument.signal)),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(
+                shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.zero)),
+            child: const Text('CANCEL',
+                style: TextStyle(
+                    color: Instrument.label,
+                    fontSize: 11,
+                    fontFamily: kMono,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 11 * 0.1)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            style: TextButton.styleFrom(
+                shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.zero)),
+            child: const Text('OPEN',
+                style: TextStyle(
+                    color: Instrument.signal,
+                    fontSize: 11,
+                    fontFamily: kMono,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 11 * 0.1)),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _restore() async {
