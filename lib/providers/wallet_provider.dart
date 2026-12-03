@@ -14,6 +14,7 @@ import '../services/utxo_service.dart';
 import '../services/tx_builder.dart';
 import '../services/tx_parser.dart';
 import '../services/tx_history_service.dart';
+import '../services/wallet_presence.dart';
 import 'auth_provider.dart';
 import 'session_provider.dart';
 
@@ -42,6 +43,12 @@ class WalletTransaction {
     this.confirmations = 0,
   });
 }
+
+/// What [WalletState.error] carries when the device holds a wallet and the
+/// secure store did not open at this launch: nothing is offered in its
+/// place, and the next launch opens the store again.
+const String kWalletStoreUnreadable =
+    'The wallet on this device could not be opened. Restart the app.';
 
 /// Full wallet state — real keys, real balance, real address.
 class WalletState {
@@ -311,10 +318,27 @@ class WalletNotifier extends Notifier<WalletState> {
 
       final hasWallet = await _storageService.hasWallet();
       if (!hasWallet) {
+        // ⛔ "No wallet" from the store is not the last word: when the
+        // encrypted store does not open, the Android plugin answers from an
+        // empty plain file and throws nothing. The mark outside the store
+        // says whether a wallet is here; if so this launch holds, with no
+        // onboarding, and the next launch opens the store again.
+        if (await WalletPresence.marked()) {
+          debugPrint('BOOT[1/5] A wallet is on this device and the store '
+              'did not open');
+          state = const WalletState(
+            isLoading: false,
+            error: kWalletStoreUnreadable,
+          );
+          return;
+        }
         debugPrint('BOOT[1/5] No wallet found — showing onboarding');
         state = const WalletState(isLoading: false);
         return;
       }
+      // A wallet found in the store carries the mark from here on, so an
+      // install from before the mark is covered at its next launch.
+      await WalletPresence.mark();
 
       // Read stored mnemonic and re-derive keys
       final mnemonic = await _storageService.readMnemonic();
@@ -435,6 +459,7 @@ class WalletNotifier extends Notifier<WalletState> {
         keys: keys,
         network: state.network,
       );
+      await WalletPresence.mark();
       // A wallet created on this build is a decided install: the one-time
       // move to Mainnet never applies to it, whatever network it picks later.
       await _storageService.markMainnetSwitch(moved: false);
@@ -776,6 +801,7 @@ class WalletNotifier extends Notifier<WalletState> {
         keys: keys,
         network: state.network,
       );
+      await WalletPresence.mark();
       await _storageService.confirmBackup();
       // A restored wallet is a decided install too (see createWallet).
       await _storageService.markMainnetSwitch(moved: false);
@@ -1424,6 +1450,7 @@ class WalletNotifier extends Notifier<WalletState> {
     await _utxoService.clearAll();
     await _utxoService.clearWallets(await _registeredWalletIds());
     await _storageService.wipeWallet(); // SS-10: deleteAll() also clears the XMSS vault seed
+    await WalletPresence.clear();
     await TxHistoryService.clear(); // F14
     await _wipeResidualPrefsData(); // SS-10: clear residual SharedPreferences data
     state = const WalletState();

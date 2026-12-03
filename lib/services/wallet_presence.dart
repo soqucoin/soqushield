@@ -1,0 +1,56 @@
+// Whether this device holds a wallet, kept outside the secure store.
+//
+// Copyright 2026 Soqucoin Labs Inc.
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// A mark, in the plain preferences file, that this device holds a wallet.
+///
+/// ⛔ WHY A SECOND RECORD. On Android the secure store is
+/// EncryptedSharedPreferences, and when it fails to open at a launch the
+/// plugin (flutter_secure_storage 9.2.4, `ensureInitialized`) logs the
+/// error, answers every read from its older plain file, and stays on it
+/// for the life of the process: a read returns null and nothing is thrown.
+/// The app then saw "no wallet", offered onboarding to a wallet-holder, and
+/// a wallet created there was copied over the stored phrase at the next
+/// launch, when the store opened and the plugin migrated the older file
+/// into it. This mark lives in a different file, so it is readable when
+/// the store is not, and it carries no secret: only that a wallet is here.
+class WalletPresence {
+  WalletPresence._();
+
+  static const key = 'soqshield_wallet_on_device';
+
+  /// Record that a wallet is stored on this device. Best effort: the wallet
+  /// is stored whether or not the mark lands.
+  static Future<void> mark() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(key, true);
+    } catch (e) {
+      debugPrint('WalletPresence: mark not written: $e');
+    }
+  }
+
+  /// Remove the mark, on a wipe.
+  static Future<void> clear() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(key);
+    } catch (e) {
+      debugPrint('WalletPresence: mark not cleared: $e');
+    }
+  }
+
+  /// Whether the mark is set. False when the preferences cannot be read.
+  static Future<bool> marked() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(key) == true;
+    } catch (e) {
+      debugPrint('WalletPresence: mark not read: $e');
+      return false;
+    }
+  }
+}
