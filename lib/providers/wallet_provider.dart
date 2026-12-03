@@ -437,14 +437,21 @@ class WalletNotifier extends Notifier<WalletState> {
   ///
   /// For a device with no wallet: on one that holds a wallet nothing is
   /// written and the state reports [kWalletAlreadyOnDevice].
-  Future<void> createWallet(String accountName) async {
-    if (await _deviceHoldsWallet()) {
-      state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
-      return;
-    }
+  Future<void> createWallet(String accountName) =>
+      // One at a time with every other wallet operation, and with a restore:
+      // two onboarding writes in flight at once could each find no wallet
+      // and then store over each other. The check runs inside the queue.
+      _walletOp(() => _createLocked(accountName));
+
+  Future<void> _createLocked(String accountName) async {
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
+      if (await _deviceHoldsWallet()) {
+        state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+        return;
+      }
+
       // Generate mnemonic
       final seed = _keyService.generateMnemonic();
 
@@ -756,14 +763,19 @@ class WalletNotifier extends Notifier<WalletState> {
   ///
   /// For a device with no wallet: on one that holds a wallet nothing is
   /// written and the state reports [kWalletAlreadyOnDevice].
-  Future<void> restoreFromMnemonic(String mnemonic) async {
-    if (await _deviceHoldsWallet()) {
-      state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
-      return;
-    }
+  Future<void> restoreFromMnemonic(String mnemonic) =>
+      // Queued with every other wallet operation, as createWallet is.
+      _walletOp(() => _restoreLocked(mnemonic));
+
+  Future<void> _restoreLocked(String mnemonic) async {
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
+      if (await _deviceHoldsWallet()) {
+        state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+        return;
+      }
+
       final seed = SeedPhrase(
         words: mnemonic.split(' '),
         backupConfirmed: true, // User already has the phrase
