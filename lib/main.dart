@@ -132,16 +132,20 @@ class _SoquShieldAppState extends ConsumerState<SoquShieldApp>
     // the app is. Only a lock of an unlocked wallet navigates: at launch the
     // splash routes the first state itself.
     ref.listenManual<AsyncValue<AuthStatus>>(authProvider, (previous, next) {
+      // The router guards every route by this: a locked wallet opens nothing
+      // but the lock screen, whatever route the platform names.
+      routeAuth.value = next.asData?.value;
       if (next.asData?.value == AuthStatus.locked &&
           previous?.asData?.value == AuthStatus.authenticated) {
         router.go('/lock');
       }
-    });
+    }, fireImmediately: true);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    routeAuth.value = null;
     super.dispose();
   }
 
