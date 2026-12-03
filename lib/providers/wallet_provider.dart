@@ -1233,17 +1233,39 @@ class WalletNotifier extends Notifier<WalletState> {
   /// after a send and a pull to refresh all come through here, and the sync
   /// awaits the indexer for every unknown transaction. Two syncs in flight
   /// each decided what was new at their start, each found the same deposit
-  /// unknown, and each listed it: every receive showed twice. A sync that
-  /// finds one running leaves the work to it; the next poll catches up.
-  bool _historySyncing = false;
+  /// unknown, and each listed it: every receive showed twice. A caller that
+  /// finds one running joins it, so a refresh awaited for a spinner ends
+  /// when the sync does, not before. A sync retired by a wallet or network
+  /// switch is no longer the running one: it writes nothing past its
+  /// generation, and the replacement wallet's history does not wait on its
+  /// fetches.
+  Future<void>? _historySync;
+  int _historySyncGeneration = -1;
 
   Future<void> _syncTransactionHistory(
     int tipHeight,
     List<Utxo> currentUtxos,
     int generation,
+  ) {
+    final running = _historySync;
+    if (running != null && _historySyncGeneration == generation) {
+      return running;
+    }
+    late final Future<void> sync;
+    sync = _runHistorySync(tipHeight, currentUtxos, generation)
+        .whenComplete(() {
+      if (identical(_historySync, sync)) _historySync = null;
+    });
+    _historySync = sync;
+    _historySyncGeneration = generation;
+    return sync;
+  }
+
+  Future<void> _runHistorySync(
+    int tipHeight,
+    List<Utxo> currentUtxos,
+    int generation,
   ) async {
-    if (_historySyncing) return;
-    _historySyncing = true;
     try {
       if (state.address.isEmpty) return;
 
@@ -1300,13 +1322,23 @@ class WalletNotifier extends Notifier<WalletState> {
       DateTime estimateBlockTime(int confs) => DateTime.now()
           .subtract(Duration(minutes: confs > 0 ? confs : 0));
 
-      final newTxs = <WalletTransaction>[];
       // A transaction the indexer lists twice (its mempool entry beside its
-      // confirmed one, as it confirms) is one transaction.
-      final seen = <String>{};
+      // confirmed one, as it confirms) is one transaction, at the height
+      // that confirms it.
+      final listed = <String, TxHistoryEntry>{};
       for (final entry in chainHistory) {
-        if (knownTxids.contains(entry.txid) || !seen.add(entry.txid)) continue;
-        final confs = entry.height > 0 ? tipHeight - entry.height + 1 : 0;
+        final before = listed[entry.txid];
+        if (before == null || entry.height > before.height) {
+          listed[entry.txid] = entry;
+        }
+      }
+      int confirmationsOf(TxHistoryEntry entry) =>
+          entry.height > 0 ? tipHeight - entry.height + 1 : 0;
+
+      final newTxs = <WalletTransaction>[];
+      for (final entry in listed.values) {
+        if (knownTxids.contains(entry.txid)) continue;
+        final confs = confirmationsOf(entry);
 
         final tx = await parsedTx(entry.txid);
         if (tx == null) {
@@ -1372,14 +1404,34 @@ class WalletNotifier extends Notifier<WalletState> {
       // belong to the old network and must not reach the new partition.
       if (generation != _refreshGeneration) return;
 
+      // The rows already listed follow the chain: a row discovered from the
+      // mempool, at no confirmations, takes its confirmations from the
+      // height the indexer now lists it at. Nothing else of a row changes.
+      var confirmed = 0;
+      final current = state.recentTransactions.map((t) {
+        final entry = listed[t.txid];
+        if (entry == null || entry.height <= 0) return t;
+        final confs = confirmationsOf(entry);
+        if (confs == t.confirmations) return t;
+        confirmed++;
+        return WalletTransaction(
+          txid: t.txid,
+          type: t.type,
+          amount: t.amount,
+          timestamp: t.timestamp,
+          confirmations: confs,
+        );
+      }).toList();
+
       // Idempotent by id, against the state as it is NOW: a row that landed
       // while the fetches above awaited (a send recorded at broadcast, an
       // earlier sync) is not listed again.
-      final present = state.recentTransactions.map((t) => t.txid).toSet();
+      final present = current.map((t) => t.txid).toSet();
       final fresh = newTxs.where((t) => present.add(t.txid)).toList();
-      if (fresh.isNotEmpty) {
-        debugPrint('HISTORY: Discovered ${fresh.length} new incoming TX(s)');
-        final merged = [...fresh, ...state.recentTransactions]
+      if (fresh.isNotEmpty || confirmed > 0) {
+        debugPrint('HISTORY: Discovered ${fresh.length} new incoming TX(s), '
+            '$confirmed confirmed');
+        final merged = [...fresh, ...current]
           ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
         // Cap at 100 entries
         final capped = merged.length > 100 ? merged.sublist(0, 100) : merged;
@@ -1390,8 +1442,6 @@ class WalletNotifier extends Notifier<WalletState> {
       }
     } catch (e) {
       debugPrint('HISTORY: Sync failed (non-fatal): $e');
-    } finally {
-      _historySyncing = false;
     }
   }
 

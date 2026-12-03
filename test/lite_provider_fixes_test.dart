@@ -148,9 +148,11 @@ void main() {
     Completer<void>? holdMainnetBalance,
     List<Map<String, dynamic>> mainnetUtxos = const [],
     List<Map<String, dynamic>> mainnetHistory = const [],
+    Completer<void>? holdMainnetHistory,
     List<Uri>? requests,
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
+    var historyHeldOnce = false;
     Map<String, dynamic> soq(double v) => {
           'soq': {
             'confirmed': (v * 100000000).round(),
@@ -172,6 +174,12 @@ void main() {
       if (p == '/api/v2/utxos/$mainnetAddress') return ok({'utxos': mainnetUtxos});
       if (p.startsWith('/api/v2/utxos/')) return ok({'utxos': []});
       if (p == '/api/v2/history/$mainnetAddress') {
+        // Only the FIRST history request waits: the sync it holds is the
+        // one a later sync must neither join across a switch nor wait on.
+        if (holdMainnetHistory != null && !historyHeldOnce) {
+          historyHeldOnce = true;
+          await holdMainnetHistory.future;
+        }
         return ok({'transactions': mainnetHistory});
       }
       if (p.startsWith('/api/v2/history/')) return ok({'transactions': []});
@@ -335,6 +343,89 @@ void main() {
       await _settle();
 
       expect(rows(), hasLength(1));
+    });
+
+    test('4e. a mempool entry listed before its confirmed twin takes the '
+        'confirmed height', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      await bootWith(client(
+        mainnetUtxos: [deposit],
+        mainnetHistory: [
+          {'txid': txid, 'height': 0, 'confirmed': false},
+          listed,
+        ],
+      ));
+
+      expect(rows().single.confirmations, 777 - 700 + 1,
+          reason: 'the tip is 777 and the deposit confirmed at 700');
+    });
+
+    test('4f. a row discovered from the mempool takes its confirmations '
+        'from the height it is listed at later', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final history = <Map<String, dynamic>>[
+        {'txid': txid, 'height': 0, 'confirmed': false},
+      ];
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: history));
+      expect(rows().single.confirmations, 0);
+
+      history[0] = listed;
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(rows(), hasLength(1));
+      expect(rows().single.confirmations, 777 - 700 + 1);
+    });
+
+    test('4g. a refresh awaited while a sync runs ends when the sync does',
+        () async {
+      // The Activity screen's spinner awaits the refresh. A caller that
+      // finds a sync running joins it rather than returning at once.
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final hold = Completer<void>();
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed],
+          holdMainnetHistory: hold));
+      // The boot's own sync is held at the history request.
+      final n = container.read(walletProvider.notifier);
+      var done = false;
+      final awaited = n.refreshBalance().then((_) => done = true);
+      await _settle(8);
+      expect(done, isFalse, reason: 'the sync it joined is still held');
+      expect(rows(), isEmpty);
+
+      hold.complete();
+      await awaited;
+      await _settle();
+
+      expect(done, isTrue);
+      expect(rows(), hasLength(1));
+    });
+
+    test('4h. a sync retired by a network switch neither blocks the next '
+        'sync nor writes past its generation', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final hold = Completer<void>();
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed],
+          holdMainnetHistory: hold));
+      // The boot's own sync is held at the history request.
+      await _settle(4);
+      expect(rows(), isEmpty);
+      final n = container.read(walletProvider.notifier);
+
+      // Away and back: a new generation. Its sync runs while the old one is
+      // still held, and lists the deposit.
+      await n.setNetwork(SoqNetwork.stagenet);
+      await n.setNetwork(SoqNetwork.mainnet);
+      await _settle();
+      final listedWhileHeld = rows().length;
+
+      hold.complete();
+      await _settle();
+
+      expect(listedWhileHeld, 1,
+          reason: 'the held sync of the old generation did not block it');
+      expect(rows(), hasLength(1),
+          reason: 'the held sync wrote nothing when it was released');
     });
 
     test('4d. rows an earlier build saved twice load once', () async {
