@@ -17,19 +17,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// launch, when the store opened and the plugin migrated the older file
 /// into it. This mark lives in a different file, so it is readable when
 /// the store is not, and it carries no secret: only that a wallet is here.
+///
+/// The mark is written BEFORE the phrase, and a phrase is not stored
+/// unless the mark landed: a wallet without its mark is a wallet the next
+/// store fallback would offer to replace.
 class WalletPresence {
   WalletPresence._();
 
   static const key = 'soqshield_wallet_on_device';
 
-  /// Record that a wallet is stored on this device. Best effort: the wallet
-  /// is stored whether or not the mark lands.
-  static Future<void> mark() async {
+  /// Record that a wallet is stored on this device. True when the mark is
+  /// in the preferences file; false when it is not, and then no phrase
+  /// may be stored behind it.
+  static Future<bool> mark() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(key, true);
+      return await prefs.setBool(key, true) && prefs.getBool(key) == true;
     } catch (e) {
       debugPrint('WalletPresence: mark not written: $e');
+      return false;
     }
   }
 
@@ -43,14 +49,16 @@ class WalletPresence {
     }
   }
 
-  /// Whether the mark is set. False when the preferences cannot be read.
-  static Future<bool> marked() async {
+  /// Whether the mark is set: true, false, or null when the preferences
+  /// cannot be read. Null is not "no wallet": a caller that cannot tell
+  /// protects the wallet, as it does when the secure store cannot be read.
+  static Future<bool?> marked() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       return prefs.getBool(key) == true;
     } catch (e) {
       debugPrint('WalletPresence: mark not read: $e');
-      return false;
+      return null;
     }
   }
 }

@@ -50,6 +50,11 @@ class WalletTransaction {
 const String kWalletStoreUnreadable =
     'The wallet on this device could not be opened. Restart the app.';
 
+/// What [WalletState.error] carries when the mark that a wallet is on this
+/// device could not be written: no phrase is stored behind a missing mark.
+const String kWalletNotMarked =
+    'This device could not record the wallet. Restart the app and try again.';
+
 /// Full wallet state — real keys, real balance, real address.
 class WalletState {
   /// SOQ confirmed balance from UTXO set
@@ -323,9 +328,9 @@ class WalletNotifier extends Notifier<WalletState> {
         // empty plain file and throws nothing. The mark outside the store
         // says whether a wallet is here; if so this launch holds, with no
         // onboarding, and the next launch opens the store again.
-        if (await WalletPresence.marked()) {
-          debugPrint('BOOT[1/5] A wallet is on this device and the store '
-              'did not open');
+        if (await WalletPresence.marked() != false) {
+          debugPrint('BOOT[1/5] A wallet is on this device (or the mark '
+              'cannot be read) and the store did not open');
           state = const WalletState(
             isLoading: false,
             error: kWalletStoreUnreadable,
@@ -453,13 +458,18 @@ class WalletNotifier extends Notifier<WalletState> {
         network: state.network,
       );
 
+      // The mark first: a phrase stored without it is a phrase the next
+      // store fallback would offer to replace.
+      if (!await WalletPresence.mark()) {
+        state = state.copyWith(isLoading: false, error: kWalletNotMarked);
+        return;
+      }
       // Store securely
       await _storageService.storeWallet(
         mnemonic: seed.mnemonic,
         keys: keys,
         network: state.network,
       );
-      await WalletPresence.mark();
       // A wallet created on this build is a decided install: the one-time
       // move to Mainnet never applies to it, whatever network it picks later.
       await _storageService.markMainnetSwitch(moved: false);
@@ -795,13 +805,17 @@ class WalletNotifier extends Notifier<WalletState> {
       await _utxoService.clearAll();
       await TxHistoryService.clearAllNetworks();
 
+      // The mark first, as createWallet does.
+      if (!await WalletPresence.mark()) {
+        state = state.copyWith(isLoading: false, error: kWalletNotMarked);
+        return;
+      }
       // Store
       await _storageService.storeWallet(
         mnemonic: mnemonic,
         keys: keys,
         network: state.network,
       );
-      await WalletPresence.mark();
       await _storageService.confirmBackup();
       // A restored wallet is a decided install too (see createWallet).
       await _storageService.markMainnetSwitch(moved: false);

@@ -5,6 +5,7 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/services/auth_service.dart';
@@ -27,7 +28,11 @@ class _NoAccountRecord extends FakeAuthService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(installSecureStorageMock);
+  setUp(() {
+    installSecureStorageMock();
+    // The auth check reads the wallet-presence mark from the preferences.
+    SharedPreferences.setMockInitialValues({});
+  });
 
   /// A container whose wallet is present and unlocked, over [service].
   Future<ProviderContainer> unlocked(AuthService service) async {

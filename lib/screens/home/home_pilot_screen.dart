@@ -175,6 +175,33 @@ class _HomePilotScreenState extends ConsumerState<HomePilotScreen>
     await ref.read(walletProvider.notifier).refreshBalance();
   }
 
+  /// The one thing to show when the wallet is here and its store is not:
+  /// the message, and no way on.
+  Widget _storeUnreadable() => Scaffold(
+        backgroundColor: Instrument.void0,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.shield_outlined, color: Instrument.label, size: 48),
+                  const SizedBox(height: 16),
+                  Text(kWalletStoreUnreadable,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: Instrument.readout, fontSize: 14, height: 1.5)),
+                  const SizedBox(height: 8),
+                  Text('Your funds are safe.',
+                      style: TextStyle(color: Instrument.label, fontSize: 13)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final wallet = ref.watch(walletProvider);
@@ -184,6 +211,11 @@ class _HomePilotScreenState extends ConsumerState<HomePilotScreen>
     // Never bounce while loading from storage.
     if (wallet.isLoading) return _loading();
     if (!wallet.hasWallet) {
+      // ⛔ A wallet is on this device and its store did not open at this
+      // launch: nothing is offered in its place, least of all the welcome
+      // screen, whose Create would store a phrase over it at the next
+      // launch. The next launch opens the store again.
+      if (wallet.error == kWalletStoreUnreadable) return _storeUnreadable();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) context.go('/welcome');
       });

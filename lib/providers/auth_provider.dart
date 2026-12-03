@@ -77,7 +77,8 @@ class AuthNotifier extends AsyncNotifier<AuthStatus> {
     // when the encrypted store fails to open, and throws nothing
     // (WalletPresence). The mark kept outside that store says a wallet is
     // here: then the answer is unknown, and the wallet is protected.
-    if (await WalletPresence.marked()) return null;
+    // A mark that cannot be read is not "no mark" either.
+    if (await WalletPresence.marked() != false) return null;
     return false;
   }
 
