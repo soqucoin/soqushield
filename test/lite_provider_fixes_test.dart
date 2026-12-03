@@ -147,6 +147,7 @@ void main() {
   MockClient client({
     Completer<void>? holdMainnetBalance,
     List<Map<String, dynamic>> mainnetUtxos = const [],
+    List<Map<String, dynamic>> mainnetHistory = const [],
     List<Uri>? requests,
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
@@ -170,6 +171,9 @@ void main() {
       if (p == '/api/v2/tip') return ok({'height': 777});
       if (p == '/api/v2/utxos/$mainnetAddress') return ok({'utxos': mainnetUtxos});
       if (p.startsWith('/api/v2/utxos/')) return ok({'utxos': []});
+      if (p == '/api/v2/history/$mainnetAddress') {
+        return ok({'transactions': mainnetHistory});
+      }
       if (p.startsWith('/api/v2/history/')) return ok({'transactions': []});
       return http.Response('not found', 404);
     });
@@ -275,6 +279,80 @@ void main() {
     expect(prefs.getString('soqshield_tx_history_stagenet'), isNull,
         reason: "the replaced wallet's rows on the network that is not open "
             'are still its rows');
+  });
+
+  group('4. a received transaction is listed once', () {
+    // A deposit is discovered by the history sync alone (a send is recorded
+    // at broadcast), and the sync asks the indexer for the raw transaction
+    // of every unknown id. Here that request is refused, so the sync falls
+    // back to the live coin of the deposit, as it does when its budget is
+    // spent; the row is the same either way.
+    final txid = 'ab' * 32;
+    final deposit = _remoteUtxo('ab', 0, 5.0);
+    final listed = {'txid': txid, 'height': 700, 'confirmed': true};
+
+    Iterable<WalletTransaction> rows() =>
+        container.read(walletProvider).recentTransactions.where((t) => t.txid == txid);
+
+    test('4a. two refreshes in flight list the deposit once', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final history = <Map<String, dynamic>>[];
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: history));
+      expect(rows(), isEmpty);
+      history.add(listed);
+
+      // The 30-second poll and a pull to refresh, together.
+      final n = container.read(walletProvider.notifier);
+      await Future.wait([n.refreshBalance(), n.refreshBalance()]);
+      await _settle();
+
+      expect(rows(), hasLength(1),
+          reason: 'each sync in flight found the deposit new');
+      final prefs = await SharedPreferences.getInstance();
+      final saved = jsonDecode(prefs.getString('soqshield_tx_history_mainnet')!) as List;
+      expect(saved.where((e) => e['txid'] == txid), hasLength(1));
+    });
+
+    test('4b. a history that lists the deposit twice lists it once', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      await bootWith(client(
+        mainnetUtxos: [deposit],
+        mainnetHistory: [
+          {'txid': txid, 'height': 0, 'confirmed': false},
+          listed,
+        ],
+      ));
+
+      expect(rows(), hasLength(1));
+    });
+
+    test('4c. a later refresh does not list the deposit again', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed]));
+      expect(rows(), hasLength(1));
+
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(rows(), hasLength(1));
+    });
+
+    test('4d. rows an earlier build saved twice load once', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final row = {
+        'txid': txid,
+        'type': TxType.received.index,
+        'amount': 5.0,
+        'timestamp': 1764756000000,
+        'confirmations': 3,
+      };
+      SharedPreferences.setMockInitialValues({
+        'soqshield_tx_history_mainnet': jsonEncode([row, row]),
+      });
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed]));
+
+      expect(rows(), hasLength(1));
+    });
   });
 
   test('3. a wipe deletes the default-instance keys of earlier builds by name',

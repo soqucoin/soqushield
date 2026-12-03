@@ -1229,11 +1229,21 @@ class WalletNotifier extends Notifier<WalletState> {
   /// Compares chain-reported txids against locally-tracked transactions
   /// and discovers new incoming TXs (pool payouts, external deposits) that
   /// weren't initiated from SoquShield.
+  /// ⛔ One history sync at a time. The 30-second poll, the 5-second burst
+  /// after a send and a pull to refresh all come through here, and the sync
+  /// awaits the indexer for every unknown transaction. Two syncs in flight
+  /// each decided what was new at their start, each found the same deposit
+  /// unknown, and each listed it: every receive showed twice. A sync that
+  /// finds one running leaves the work to it; the next poll catches up.
+  bool _historySyncing = false;
+
   Future<void> _syncTransactionHistory(
     int tipHeight,
     List<Utxo> currentUtxos,
     int generation,
   ) async {
+    if (_historySyncing) return;
+    _historySyncing = true;
     try {
       if (state.address.isEmpty) return;
 
@@ -1291,8 +1301,11 @@ class WalletNotifier extends Notifier<WalletState> {
           .subtract(Duration(minutes: confs > 0 ? confs : 0));
 
       final newTxs = <WalletTransaction>[];
+      // A transaction the indexer lists twice (its mempool entry beside its
+      // confirmed one, as it confirms) is one transaction.
+      final seen = <String>{};
       for (final entry in chainHistory) {
-        if (knownTxids.contains(entry.txid)) continue;
+        if (knownTxids.contains(entry.txid) || !seen.add(entry.txid)) continue;
         final confs = entry.height > 0 ? tipHeight - entry.height + 1 : 0;
 
         final tx = await parsedTx(entry.txid);
@@ -1359,9 +1372,14 @@ class WalletNotifier extends Notifier<WalletState> {
       // belong to the old network and must not reach the new partition.
       if (generation != _refreshGeneration) return;
 
-      if (newTxs.isNotEmpty) {
-        debugPrint('HISTORY: Discovered ${newTxs.length} new incoming TX(s)');
-        final merged = [...newTxs, ...state.recentTransactions]
+      // Idempotent by id, against the state as it is NOW: a row that landed
+      // while the fetches above awaited (a send recorded at broadcast, an
+      // earlier sync) is not listed again.
+      final present = state.recentTransactions.map((t) => t.txid).toSet();
+      final fresh = newTxs.where((t) => present.add(t.txid)).toList();
+      if (fresh.isNotEmpty) {
+        debugPrint('HISTORY: Discovered ${fresh.length} new incoming TX(s)');
+        final merged = [...fresh, ...state.recentTransactions]
           ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
         // Cap at 100 entries
         final capped = merged.length > 100 ? merged.sublist(0, 100) : merged;
@@ -1372,6 +1390,8 @@ class WalletNotifier extends Notifier<WalletState> {
       }
     } catch (e) {
       debugPrint('HISTORY: Sync failed (non-fatal): $e');
+    } finally {
+      _historySyncing = false;
     }
   }
 
