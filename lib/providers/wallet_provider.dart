@@ -1039,18 +1039,31 @@ class WalletNotifier extends Notifier<WalletState> {
     );
   }
 
+  /// Send [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
+  /// [feePerKb]: the figure and the rate the screen showed, taken before
+  /// the credential and handed through unchanged. A caller that shows no
+  /// figure is held to [TxBuilder.defaultMaxFeeSat].
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
   }) =>
       // One at a time with opening a wallet and switching the network: the
       // key derived below must belong to the wallet whose coins are spent,
       // and must not land in the cache after a switch has cleared it.
-      _walletOp(() => _sendLocked(toAddress: toAddress, amount: amount));
+      _walletOp(() => _sendLocked(
+            toAddress: toAddress,
+            amount: amount,
+            feePerKb: feePerKb,
+            maxFeeSat: maxFeeSat,
+          ));
 
   Future<String> _sendLocked({
     required String toAddress,
     required double amount,
+    required double? feePerKb,
+    required int? maxFeeSat,
   }) async {
     if (!state.hasWallet) throw Exception('No wallet');
     // The send screen refuses before the credential on no chain tip; this is
@@ -1058,13 +1071,6 @@ class WalletNotifier extends Notifier<WalletState> {
     if (state.blockHeight == 0) throw StateError('No chain tip yet');
 
     state = state.copyWith(isLoading: true, clearError: true);
-
-    // ⛔ The fee the person approved, quoted from the coins as the screen
-    // last showed them and BEFORE the live set below replaces them. The
-    // builder refuses to pay more than this, so a coin spent elsewhere since
-    // the quote, or any other change in the selection, cannot raise the fee
-    // past the figure on the screen: the send is refused and quoted again.
-    final quote = quoteFee(amount);
 
     try {
       // 1. Fetch LIVE UTXOs from ElectrumX (not stale local cache)
@@ -1103,12 +1109,13 @@ class WalletNotifier extends Notifier<WalletState> {
         secretKey: secretKey,
         publicKey: publicKey,
         myAddress: state.address,
-        // The rate the screen priced at, so the gateway is not asked again,
-        // and the figure it showed, which the fee may not exceed. With no
-        // quote (no rate fetched, or coins that did not cover the send) the
-        // builder holds the send to its default bound.
-        feePerKb: _feePerKb,
-        maxFeeSat: quote?.feeSat,
+        // ⛔ The approval, unchanged: the rate the screen priced at, so the
+        // gateway is not asked again, and the figure it showed, which the
+        // fee may not exceed. Nothing here recomputes it: a coin pruned by
+        // the sync above, or a rate that landed since, can only make the
+        // builder refuse and the screen quote again.
+        feePerKb: feePerKb,
+        maxFeeSat: maxFeeSat,
         assetType: AssetType.soq,
         confidential: false,
       );

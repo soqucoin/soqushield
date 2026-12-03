@@ -73,6 +73,11 @@ class TxBuilder {
   /// minrelaytxfee, in koinu per kB: 0.001 SOQ/kB.
   static const int minRelayFeeSatPerKb = 100000;
 
+  /// Change at or under this, in koinu, is not paid out: it stays in the
+  /// transaction as fee. The quote counts it, so the figure shown is the fee
+  /// paid, not the fee modelled.
+  static const int dustSat = 100000;
+
   /// The fee, in koinu, a transaction of [inputCount] inputs and
   /// [outputCount] outputs pays at [feeRateSatPerKb], floored at
   /// minrelaytxfee. The one function every fee figure comes from: the send
@@ -121,11 +126,16 @@ class TxBuilder {
       assetType: AssetType.soq,
     );
     if (selected == null) return null;
+    final feeSat = feeFor(selected.length);
+    // Change under the dust threshold is dropped into the fee below, so the
+    // quote carries it: what is shown is what is paid.
+    final changeSat = Utxo.totalValueSat(selected) - amountSat - feeSat;
+    final droppedSat = changeSat > 0 && changeSat <= dustSat ? changeSat : 0;
     return FeeQuote(
       amountSat: amountSat,
       feePerKb: feePerKb,
       inputCount: selected.length,
-      feeSat: feeFor(selected.length),
+      feeSat: feeSat + droppedSat,
     );
   }
 
@@ -300,7 +310,7 @@ class TxBuilder {
           ));
         }
         // SOQ fee change (subject to dust).
-        if (soqChange > 100000) {
+        if (soqChange > dustSat) {
           outputs.add(_RawOutput(
             valueSat: soqChange,
             scriptPubKey: changeSpk,
@@ -323,7 +333,7 @@ class TxBuilder {
           visibility: outputVisibility,
           assetType: kAssetTypeSoq,
         ));
-        if (changeSat > 100000) {
+        if (changeSat > dustSat) {
           outputs.add(_RawOutput(
             valueSat: changeSat,
             scriptPubKey: changeSpk,
@@ -331,6 +341,22 @@ class TxBuilder {
             assetType: kAssetTypeSoq,
           ));
         }
+      }
+
+      // ⛔ THE FEE PAID, not the fee modelled: change under the dust threshold
+      // was just dropped into it. SOQ in less SOQ out is what the network
+      // collects, and it may not exceed the figure the person saw either.
+      final soqInSat = Utxo.totalValueSat(
+          selected.where((u) => u.assetType == AssetType.soq).toList());
+      final soqOutSat = outputs
+          .where((o) => o.assetType == kAssetTypeSoq)
+          .fold<int>(0, (sum, o) => sum + o.valueSat);
+      final paidFeeSat = soqInSat - soqOutSat;
+      if (paidFeeSat > feeBoundSat) {
+        throw FeeAboveQuoteException(
+          feeSat: paidFeeSat,
+          quotedSat: feeBoundSat,
+        );
       }
 
       // 4. Build unsigned transaction

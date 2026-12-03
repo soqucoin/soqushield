@@ -200,8 +200,18 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       _showError('Insufficient SOQ balance');
       return;
     }
-    final fee = _feeFor(amount);
-    if (exceedsBalance(amount, fee, wallet.balance)) {
+    // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote on the
+    // screen at this moment, handed through unchanged. Nothing that lands
+    // during the prompt (a late rate, a coin pruned by a refresh) can change
+    // what the transaction may pay. No quote, no send.
+    if (_feeLoading) {
+      setState(() => _inFlight = false);
+      _showError('Estimating the network fee. Try again in a moment.');
+      return;
+    }
+    final quote = ref.read(walletProvider.notifier).quoteFee(amount);
+    final fee = quote?.feeSoq ?? _feeFor(amount);
+    if (quote == null || exceedsBalance(amount, fee, wallet.balance)) {
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
       _showError(most > 0
@@ -247,10 +257,11 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     pulse.repeat();
 
     // CRITICAL: await so the build cycle runs between phase transitions.
-    await _broadcastTransaction(recipient, amount);
+    await _broadcastTransaction(recipient, amount, quote);
   }
 
-  Future<void> _broadcastTransaction(String recipient, double amount) async {
+  Future<void> _broadcastTransaction(
+      String recipient, double amount, FeeQuote quote) async {
     // Pause session timeout during signing (Halborn FIND-021).
     final session = ref.read(sessionProvider.notifier);
     session.pauseForTransaction();
@@ -259,6 +270,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       final txid = await ref.read(walletProvider.notifier).sendTransaction(
             toAddress: recipient,
             amount: amount,
+            feePerKb: quote.feePerKb,
+            maxFeeSat: quote.feeSat,
           );
 
       if (!mounted) return;
