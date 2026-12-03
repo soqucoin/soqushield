@@ -1004,6 +1004,41 @@ class WalletNotifier extends Notifier<WalletState> {
   ///
   /// Returns the transaction ID on success.
   /// Throws [InsufficientFundsException] or [RpcException] on failure.
+  /// The fee rate, in SOQ/kB, the send screen last fetched through
+  /// [refreshFeeRate]: the rate every quote and the send itself are priced
+  /// at, so the figure shown and the fee paid come from one answer.
+  double? _feePerKb;
+
+  /// Ask the network for the fee rate the next send is priced at, and keep
+  /// it. On no answer the rate is the relay floor, the least a transaction
+  /// can pay, so a gateway outage never raises a fee. Returns the rate.
+  Future<double> refreshFeeRate() async {
+    double rate;
+    try {
+      rate = await _rpcService.estimateSmartFee(6);
+    } catch (e) {
+      debugPrint('FEE: estimateSmartFee failed, pricing at the floor: $e');
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    if (!rate.isFinite || rate <= 0) {
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    return _feePerKb = rate;
+  }
+
+  /// The fee a send of [amount] SOQ pays right now, from the coins this
+  /// wallet holds at the rate [refreshFeeRate] fetched: the figure the send
+  /// screen shows, and the bound [sendTransaction] holds the send to. Null
+  /// before a rate is fetched, or when the coins do not cover the send.
+  FeeQuote? quoteFee(double amount) {
+    final rate = _feePerKb;
+    if (rate == null) return null;
+    return _txBuilder.quoteSoqFee(
+      amountSat: (amount * 100000000).round(),
+      feePerKb: rate,
+    );
+  }
+
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,
@@ -1023,6 +1058,13 @@ class WalletNotifier extends Notifier<WalletState> {
     if (state.blockHeight == 0) throw StateError('No chain tip yet');
 
     state = state.copyWith(isLoading: true, clearError: true);
+
+    // ⛔ The fee the person approved, quoted from the coins as the screen
+    // last showed them and BEFORE the live set below replaces them. The
+    // builder refuses to pay more than this, so a coin spent elsewhere since
+    // the quote, or any other change in the selection, cannot raise the fee
+    // past the figure on the screen: the send is refused and quoted again.
+    final quote = quoteFee(amount);
 
     try {
       // 1. Fetch LIVE UTXOs from ElectrumX (not stale local cache)
@@ -1061,6 +1103,12 @@ class WalletNotifier extends Notifier<WalletState> {
         secretKey: secretKey,
         publicKey: publicKey,
         myAddress: state.address,
+        // The rate the screen priced at, so the gateway is not asked again,
+        // and the figure it showed, which the fee may not exceed. With no
+        // quote (no rate fetched, or coins that did not cover the send) the
+        // builder holds the send to its default bound.
+        feePerKb: _feePerKb,
+        maxFeeSat: quote?.feeSat,
         assetType: AssetType.soq,
         confidential: false,
       );

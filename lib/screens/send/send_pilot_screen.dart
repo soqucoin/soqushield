@@ -30,7 +30,6 @@ import '../../providers/launch_state_provider.dart';
 import '../../providers/price_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../providers/session_provider.dart';
-import '../../services/rpc_service.dart';
 import '../../services/tx_builder.dart';
 
 class SendPilotScreen extends ConsumerStatefulWidget {
@@ -79,8 +78,9 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   /// offer to save it. Set beside the amount, from the same checked string.
   String _sentTo = '';
 
-  // Dynamic fee estimation from RPC
-  double _estimatedFee = 0.005; // Fallback: ~4kB Dilithium TX at minrelaytxfee
+  /// The fee rate the wallet fetched when this screen opened, in SOQ/kB.
+  /// Null until it answers; the screen shows its standing figure meanwhile.
+  double? _feePerKb;
   bool _feeLoading = true;
 
   @override
@@ -120,26 +120,37 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
 
   // ── send logic ───────────────────────────────────────────────────────────
 
-  /// Fetch a fee estimate from the wallet's network for a 6-block target.
+  /// Fetch the fee rate for a 6-block target, through the wallet, which
+  /// keeps it: the send is then priced at this same rate.
   Future<void> _fetchEstimatedFees() async {
-    final rpc = RpcService(network: ref.read(walletProvider).network);
+    double? rate;
     try {
-      final feePerKb = await rpc.estimateSmartFee(6);
-      // FN-12: size the estimate to the REAL TX tx_builder builds (~7.6 kB,
-      // 2-input Dilithium), not the old 4 kB.
-      final standardFee = feePerKb * 7.6;
-      if (mounted) {
-        setState(() {
-          _estimatedFee = standardFee > 0.0001 ? standardFee : 0.005;
-          _feeLoading = false;
-        });
-      }
+      rate = await ref.read(walletProvider.notifier).refreshFeeRate();
     } catch (e) {
-      debugPrint('FEE: estimateSmartFee failed, using fallback: $e');
-      if (mounted) setState(() => _feeLoading = false);
-    } finally {
-      rpc.dispose();
+      debugPrint('FEE: no rate, the screen shows its standing figure: $e');
     }
+    if (mounted) {
+      setState(() {
+        _feePerKb = rate;
+        _feeLoading = false;
+      });
+    }
+  }
+
+  /// The fee this send pays, in SOQ: the wallet's quote for [amount] from
+  /// the coins it holds at the fetched rate, which is also the most the
+  /// transaction may pay. Before a rate answers, or when the coins do not
+  /// cover the send, the standing two-input figure, so the balance check
+  /// still has a fee to count.
+  double _feeFor(double amount) {
+    final rate = _feePerKb;
+    if (rate == null) return 0.005;
+    final quote = ref.read(walletProvider.notifier).quoteFee(amount);
+    if (quote != null) return quote.feeSoq;
+    // FN-12: size the standing figure to the REAL TX tx_builder builds
+    // (~7.6 kB, 2-input Dilithium), not the old 4 kB.
+    final standardFee = rate * 7.6;
+    return standardFee > 0.0001 ? standardFee : 0.005;
   }
 
   String _formatFee(double fee, String ticker) {
@@ -189,9 +200,10 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       _showError('Insufficient SOQ balance');
       return;
     }
-    if (exceedsBalance(amount, _estimatedFee, wallet.balance)) {
+    final fee = _feeFor(amount);
+    if (exceedsBalance(amount, fee, wallet.balance)) {
       setState(() => _inFlight = false);
-      final most = toKoinu(wallet.balance) - toKoinu(_estimatedFee);
+      final most = toKoinu(wallet.balance) - toKoinu(fee);
       _showError(most > 0
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(most)} '
@@ -268,6 +280,9 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
         msg = 'Transaction rejected by mempool — fee too low or policy violation';
       } else if (raw.contains('RpcException(-25)')) {
         msg = 'Transaction missing inputs — UTXOs may have been spent';
+      } else if (raw.contains('FeeAboveQuote')) {
+        msg = 'The network fee would be above the figure shown. '
+            'Check the fee and try again.';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
       } else if (raw.contains('Network error')) {
@@ -328,7 +343,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
 
     // ── the transaction, live, for the anatomy figure ──
     final amount = double.tryParse(_amountCtrl.text) ?? 0;
-    final fee = _estimatedFee;
+    final fee = _feeFor(amount);
     final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
     // Hidden balances stay hidden here too: the spendable rail is the
@@ -458,7 +473,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             ),
           ),
           const SizedBox(height: 12),
-          _feeLine(ticker),
+          _feeLine(ticker, fee),
           if (waitingForMainnet || reconnecting) ...[
             const SizedBox(height: 14),
             Text(
@@ -485,7 +500,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   }
 
   // Both halves scale down on a narrow phone or a large system text size.
-  Widget _feeLine(String ticker) => Row(
+  Widget _feeLine(String ticker, double fee) => Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Flexible(
@@ -495,7 +510,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
               child: Text(
                   _feeLoading
                       ? 'ESTIMATING FEE…'
-                      : 'FEE ~${_formatFee(_estimatedFee, ticker)}',
+                      : 'FEE ~${_formatFee(fee, ticker)}',
                   style: TextStyle(
                       color: Instrument.faint,
                       fontSize: 10.5,
