@@ -49,25 +49,36 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
       TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = newValue.text;
     final buf = StringBuffer();
+    // Where each offset of the text as typed lands in the text as kept, so
+    // the selection follows the characters around it, whatever was dropped
+    // before it.
+    final kept = List<int>.filled(text.length + 1, 0);
     var separators = 0;
-    for (final rune in newValue.text.runes) {
-      final c = String.fromCharCode(rune);
-      if (c == '.' || c == ',') {
+    var n = 0;
+    for (var i = 0; i < text.length; i++) {
+      kept[i] = n;
+      final c = text.codeUnitAt(i);
+      if (c == 0x2E || c == 0x2C) {
         if (separators++ > 0) return oldValue;
         buf.write('.');
-      } else if (c.codeUnitAt(0) >= 0x30 && c.codeUnitAt(0) <= 0x39) {
-        buf.write(c);
+        n++;
+      } else if (c >= 0x30 && c <= 0x39) {
+        buf.writeCharCode(c);
+        n++;
       }
     }
-    final text = buf.toString();
-    if (text == newValue.text) return newValue;
-    // Every kept character is one unit wide, so a selection past the end
-    // is the only offset that can be wrong once characters were dropped.
+    kept[text.length] = n;
+    final out = buf.toString();
+    if (out == text) return newValue;
+    int at(int offset) => kept[offset.clamp(0, text.length)];
     return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(
-          offset: newValue.selection.extentOffset.clamp(0, text.length)),
+      text: out,
+      selection: TextSelection(
+        baseOffset: at(newValue.selection.baseOffset),
+        extentOffset: at(newValue.selection.extentOffset),
+      ),
       composing: TextRange.empty,
     );
   }

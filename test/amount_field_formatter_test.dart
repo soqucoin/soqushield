@@ -1,0 +1,112 @@
+// The amount field's formatter: what it keeps, and where it leaves the
+// caret when it drops something.
+
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:soqushield/models/wallet_keys.dart';
+import 'package:soqushield/providers/auth_provider.dart';
+import 'package:soqushield/providers/session_provider.dart';
+import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/screens/send/send_pilot_screen.dart';
+
+import 'lite_test_support.dart';
+
+TextEditingValue _v(String text, int offset, [int? extent]) =>
+    TextEditingValue(
+      text: text,
+      selection: TextSelection(
+          baseOffset: offset, extentOffset: extent ?? offset),
+    );
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const f = DecimalSeparatorFormatter();
+
+  test('a comma becomes a point, with the caret after it', () {
+    final out = f.formatEditUpdate(_v('12', 2), _v('12,', 3));
+    expect(out.text, '12.');
+    expect(out.selection.extentOffset, 3);
+  });
+
+  test('a second separator is refused and the field keeps its text', () {
+    final old = _v('12.5', 4);
+    expect(f.formatEditUpdate(old, _v('12.5.', 5)), old);
+    expect(f.formatEditUpdate(old, _v('12.5,', 5)), old);
+    expect(f.formatEditUpdate(old, _v('1,2.5', 2)), old);
+  });
+
+  test('a character dropped before the caret leaves the caret before the '
+      'point', () {
+    // A space typed before the point of 12.5: the text is restored and the
+    // caret stays where it was, so the next digit lands before the point.
+    final out = f.formatEditUpdate(_v('12.5', 2), _v('12 .5', 3));
+    expect(out.text, '12.5');
+    expect(out.selection.extentOffset, 2);
+  });
+
+  test('a pasted figure keeps its digits and the caret at its end', () {
+    final out = f.formatEditUpdate(_v('', 0), _v('1a,2b5 SOQ', 10));
+    expect(out.text, '1.25');
+    expect(out.selection.extentOffset, 4);
+  });
+
+  test('a selection follows the characters around it', () {
+    final out = f.formatEditUpdate(_v('', 0), _v('x12,5x', 1, 5));
+    expect(out.text, '12.5');
+    expect(out.selection.baseOffset, 0);
+    expect(out.selection.extentOffset, 4);
+  });
+
+  testWidgets('the readout shows the amount with a point, as the send reads '
+      'it', (tester) async {
+    installSecureStorageMock();
+    SharedPreferences.setMockInitialValues({});
+    final wallet = MockWalletNotifier(WalletState(
+      balance: 100000,
+      blockHeight: 100,
+      keys: WalletKeys(
+        publicKey: Uint8List(WalletKeys.pubKeySize),
+        address:
+            'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn',
+        derivationPath: "m/44'/21329'/0'/0/0",
+        accountIndex: 0,
+        createdAt: DateTime(2026, 1, 1),
+      ),
+      network: SoqNetwork.mainnet,
+      backupConfirmed: true,
+      isInitialized: true,
+    ));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authProvider
+            .overrideWith(() => MockAuthNotifier(AuthStatus.authenticated)),
+        authServiceProvider.overrideWithValue(FakeAuthService()),
+        sessionProvider.overrideWith(MockSessionNotifier.new),
+        quietDisplayPrefs,
+        quietPrice,
+        walletProvider.overrideWith(() => wallet),
+      ],
+      child: const MaterialApp(home: SendPilotScreen()),
+    ));
+    await tester.pump();
+    final field = find.byType(TextField).at(0);
+    for (final key in '12,5'.split('')) {
+      final text = tester.widget<TextField>(field).controller!.text;
+      await tester.enterText(field, text + key);
+      await tester.pump();
+    }
+
+    expect(find.text('12.5'), findsWidgets,
+        reason: 'the readout and the field hold the figure the send parses');
+    expect(find.text('12,5'), findsNothing);
+    expect(double.tryParse(tester.widget<TextField>(field).controller!.text),
+        12.5);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    await tester.pump(const Duration(minutes: 1));
+  });
+}

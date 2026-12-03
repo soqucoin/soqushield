@@ -48,6 +48,8 @@ class _RecordingWallet extends MockWalletNotifier {
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
   }) async {
     sentAmounts.add(amount);
     return 'ab' * 32;
