@@ -37,8 +37,10 @@ final routeAuth = ValueNotifier<AuthStatus?>(null);
 /// opened that screen over a wallet nobody had unlocked. The splash is the
 /// other place a locked wallet may be, since it is what sends it to the
 /// lock screen. A status not yet known (the storage check at a cold start)
-/// guards nothing yet: the lock applies the moment it resolves, when the
-/// router re-reads it. A cold start never opens a named route at all: see
+/// guards nothing for the moments it takes: the lock applies when it
+/// resolves, when the router re-reads it, and the app treats a check that
+/// has not answered within the splash's grace, or that failed, as locked.
+/// A cold start never opens a named route at all: see
 /// `overridePlatformDefaultLocation` below.
 @visibleForTesting
 String? guardedRedirect(AuthStatus? status, String location) {

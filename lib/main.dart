@@ -133,18 +133,32 @@ class _SoquShieldAppState extends ConsumerState<SoquShieldApp>
     // splash routes the first state itself.
     ref.listenManual<AsyncValue<AuthStatus>>(authProvider, (previous, next) {
       // The router guards every route by this: a locked wallet opens nothing
-      // but the lock screen, whatever route the platform names.
-      routeAuth.value = next.asData?.value;
+      // but the lock screen, whatever route the platform names. An auth
+      // check that failed is a locked wallet, as the splash treats it.
+      routeAuth.value = next.hasError ? AuthStatus.locked : next.asData?.value;
       if (next.asData?.value == AuthStatus.locked &&
           previous?.asData?.value == AuthStatus.authenticated) {
         router.go('/lock');
       }
     }, fireImmediately: true);
+    // An auth check that has not answered within the splash's own grace is
+    // a locked wallet to the router as well: the splash falls back to the
+    // lock screen then, and a route the platform pushes afterwards must
+    // land there too, not on the screen it names.
+    _authGrace = Timer(authGrace, () {
+      if (routeAuth.value == null) routeAuth.value = AuthStatus.locked;
+    });
   }
+
+  /// How long the router waits for the auth check before it treats the
+  /// wallet as locked: the splash's grace before its own fallback.
+  static const authGrace = Duration(seconds: 3);
+  Timer? _authGrace;
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _authGrace?.cancel();
     routeAuth.value = null;
     super.dispose();
   }
