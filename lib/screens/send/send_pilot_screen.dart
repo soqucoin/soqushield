@@ -270,7 +270,11 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
         msg = 'Transaction missing inputs — UTXOs may have been spent';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
+      } else if (raw.contains('EarlierSendSettled')) {
+        msg = 'The send you tried before went through. This one was not '
+            'made; check Activity.';
       } else if (raw.contains('Network error')) {
+        // Trying again sends the same transaction again, never a second one.
         msg = 'Network error — check your connection and try again';
       } else {
         msg = 'Transaction failed. Please try again.';

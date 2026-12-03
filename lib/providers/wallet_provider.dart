@@ -1097,6 +1097,31 @@ class WalletNotifier extends Notifier<WalletState> {
       _startFastRefresh();
 
       return txid;
+    } on EarlierSendSettledException catch (e) {
+      // The send tried before this one, whose reply was lost, is on the
+      // network, and it is not this send. It joins the history as the send
+      // it was; this one was not made, and the screen says so.
+      debugPrint('SEND[ERROR] $e');
+      final earlier = WalletTransaction(
+        txid: e.earlier.txid,
+        type: TxType.sent,
+        amount: e.earlier.amountSat / 100000000,
+        timestamp: e.earlier.createdAt,
+        confirmations: 0,
+      );
+      final updatedHistory = [
+        if (!state.recentTransactions.any((t) => t.txid == earlier.txid))
+          earlier,
+        ...state.recentTransactions,
+      ];
+      state = state.copyWith(
+        isLoading: false,
+        error: 'Transaction failed: $e',
+        recentTransactions: updatedHistory,
+      );
+      await TxHistoryService.save(updatedHistory);
+      _startFastRefresh();
+      rethrow;
     } catch (e) {
       debugPrint('SEND[ERROR] $e');
       state = state.copyWith(

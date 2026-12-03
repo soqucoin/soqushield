@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../models/pending_broadcast.dart';
 import '../models/utxo.dart';
 import '../models/transaction.dart';
 import '../models/wallet_keys.dart';
@@ -67,6 +68,7 @@ class UtxoService {
     _network = network;
     _partition++;
     _utxos.clear();
+    _pendingBroadcast = null;
     await load();
     debugPrint('UtxoService: Switched to ${network.name} '
         '(${_utxos.length} UTXOs loaded)');
@@ -78,6 +80,7 @@ class UtxoService {
     if (network == _network) return;
     _network = network;
     _partition++;
+    _pendingBroadcast = null;
   }
 
   /// Open [walletId]'s partition, dropping the coins held for the previous
@@ -91,6 +94,7 @@ class UtxoService {
     _partition++;
     _utxos.clear();
     _reserved.clear();
+    _pendingBroadcast = null;
     await load();
     debugPrint('UtxoService: Opened wallet $walletId '
         '(${_utxos.length} UTXOs loaded)');
@@ -104,6 +108,61 @@ class UtxoService {
     _partition++;
     _utxos.clear();
     _reserved.clear();
+    _pendingBroadcast = null;
+  }
+
+  // ── The broadcast whose reply was lost ──
+  //
+  // ⛔ A send whose broadcast request got no answer may be on the network
+  // all the same. Without a record of it, the next send built a NEW
+  // transaction from the coins the indexer still listed and paid the
+  // recipient a second time. The record is kept per wallet and network,
+  // beside the coin set, and the builder settles it before any new send.
+  PendingBroadcast? _pendingBroadcast;
+
+  String _pendingKeyFor(String walletId, SoqNetwork network) =>
+      WalletRecord.scopeKey(walletId, 'soq_pending_broadcast_${network.name}');
+
+  String get _pendingKey => _pendingKeyFor(_walletId, _network);
+
+  /// The broadcast of the open wallet on the open network whose reply was
+  /// lost, if any. Read from storage once per partition.
+  Future<PendingBroadcast?> pendingBroadcast() async {
+    if (_pendingBroadcast != null) return _pendingBroadcast;
+    try {
+      final partition = _partition;
+      final raw = await _storage.read(key: _pendingKey);
+      if (partition != _partition) return null;
+      if (raw == null || raw.isEmpty) return null;
+      return _pendingBroadcast =
+          PendingBroadcast.fromJson(json.decode(raw) as Map<String, dynamic>);
+    } catch (e) {
+      debugPrint('UtxoService: pending broadcast not read: $e');
+      return null;
+    }
+  }
+
+  /// Record [pending] before its request goes out, so a reply that never
+  /// arrives leaves it for the next send to settle. The in-memory copy
+  /// holds for this process whether or not the write lands.
+  Future<void> setPendingBroadcast(PendingBroadcast pending) async {
+    _pendingBroadcast = pending;
+    try {
+      await _storage.write(
+          key: _pendingKey, value: json.encode(pending.toJson()));
+    } catch (e) {
+      debugPrint('UtxoService: pending broadcast not written: $e');
+    }
+  }
+
+  /// Drop the record: the network answered, one way or the other.
+  Future<void> clearPendingBroadcast() async {
+    _pendingBroadcast = null;
+    try {
+      await _storage.delete(key: _pendingKey);
+    } catch (e) {
+      debugPrint('UtxoService: pending broadcast not cleared: $e');
+    }
   }
 
   /// All tracked UTXOs for the current wallet.
@@ -495,7 +554,9 @@ class UtxoService {
   /// Wipe all tracked UTXOs.
   Future<void> clear() async {
     _utxos.clear();
+    _pendingBroadcast = null;
     await _storage.delete(key: _storageKey);
+    await _storage.delete(key: _pendingKey);
   }
 
   /// Wipe every network's partition FOR THE OPEN WALLET through this
@@ -508,10 +569,12 @@ class UtxoService {
   /// are not being replaced.
   Future<void> clearAll() async {
     _utxos.clear();
+    _pendingBroadcast = null;
     for (final n in SoqNetwork.values) {
       await _storage.delete(
         key: WalletRecord.scopeKey(_walletId, 'soq_utxo_set_${n.name}'),
       );
+      await _storage.delete(key: _pendingKeyFor(_walletId, n));
     }
   }
 
@@ -524,11 +587,13 @@ class UtxoService {
   Future<void> clearWallets(Iterable<String> walletIds) async {
     _utxos.clear();
     _reserved.clear();
+    _pendingBroadcast = null;
     for (final id in walletIds) {
       for (final n in SoqNetwork.values) {
         await _storage.delete(
           key: WalletRecord.scopeKey(id, 'soq_utxo_set_${n.name}'),
         );
+        await _storage.delete(key: _pendingKeyFor(id, n));
       }
     }
   }
