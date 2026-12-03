@@ -39,6 +39,40 @@ class SendPilotScreen extends ConsumerStatefulWidget {
   ConsumerState<SendPilotScreen> createState() => _SendPilotScreenState();
 }
 
+/// The amount field's formatter: digits and one decimal separator, with a
+/// comma taken as the decimal point. Anything else typed or pasted is
+/// dropped, and a second separator is refused, so the field never holds a
+/// figure that reads as a different amount from the one written.
+class DecimalSeparatorFormatter extends TextInputFormatter {
+  const DecimalSeparatorFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    final buf = StringBuffer();
+    var separators = 0;
+    for (final rune in newValue.text.runes) {
+      final c = String.fromCharCode(rune);
+      if (c == '.' || c == ',') {
+        if (separators++ > 0) return oldValue;
+        buf.write('.');
+      } else if (c.codeUnitAt(0) >= 0x30 && c.codeUnitAt(0) <= 0x39) {
+        buf.write(c);
+      }
+    }
+    final text = buf.toString();
+    if (text == newValue.text) return newValue;
+    // Every kept character is one unit wide, so a selection past the end
+    // is the only offset that can be wrong once characters were dropped.
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(
+          offset: newValue.selection.extentOffset.clamp(0, text.length)),
+      composing: TextRange.empty,
+    );
+  }
+}
+
 /// A SOQ figure in koinu, rounded to the nearest koinu as the transaction
 /// builder rounds the amount it is handed.
 int toKoinu(double soq) => (soq * 100000000).round();
@@ -426,7 +460,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             hint: 'Enter amount',
             suffix: ticker,
             keyboard: const TextInputType.numberWithOptions(decimal: true),
-            formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            // ⛔ The decimal keyboard's separator key is a comma in the
+            // regions that write decimals with one, and a pasted figure may
+            // carry either. A comma IS the decimal point here: dropping it,
+            // as the old digits-and-point filter did, turned "12,5" into 125
+            // and sent a hundred times the amount typed.
+            formatters: const [DecimalSeparatorFormatter()],
             onChanged: (value) {
               if (value.length > 1 &&
                   value.startsWith('0') &&
