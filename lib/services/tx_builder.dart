@@ -342,12 +342,16 @@ class TxBuilder {
 
   /// Whether [pending] is on the network, found out by sending its bytes
   /// again: the node takes them, or says it already has them (-27, in its
-  /// mempool or in a block). Any other code the node gives means the bytes
-  /// never entered the network (their inputs are unspent, or spent by
-  /// something else), unless the node can still hand the transaction back
-  /// by id; then the record is dropped and the send goes on to build a
-  /// fresh transaction. No answer again keeps the record and fails this
-  /// send as the first one failed.
+  /// mempool or in a block). A refusal with another code is weighed before
+  /// anything is rebuilt: the tracker holding an output of the transaction
+  /// (its change, synced from the indexer) or the node handing it back by
+  /// id means it is on the network. Bytes the node cannot read (-22) never
+  /// entered it, and the record goes. Inputs gone or in conflict (-25, -26)
+  /// without a word of the transaction may still be this send confirmed
+  /// and spent on, so the record stays and the send is refused
+  /// ([BroadcastUnsettledException]); the wallet's refresh settles it when
+  /// the indexer has the transaction. No answer, to the bytes or to the
+  /// lookup, keeps the record and fails this send as the first one failed.
   Future<bool> _settlePendingBroadcast(PendingBroadcast pending) async {
     debugPrint('TxBuilder: settling the broadcast of ${pending.txid}');
     try {
@@ -355,11 +359,21 @@ class TxBuilder {
     } on RpcException catch (e) {
       if (e.code != -27) {
         if (!isNodeRefusal(e)) rethrow;
-        if (!await _knownToNode(pending.txid)) {
-          debugPrint('TxBuilder: ${pending.txid} never entered the network '
-              '($e); a fresh transaction follows');
-          await _utxoService.clearPendingBroadcast();
-          return false;
+        if (!_utxoService.holdsOutputOf(pending.txid)) {
+          final known = await _knownToNode(pending.txid);
+          if (known == null) {
+            throw BroadcastUnsettledException(
+                pending, 'the node gave no answer about it');
+          }
+          if (known == false) {
+            if (e.code == -25 || e.code == -26) {
+              throw BroadcastUnsettledException(pending, e.message);
+            }
+            debugPrint('TxBuilder: ${pending.txid} never entered the '
+                'network ($e); a fresh transaction follows');
+            await _utxoService.clearPendingBroadcast();
+            return false;
+          }
         }
       }
     }
@@ -368,14 +382,17 @@ class TxBuilder {
     return true;
   }
 
-  /// Whether the node can hand back the transaction [txid]: in its mempool
-  /// or, with a transaction index, in a block.
-  Future<bool> _knownToNode(String txid) async {
+  /// Whether the node can hand back the transaction [txid]: true when it
+  /// does (its mempool, or a block with a transaction index), false when
+  /// it answers that it cannot, null when it does not answer.
+  Future<bool?> _knownToNode(String txid) async {
     try {
       final tx = await _rpc.getRawTransaction(txid);
       return tx['txid'] == txid || tx['hex'] != null;
+    } on RpcException catch (e) {
+      return isNodeRefusal(e) ? false : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -1176,6 +1193,23 @@ class EarlierSendSettledException implements Exception {
   String toString() =>
       'EarlierSendSettled: the send of ${earlier.amountSat / 100000000} SOQ '
       'tried before went through (${earlier.txid}); this one was not made';
+}
+
+/// Thrown by a send while the broadcast before it, whose reply was lost,
+/// can be neither confirmed nor ruled out: the node refuses its bytes for
+/// their inputs and has no word of the transaction. No new transaction is
+/// built until the wallet's refresh finds it at the indexer.
+class BroadcastUnsettledException implements Exception {
+  final PendingBroadcast earlier;
+  final String reason;
+
+  const BroadcastUnsettledException(this.earlier, this.reason);
+
+  @override
+  String toString() =>
+      'BroadcastUnsettled: the send of ${earlier.amountSat / 100000000} SOQ '
+      'tried before (${earlier.txid}) is neither confirmed nor ruled out: '
+      '$reason';
 }
 
 /// Thrown when the wallet doesn't have enough UTXOs for a transaction.

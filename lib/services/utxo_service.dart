@@ -126,44 +126,84 @@ class UtxoService {
   String get _pendingKey => _pendingKeyFor(_walletId, _network);
 
   /// The broadcast of the open wallet on the open network whose reply was
-  /// lost, if any. Read from storage once per partition.
+  /// lost, if any. Read from storage once per partition. A record that
+  /// cannot be read or decoded throws [SendJournalException]: "no record"
+  /// is not an answer the wallet may assume.
   Future<PendingBroadcast?> pendingBroadcast() async {
     if (_pendingBroadcast != null) return _pendingBroadcast;
+    final partition = _partition;
+    final String? raw;
     try {
-      final partition = _partition;
-      final raw = await _storage.read(key: _pendingKey);
-      if (partition != _partition) return null;
-      if (raw == null || raw.isEmpty) return null;
-      return _pendingBroadcast =
-          PendingBroadcast.fromJson(json.decode(raw) as Map<String, dynamic>);
+      raw = await _storage.read(key: _pendingKey);
     } catch (e) {
-      debugPrint('UtxoService: pending broadcast not read: $e');
+      throw SendJournalException('the record of the last send could not be '
+          'read: $e');
+    }
+    if (partition != _partition) return null;
+    if (raw == null || raw.isEmpty) return null;
+    final PendingBroadcast stored;
+    try {
+      stored = PendingBroadcast.fromJson(json.decode(raw) as Map<String, dynamic>);
+    } catch (e) {
+      throw SendJournalException('the record of the last send could not be '
+          'decoded: $e');
+    }
+    if (stored.settled) {
+      // A tombstone: the network answered for it and the delete failed
+      // then. Try the delete again, and hand back nothing.
+      await clearPendingBroadcast();
       return null;
     }
+    return _pendingBroadcast = stored;
   }
 
   /// Record [pending] before its request goes out, so a reply that never
-  /// arrives leaves it for the next send to settle. The in-memory copy
-  /// holds for this process whether or not the write lands.
+  /// arrives leaves it for the next send to settle. The write comes first
+  /// and must land: a record held in memory alone is lost with the process,
+  /// and the send is refused rather than made without it.
   Future<void> setPendingBroadcast(PendingBroadcast pending) async {
-    _pendingBroadcast = pending;
     try {
       await _storage.write(
           key: _pendingKey, value: json.encode(pending.toJson()));
     } catch (e) {
-      debugPrint('UtxoService: pending broadcast not written: $e');
+      throw SendJournalException('the record of this send could not be '
+          'written: $e');
     }
+    _pendingBroadcast = pending;
   }
 
-  /// Drop the record: the network answered, one way or the other.
+  /// Drop the record: the network answered, one way or the other. When the
+  /// delete fails, the record is marked settled in place, so a later read
+  /// does not take it for a broadcast still unanswered.
   Future<void> clearPendingBroadcast() async {
+    final record = _pendingBroadcast;
     _pendingBroadcast = null;
     try {
       await _storage.delete(key: _pendingKey);
+      return;
     } catch (e) {
-      debugPrint('UtxoService: pending broadcast not cleared: $e');
+      debugPrint('UtxoService: pending broadcast not deleted: $e');
+    }
+    try {
+      final tombstone = (record ?? await _readStoredPending())?.asSettled();
+      if (tombstone != null) {
+        await _storage.write(
+            key: _pendingKey, value: json.encode(tombstone.toJson()));
+      }
+    } catch (e) {
+      debugPrint('UtxoService: pending broadcast not marked settled: $e');
     }
   }
+
+  Future<PendingBroadcast?> _readStoredPending() async {
+    final raw = await _storage.read(key: _pendingKey);
+    if (raw == null || raw.isEmpty) return null;
+    return PendingBroadcast.fromJson(json.decode(raw) as Map<String, dynamic>);
+  }
+
+  /// Whether the tracker holds an output of [txid]: a change coin synced
+  /// from the indexer, which means the network has that transaction.
+  bool holdsOutputOf(String txid) => _utxos.any((u) => u.txid == txid);
 
   /// All tracked UTXOs for the current wallet.
   List<Utxo> get utxos => List.unmodifiable(_utxos);

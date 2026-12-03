@@ -270,6 +270,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
         msg = 'Transaction missing inputs — UTXOs may have been spent';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
+      } else if (raw.contains('BroadcastUnsettled')) {
+        msg = 'The send you tried before is not confirmed or ruled out yet. '
+            'Check Activity and try again later.';
+      } else if (raw.contains('SendJournal')) {
+        msg = 'The record of your sends could not be read or kept. '
+            'Try again.';
       } else if (raw.contains('EarlierSendSettled')) {
         msg = 'The send you tried before went through. This one was not '
             'made; check Activity.';

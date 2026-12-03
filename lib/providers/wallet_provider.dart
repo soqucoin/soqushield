@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/pending_broadcast.dart';
 import '../models/wallet_keys.dart';
 import '../models/utxo.dart';
 import '../models/wallet_record.dart';
@@ -889,6 +890,9 @@ class WalletNotifier extends Notifier<WalletState> {
           await _syncTransactionHistory(tip, electrumUtxos, generation);
           if (stale()) return;
 
+          await _settlePendingWithIndexer();
+          if (stale()) return;
+
           // ── F6 FIX: Auto-clear pending when confirmed balance already
           //    reflects the expected post-TX amount ──
           // When ElectrumX returns unconfirmedSoq == 0 but we still have a
@@ -1064,6 +1068,15 @@ class WalletNotifier extends Notifier<WalletState> {
         assetType: AssetType.soq,
         confidential: false,
       );
+
+      // A send settled from an earlier broadcast may already be in the
+      // history (the refresh found it at the indexer, or it was recorded
+      // when its reply was lost): then nothing is added or deducted twice.
+      if (state.recentTransactions.any((t) => t.txid == txid)) {
+        state = state.copyWith(isLoading: false);
+        _startFastRefresh();
+        return txid;
+      }
 
       // SB-F2: record the outgoing tx in the Activity feed. Append + persist
       // on broadcast success so it shows immediately and survives restart.
@@ -1251,6 +1264,44 @@ class WalletNotifier extends Notifier<WalletState> {
 
   /// Sync transaction history from ElectrumX into the Activity feed.
   ///
+  /// A broadcast whose reply was lost is settled here too, without a new
+  /// send and without the send screen's balance gate: when the indexer has
+  /// the transaction, it went through, the record goes, and the send joins
+  /// the history once. A balance that already fell by its amount is not
+  /// touched; the refresh above read it from the chain.
+  Future<void> _settlePendingWithIndexer() async {
+    final PendingBroadcast? pending;
+    try {
+      pending = await _utxoService.pendingBroadcast();
+    } catch (e) {
+      debugPrint('REFRESH: pending broadcast not read: $e');
+      return;
+    }
+    if (pending == null) return;
+    final record = pending;
+    try {
+      await _balanceService.getRawTransaction(record.txid);
+    } catch (_) {
+      return; // not there, or no answer: the record stays
+    }
+    await _utxoService.clearPendingBroadcast();
+    if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
+    final updatedHistory = [
+      WalletTransaction(
+        txid: record.txid,
+        type: TxType.sent,
+        amount: record.amountSat / 100000000,
+        timestamp: record.createdAt,
+        confirmations: 0,
+      ),
+      ...state.recentTransactions,
+    ];
+    state = state.copyWith(recentTransactions: updatedHistory);
+    await TxHistoryService.save(updatedHistory);
+    debugPrint('REFRESH: the broadcast of ${pending.txid} settled at the '
+        'indexer');
+  }
+
   /// Compares chain-reported txids against locally-tracked transactions
   /// and discovers new incoming TXs (pool payouts, external deposits) that
   /// weren't initiated from SoquShield.

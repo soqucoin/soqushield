@@ -19,13 +19,28 @@ class PendingBroadcast {
   final int amountSat;
   final DateTime createdAt;
 
+  /// True once the network has answered for this record and the record
+  /// could not be deleted: a tombstone, so it is never taken for a
+  /// broadcast still unanswered.
+  final bool settled;
+
   const PendingBroadcast({
     required this.hex,
     required this.txid,
     required this.toAddress,
     required this.amountSat,
     required this.createdAt,
+    this.settled = false,
   });
+
+  PendingBroadcast asSettled() => PendingBroadcast(
+        hex: hex,
+        txid: txid,
+        toAddress: toAddress,
+        amountSat: amountSat,
+        createdAt: createdAt,
+        settled: true,
+      );
 
   Map<String, dynamic> toJson() => {
         'hex': hex,
@@ -33,6 +48,7 @@ class PendingBroadcast {
         'toAddress': toAddress,
         'amountSat': amountSat,
         'createdAt': createdAt.toIso8601String(),
+        'settled': settled,
       };
 
   factory PendingBroadcast.fromJson(Map<String, dynamic> json) =>
@@ -42,5 +58,17 @@ class PendingBroadcast {
         toAddress: json['toAddress'] as String,
         amountSat: json['amountSat'] as int,
         createdAt: DateTime.parse(json['createdAt'] as String),
+        settled: json['settled'] == true,
       );
+}
+
+/// Thrown when the record of a broadcast cannot be read or written: no send
+/// goes out while the wallet cannot tell whether one is still unanswered,
+/// or cannot keep the one it is about to make.
+class SendJournalException implements Exception {
+  final String message;
+  const SendJournalException(this.message);
+
+  @override
+  String toString() => 'SendJournal: $message';
 }
