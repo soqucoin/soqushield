@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/services/backup_service.dart';
 import 'package:soqushield/services/secure_storage_service.dart';
+import 'package:soqushield/services/xmss_key_manager.dart';
 
 import 'lite_test_support.dart';
 
@@ -50,6 +51,32 @@ void main() {
     final bytes = (await backup.exportBackup(_password))!;
 
     expect(await backup.importBackup(bytes, _password), _phrase);
+  });
+
+  test('importBackup hands the phrase back and installs nothing', () async {
+    installSecureStorageMock();
+    final storage = SecureStorageService();
+    await storage.storeWallet(
+      mnemonic: _phrase,
+      keys: WalletKeys(
+        publicKey: Uint8List(WalletKeys.pubKeySize),
+        address: 'sq1test',
+        derivationPath: "m/44'/21329'/0'/0/0",
+        accountIndex: 0,
+        createdAt: DateTime(2026, 1, 1),
+      ),
+      network: SoqNetwork.mainnet,
+    );
+    final backup = BackupService(storage);
+    final bytes = (await backup.exportBackup(_password))!;
+    final callsBefore = secureStorageCalls.length;
+
+    final mnemonic = await backup.importBackup(bytes, _password);
+
+    expect(mnemonic, _phrase);
+    expect(secureStorageCalls.skip(callsBefore).where((c) => c.startsWith('write')), isEmpty,
+        reason: 'reading a backup writes nothing');
+    expect(await XmssKeyManager().hasVault(), isFalse);
   });
 
   test('a screen or provider of the app reads the backup file back', () {

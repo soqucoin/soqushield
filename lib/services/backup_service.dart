@@ -149,12 +149,15 @@ class BackupService {
     return buf.toBytes();
   }
 
-  /// Import wallet data from an encrypted `.soqbackup` file.
+  /// Open an encrypted `.soqbackup` file with [password] and hand back the
+  /// phrase it holds.
   ///
-  /// Decrypts using [password], validates the payload, and stores
-  /// the mnemonic to secure storage.
-  ///
-  /// Returns the wallet address on success.
+  /// ⛔ Nothing is stored here. The restore screen puts the phrase in its
+  /// word cells, and the usual Restore follows, with its checks. An XMSS
+  /// vault the file carries (SB-2, written by the export for backups of
+  /// earlier builds) stays in the file: this build has no use for a vault
+  /// and installing one before a restore is confirmed left keys on the
+  /// device of whoever opened the file.
   Future<String> importBackup(Uint8List fileBytes, String password) async {
     // Validate format
     if (fileBytes.length < 49) {
@@ -206,14 +209,6 @@ class BackupService {
 
       if (mnemonic == null || mnemonic.isEmpty) {
         throw BackupException('Backup file contains no mnemonic');
-      }
-
-      // SB-2 (Option A): restore the XMSS vault keystate if the backup carries
-      // it. importVaultMap() is a no-op when a vault already exists on-device,
-      // so this never clobbers a live seed.
-      final xmssVault = payload['xmssVault'];
-      if (xmssVault is Map<String, dynamic>) {
-        await XmssKeyManager().importVaultMap(xmssVault);
       }
 
       return mnemonic;

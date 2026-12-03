@@ -263,14 +263,16 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
 
   /// Asks for the backup's password, opens [bytes] with it, and puts the
   /// phrase in the word cells. The file is read by BackupService.importBackup,
-  /// the one reader of the format the export writes.
+  /// the one reader of the format the export writes, which stores nothing:
+  /// the usual Restore follows, with its checks.
   Future<void> _fillFromBackup(Uint8List bytes) async {
     final password = await _askBackupPassword();
-    if (password == null || password.isEmpty) return;
+    if (!mounted || password == null || password.isEmpty) return;
     setState(() => _error = null);
     try {
       final mnemonic = await BackupService(SecureStorageService())
           .importBackup(bytes, password);
+      if (!mounted) return;
       final words = mnemonic.trim().split(RegExp(r'\s+'));
       if (words.length != 24) {
         setState(() => _error = 'The backup does not hold a 24-word phrase');
@@ -278,9 +280,9 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
       }
       _fillWords(words);
     } on BackupException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } catch (e) {
-      setState(() => _error = 'Unable to read the backup');
+      if (mounted) setState(() => _error = 'Unable to read the backup');
     }
   }
 
@@ -407,6 +409,7 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
 
     try {
       await ref.read(walletProvider.notifier).restoreFromMnemonic(mnemonic);
+      if (!mounted) return;
 
       // SB-F1: a restored wallet must ALSO register the account name that the
       // auth gate (hasAccount → soq_account_name) checks on cold start.
