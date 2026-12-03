@@ -43,6 +43,13 @@ class WalletTransaction {
   });
 }
 
+/// What [WalletNotifier.createWallet] and [WalletNotifier.restoreFromMnemonic]
+/// report in [WalletState.error] on a device that already holds a wallet:
+/// nothing may store a phrase over the one the device has.
+const String kWalletAlreadyOnDevice =
+    'This device already holds a wallet. Unlock it, or wipe it from '
+    'Settings before you create or restore another.';
+
 /// Full wallet state — real keys, real balance, real address.
 class WalletState {
   /// SOQ confirmed balance from UTXO set
@@ -415,8 +422,26 @@ class WalletNotifier extends Notifier<WalletState> {
     }
   }
 
+  /// ⛔ The onboarding writes, [createWallet] and [restoreFromMnemonic],
+  /// store a phrase in the wallet slot that is open. On a device that holds
+  /// a wallet they would store it OVER the phrase of that wallet, the only
+  /// copy of its funds the device has. So they write nothing unless the
+  /// device holds none, neither in this notifier's state nor in storage,
+  /// and report [kWalletAlreadyOnDevice] instead. A second wallet goes
+  /// through [createAdditionalWallet] or [importAdditionalWallet], which
+  /// take a slot of their own.
+  Future<bool> _deviceHoldsWallet() async =>
+      state.hasWallet || await _storageService.hasWallet();
+
   /// Create a new wallet with a fresh mnemonic on the current network.
+  ///
+  /// For a device with no wallet: on one that holds a wallet nothing is
+  /// written and the state reports [kWalletAlreadyOnDevice].
   Future<void> createWallet(String accountName) async {
+    if (await _deviceHoldsWallet()) {
+      state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
@@ -728,7 +753,14 @@ class WalletNotifier extends Notifier<WalletState> {
       SecureStorageService()..setWallet(_storageService.walletId);
 
   /// Restore wallet from existing mnemonic on the current network.
+  ///
+  /// For a device with no wallet: on one that holds a wallet nothing is
+  /// written and the state reports [kWalletAlreadyOnDevice].
   Future<void> restoreFromMnemonic(String mnemonic) async {
+    if (await _deviceHoldsWallet()) {
+      state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
