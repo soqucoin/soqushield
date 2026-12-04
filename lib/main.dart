@@ -129,8 +129,10 @@ class _SoquShieldAppState extends ConsumerState<SoquShieldApp>
     WidgetsBinding.instance.addObserver(this);
     // A lock is a state; the lock screen is routed here, so a lock from the
     // background rule or the inactivity timeout reaches the user wherever
-    // the app is. Only a lock of an unlocked wallet navigates: at launch the
-    // splash routes the first state itself.
+    // the app is. This listener navigates only on a lock of an unlocked
+    // wallet: at launch the splash routes the first state itself. The router
+    // also sends a locked wallet to the lock screen on each change of the
+    // status it reads from here (`refreshListenable` in router.dart).
     ref.listenManual<AsyncValue<AuthStatus>>(authProvider, (previous, next) {
       // The router guards every route by this: a locked wallet opens nothing
       // but the lock screen, whatever route the platform names. An auth
