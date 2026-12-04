@@ -1000,10 +1000,6 @@ class WalletNotifier extends Notifier<WalletState> {
     });
   }
 
-  /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
-  ///
-  /// Returns the transaction ID on success.
-  /// Throws [InsufficientFundsException] or [RpcException] on failure.
   /// The fee rate, in SOQ/kB, the send screen last fetched through
   /// [refreshFeeRate]: the rate every quote and the send itself are priced
   /// at, so the figure shown and the fee paid come from one answer.
@@ -1039,10 +1035,17 @@ class WalletNotifier extends Notifier<WalletState> {
     );
   }
 
-  /// Send [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
+  /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
+  ///
+  /// Sends [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
   /// [feePerKb]: the figure and the rate the screen showed, taken before
   /// the credential and handed through unchanged. A caller that shows no
   /// figure is held to [TxBuilder.defaultMaxFeeSat].
+  ///
+  /// Returns the transaction ID on success.
+  /// Throws [FeeAboveQuoteException], before anything is signed, when the
+  /// fee would exceed that bound; [InsufficientFundsException] or
+  /// [RpcException] on other failures.
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,

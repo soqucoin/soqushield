@@ -74,8 +74,8 @@ class TxBuilder {
   static const int minRelayFeeSatPerKb = 100000;
 
   /// Change at or under this, in koinu, is not paid out: it stays in the
-  /// transaction as fee. The quote counts it, so the figure shown is the fee
-  /// paid, not the fee modelled.
+  /// transaction as fee. The quote counts it, as the builder's check of the
+  /// fee paid does.
   static const int dustSat = 100000;
 
   /// The fee, in koinu, a transaction of [inputCount] inputs and
@@ -128,7 +128,7 @@ class TxBuilder {
     if (selected == null) return null;
     final feeSat = feeFor(selected.length);
     // Change under the dust threshold is dropped into the fee below, so the
-    // quote carries it: what is shown is what is paid.
+    // quote counts it, as the builder's check of the fee paid does.
     final changeSat = Utxo.totalValueSat(selected) - amountSat - feeSat;
     final droppedSat = changeSat > 0 && changeSat <= dustSat ? changeSat : 0;
     return FeeQuote(
@@ -344,8 +344,9 @@ class TxBuilder {
       }
 
       // ⛔ THE FEE PAID, not the fee modelled: change under the dust threshold
-      // was just dropped into it. SOQ in less SOQ out is what the network
-      // collects, and it may not exceed the figure the person saw either.
+      // was just dropped into it. SOQ in less SOQ out, computed from the coin
+      // values the gateway reported, may not exceed the figure the person saw
+      // either.
       final soqInSat = Utxo.totalValueSat(
           selected.where((u) => u.assetType == AssetType.soq).toList());
       final soqOutSat = outputs
