@@ -12,6 +12,7 @@ import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/services/auth_service.dart';
+import 'package:soqushield/services/tx_builder.dart';
 import 'package:soqushield/models/fiat_currency.dart';
 import 'package:soqushield/providers/display_prefs_provider.dart';
 import 'package:soqushield/providers/price_provider.dart';
@@ -207,6 +208,19 @@ class MockWalletNotifier extends Notifier<WalletState> implements WalletNotifier
   void clearKeyCache() {}
   @override
   Future<void> setNetwork(network) async => state = state.copyWith(network: network);
+  /// The rate and the quote the send screen takes before it sends: the
+  /// relay floor, and the 0.005 SOQ figure the screen has always shown in
+  /// these tests, so the gate tests keep their arithmetic.
+  @override
+  Future<double> refreshFeeRate() async =>
+      TxBuilder.minRelayFeeSatPerKb / 100000000;
+  @override
+  FeeQuote? quoteFee(double amount) => FeeQuote(
+        amountSat: (amount * 100000000).round(),
+        feePerKb: TxBuilder.minRelayFeeSatPerKb / 100000000,
+        inputCount: 2,
+        feeSat: 500000,
+      );
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }

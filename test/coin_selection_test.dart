@@ -91,12 +91,17 @@ Future<void> _add(UtxoService utxos, int count, int valueSat, AssetType asset,
   }
 }
 
+/// The fee bound a send screen that quoted these many-input sends would
+/// pass. These cases are about which coins are taken, so it is wide.
+const int _shownFeeSat = 10 * 100000000;
+
 Future<String> _sendUsdsoq(TxBuilder b, double amount) => b.sendTransaction(
       toAddress: _address,
       amountSoq: amount,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
+      maxFeeSat: _shownFeeSat,
       assetType: AssetType.usdsoq,
     );
 
@@ -106,6 +111,7 @@ Future<String> _send(TxBuilder b, double amountSoq) => b.sendTransaction(
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
+      maxFeeSat: _shownFeeSat,
     );
 
 void main() {

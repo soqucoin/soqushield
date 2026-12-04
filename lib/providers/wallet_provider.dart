@@ -1000,22 +1000,73 @@ class WalletNotifier extends Notifier<WalletState> {
     });
   }
 
+  /// The fee rate, in SOQ/kB, the send screen last fetched through
+  /// [refreshFeeRate]: the rate every quote and the send itself are priced
+  /// at, so the figure shown and the fee paid come from one answer.
+  double? _feePerKb;
+
+  /// Ask the network for the fee rate the next send is priced at, and keep
+  /// it. On no answer the rate is the relay floor, the least a transaction
+  /// can pay, so a gateway outage never raises a fee. Returns the rate.
+  Future<double> refreshFeeRate() async {
+    double rate;
+    try {
+      rate = await _rpcService.estimateSmartFee(6);
+    } catch (e) {
+      debugPrint('FEE: estimateSmartFee failed, pricing at the floor: $e');
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    if (!rate.isFinite || rate <= 0) {
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    return _feePerKb = rate;
+  }
+
+  /// The fee a send of [amount] SOQ pays right now, from the coins this
+  /// wallet holds at the rate [refreshFeeRate] fetched: the figure the send
+  /// screen shows, and the bound [sendTransaction] holds the send to. Null
+  /// before a rate is fetched, or when the coins do not cover the send.
+  FeeQuote? quoteFee(double amount) {
+    final rate = _feePerKb;
+    if (rate == null) return null;
+    return _txBuilder.quoteSoqFee(
+      amountSat: (amount * 100000000).round(),
+      feePerKb: rate,
+    );
+  }
+
   /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
   ///
+  /// Sends [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
+  /// [feePerKb]: the figure and the rate the screen showed, taken before
+  /// the credential and handed through unchanged. A caller that shows no
+  /// figure is held to [TxBuilder.defaultMaxFeeSat].
+  ///
   /// Returns the transaction ID on success.
-  /// Throws [InsufficientFundsException] or [RpcException] on failure.
+  /// Throws [FeeAboveQuoteException], before anything is signed, when the
+  /// fee would exceed that bound; [InsufficientFundsException] or
+  /// [RpcException] on other failures.
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
   }) =>
       // One at a time with opening a wallet and switching the network: the
       // key derived below must belong to the wallet whose coins are spent,
       // and must not land in the cache after a switch has cleared it.
-      _walletOp(() => _sendLocked(toAddress: toAddress, amount: amount));
+      _walletOp(() => _sendLocked(
+            toAddress: toAddress,
+            amount: amount,
+            feePerKb: feePerKb,
+            maxFeeSat: maxFeeSat,
+          ));
 
   Future<String> _sendLocked({
     required String toAddress,
     required double amount,
+    required double? feePerKb,
+    required int? maxFeeSat,
   }) async {
     if (!state.hasWallet) throw Exception('No wallet');
     // The send screen refuses before the credential on no chain tip; this is
@@ -1061,6 +1112,13 @@ class WalletNotifier extends Notifier<WalletState> {
         secretKey: secretKey,
         publicKey: publicKey,
         myAddress: state.address,
+        // ⛔ The approval, unchanged: the rate the screen priced at, so the
+        // gateway is not asked again, and the figure it showed, which the
+        // fee may not exceed. Nothing here recomputes it: a coin pruned by
+        // the sync above, or a rate that landed since, can only make the
+        // builder refuse and the screen quote again.
+        feePerKb: feePerKb,
+        maxFeeSat: maxFeeSat,
         assetType: AssetType.soq,
         confidential: false,
       );
@@ -1075,15 +1133,19 @@ class WalletNotifier extends Notifier<WalletState> {
         confirmations: 0,
       );
 
-      // Optimistic balance: immediately deduct the sent amount + fee
-      // so the user sees the balance change before on-chain confirmation.
-      // Dilithium TXs are ~4kB, so fee ≈ 0.005 SOQ at minrelaytxfee
-      final estFee = 0.005;
-      final optimisticBalance = state.balance - amount - estFee;
+      // Optimistic balance: take off the amount and the fee the send was
+      // bound to, so the balance changes before on-chain confirmation. The
+      // builder refused any send that would pay more. With the screen's
+      // figure, the send pays less only when the coins changed since the
+      // quote. With no figure, the builder's default bound is taken off,
+      // and the send can pay less with no coin changed. The next refresh
+      // replaces both figures with the chain's.
+      final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
+      final optimisticBalance = state.balance - amount - feeSoq;
       final updatedHistory = [sentTx, ...state.recentTransactions];
       state = state.copyWith(
         balance: optimisticBalance > 0 ? optimisticBalance : 0,
-        pendingBalance: -(amount + estFee),
+        pendingBalance: -(amount + feeSoq),
         isLoading: false,
         recentTransactions: updatedHistory,
       );
