@@ -1135,9 +1135,11 @@ class WalletNotifier extends Notifier<WalletState> {
 
       // Optimistic balance: take off the amount and the fee the send was
       // bound to, so the balance changes before on-chain confirmation. The
-      // builder refused any send that would pay more; it pays less only when
-      // the coins changed since the quote, and the next refresh replaces
-      // both figures with the chain's.
+      // builder refused any send that would pay more. With the screen's
+      // figure, the send pays less only when the coins changed since the
+      // quote. With no figure, the builder's default bound is taken off,
+      // and the send can pay less with no coin changed. The next refresh
+      // replaces both figures with the chain's.
       final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
       final optimisticBalance = state.balance - amount - feeSoq;
       final updatedHistory = [sentTx, ...state.recentTransactions];
