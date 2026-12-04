@@ -5,6 +5,7 @@
 // the value signed must be the coin's value on chain. The builder reads it
 // from the coin's parent transaction, checked against the coin's txid, and
 // signs nothing when the value the gateway reported differs.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -66,6 +67,9 @@ class _Parent {
 
 /// What the gateway answers `getrawtransaction` with, by txid.
 final _served = <String, String>{};
+
+/// How long the gateway takes to answer `getrawtransaction`.
+var _parentDelay = Duration.zero;
 final _broadcast = <String>[];
 
 http.Client _gateway() => MockClient((req) async {
@@ -81,6 +85,7 @@ http.Client _gateway() => MockClient((req) async {
               }),
               200);
         case 'getrawtransaction':
+          await Future<void>.delayed(_parentDelay);
           final raw = _served[params.first as String];
           return http.Response(
               json.encode(raw == null
@@ -100,7 +105,8 @@ http.Client _gateway() => MockClient((req) async {
 /// A wallet whose tracker holds coin i at outpoint [outpoints] i with the
 /// value the gateway reported, [reportedSat] i.
 Future<TxBuilder> _wallet(
-    List<(String, int)> outpoints, List<int> reportedSat) async {
+    List<(String, int)> outpoints, List<int> reportedSat,
+    {Duration? inputCheckDeadline}) async {
   final rpc = RpcService(client: _gateway(), network: SoqNetwork.mainnet);
   final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   for (var i = 0; i < reportedSat.length; i++) {
@@ -114,7 +120,9 @@ Future<TxBuilder> _wallet(
       confirmations: 6,
     ));
   }
-  return TxBuilder(rpc, utxos);
+  return inputCheckDeadline == null
+      ? TxBuilder(rpc, utxos)
+      : TxBuilder(rpc, utxos, inputCheckDeadline: inputCheckDeadline);
 }
 
 void main() {
@@ -129,6 +137,7 @@ void main() {
     installSecureStorageMock();
     _broadcast.clear();
     _served.clear();
+    _parentDelay = Duration.zero;
     pa = _Parent(1, [a]);
     pb = _Parent(2, [b]);
     _served[pa.txid] = pa.hexTx;
@@ -224,6 +233,30 @@ void main() {
       expect(_broadcast, isEmpty);
       expect(e, isA<InputValueMismatchException>());
     });
+  });
+
+  test('the check of the parents has one deadline for the whole send',
+      () async {
+    // Each parent answers within the gateway's own timeout; together they
+    // take longer than the deadline, and nothing is signed.
+    _parentDelay = const Duration(milliseconds: 300);
+    Object? e;
+    try {
+      await (await _wallet(coins, [a, b],
+              inputCheckDeadline: const Duration(milliseconds: 450)))
+          .sendTransaction(
+        toAddress: _address,
+        amountSoq: 10.0,
+        secretKey: sk,
+        publicKey: pk,
+        myAddress: _address,
+        feePerKb: 0.001,
+      );
+    } catch (err) {
+      e = err;
+    }
+    expect(_broadcast, isEmpty);
+    expect(e, isA<TimeoutException>());
   });
 
   test('the refusal names the coin', () async {

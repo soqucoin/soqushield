@@ -1,4 +1,5 @@
 // ignore_for_file: unused_element
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:convert/convert.dart';
@@ -69,7 +70,13 @@ class TxBuilder {
   final RpcService _rpc;
   final UtxoService _utxoService;
 
-  TxBuilder(this._rpc, this._utxoService);
+  /// The longest the check of a send's parent transactions may take, all
+  /// requests together; past it the send is refused before anything is
+  /// signed. The gateway's own timeout bounds each request, not their sum.
+  final Duration inputCheckDeadline;
+
+  TxBuilder(this._rpc, this._utxoService,
+      {this.inputCheckDeadline = const Duration(seconds: 60)});
 
   /// minrelaytxfee, in koinu per kB: 0.001 SOQ/kB.
   static const int minRelayFeeSatPerKb = 100000;
@@ -418,14 +425,22 @@ class TxBuilder {
   /// must hash to the coin's txid, and must hold the reported value at the
   /// coin's output index. A difference, or a parent that cannot be read,
   /// throws [InputValueMismatchException]; a parent that cannot be fetched
-  /// throws the gateway's error. Either way nothing is signed.
+  /// throws the gateway's error, and the whole check past
+  /// [inputCheckDeadline] a [TimeoutException]. Either way nothing is signed.
   Future<void> _checkInputValues(List<Utxo> inputs) async {
+    final clock = Stopwatch()..start();
     final parents = <String, ParsedTx>{};
     for (final input in inputs) {
       final txid = input.txid.toLowerCase();
       var parent = parents[txid];
       if (parent == null) {
-        final raw = await _rpc.getRawTransactionHex(txid);
+        // Each request waits only for what is left of the deadline, and none
+        // starts after it.
+        final left = inputCheckDeadline - clock.elapsed;
+        if (left <= Duration.zero) {
+          throw TimeoutException('checking the coins\' parents', inputCheckDeadline);
+        }
+        final raw = await _rpc.getRawTransactionHex(txid).timeout(left);
         try {
           parent = TxParser.parse(raw);
         } catch (_) {

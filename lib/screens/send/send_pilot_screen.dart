@@ -318,7 +318,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             'Nothing was sent.';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
-      } else if (raw.contains('Network error')) {
+      } else if (raw.contains('Network error') ||
+          raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';
       } else {
         msg = 'Transaction failed. Please try again.';
