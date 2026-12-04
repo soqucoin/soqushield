@@ -3,6 +3,7 @@
 // provider mocks that arm no timers.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
@@ -11,6 +12,8 @@ import 'package:hashlib/hashlib.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
@@ -321,3 +324,26 @@ class TestParents {
         : {'result': raw, 'error': null};
   }
 }
+
+/// A test gateway's answer to [req], a JSON-RPC call or a batch of calls, as
+/// the public routes serve them: [one] answers a call, given its body, and a
+/// batch is answered call by call, each answer carrying its call's id.
+Future<http.Response> answerRpc(http.Request req,
+    Future<http.Response> Function(Map<String, dynamic> call) one) async {
+  final body = json.decode(req.body);
+  if (body is! List) return one(body as Map<String, dynamic>);
+  return http.Response(
+      json.encode([
+        for (final call in body.cast<Map<String, dynamic>>())
+          {
+            ...json.decode((await one(call)).body) as Map<String, dynamic>,
+            'id': call['id'],
+          }
+      ]),
+      200);
+}
+
+/// A test gateway that answers JSON-RPC calls and batches with [one].
+http.Client rpcMock(
+        Future<http.Response> Function(Map<String, dynamic> call) one) =>
+    MockClient((req) => answerRpc(req, one));

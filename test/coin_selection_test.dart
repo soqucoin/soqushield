@@ -12,7 +12,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/services/rpc_service.dart';
@@ -40,8 +39,7 @@ final _parents = TestParents();
 /// A node that quotes the relay floor and accepts whatever it is handed.
 /// [broadcast] captures the raw hex the builder actually sent.
 RpcService _rpc({void Function(String hex)? broadcast}) => RpcService(
-      client: MockClient((req) async {
-        final body = json.decode(req.body) as Map<String, dynamic>;
+      client: rpcMock((body) async {
         switch (body['method']) {
           case 'estimatesmartfee':
             return http.Response(

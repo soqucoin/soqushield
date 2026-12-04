@@ -12,7 +12,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
@@ -41,8 +40,7 @@ class _Gateway {
   int feeRequests = 0;
   String? broadcast;
 
-  http.Client get client => MockClient((req) async {
-        final body = json.decode(req.body) as Map<String, dynamic>;
+  http.Client get client => rpcMock((body) async {
         switch (body['method']) {
           case 'estimatesmartfee':
             feeRequests++;

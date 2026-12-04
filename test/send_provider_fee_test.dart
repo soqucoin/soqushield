@@ -47,22 +47,23 @@ class _Gateway {
 
   http.Client get client => MockClient((req) async {
         if (req.method == 'POST') {
-          final body = jsonDecode(req.body) as Map<String, dynamic>;
-          switch (body['method']) {
-            case 'estimatesmartfee':
-              feeRequests++;
-              return _ok({
-                'result': {'feerate': rate},
-                'error': null,
-              });
-            case 'getrawtransaction':
-              return _ok(parents.answer(body['params'] as List));
-            case 'sendrawtransaction':
-              broadcast = (body['params'] as List).first as String;
-              return _ok({'result': 'f' * 64, 'error': null});
-            default:
-              return _ok({'result': null, 'error': null});
-          }
+          return answerRpc(req, (body) async {
+            switch (body['method']) {
+              case 'estimatesmartfee':
+                feeRequests++;
+                return _ok({
+                  'result': {'feerate': rate},
+                  'error': null,
+                });
+              case 'getrawtransaction':
+                return _ok(parents.answer(body['params'] as List));
+              case 'sendrawtransaction':
+                broadcast = (body['params'] as List).first as String;
+                return _ok({'result': 'f' * 64, 'error': null});
+              default:
+                return _ok({'result': null, 'error': null});
+            }
+          });
         }
         final p = req.url.path;
         if (p == '/api/v2/multi-balance/$address') {

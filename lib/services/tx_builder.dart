@@ -1,5 +1,6 @@
 // ignore_for_file: unused_element
 import 'dart:async';
+import 'dart:math' show min;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:convert/convert.dart';
@@ -429,28 +430,40 @@ class TxBuilder {
   /// [inputCheckDeadline] a [TimeoutException]. Either way nothing is signed.
   Future<void> _checkInputValues(List<Utxo> inputs) async {
     final clock = Stopwatch()..start();
-    final parents = <String, ParsedTx>{};
+    // Each parent once, with the first coin it holds for a refusal to name.
+    final firstVout = <String, int>{};
     for (final input in inputs) {
-      final txid = input.txid.toLowerCase();
-      var parent = parents[txid];
-      if (parent == null) {
-        // Each request waits only for what is left of the deadline, and none
-        // starts after it.
-        final left = inputCheckDeadline - clock.elapsed;
-        if (left <= Duration.zero) {
-          throw TimeoutException('checking the coins\' parents', inputCheckDeadline);
-        }
-        final raw = await _rpc.getRawTransactionHex(txid).timeout(left);
+      firstVout.putIfAbsent(input.txid.toLowerCase(), () => input.vout);
+    }
+    final txids = firstVout.keys.toList();
+    final parents = <String, ParsedTx>{};
+    // The parents go in batches of up to [RpcService.maxBatch] calls, which
+    // the public routes count as one request each.
+    for (var i = 0; i < txids.length; i += RpcService.maxBatch) {
+      final batch = txids.sublist(i, min(i + RpcService.maxBatch, txids.length));
+      // Each request waits only for what is left of the deadline, and none
+      // starts after it.
+      final left = inputCheckDeadline - clock.elapsed;
+      if (left <= Duration.zero) {
+        throw TimeoutException('checking the coins\' parents', inputCheckDeadline);
+      }
+      final raws = await _rpc.getRawTransactionHexes(batch).timeout(left);
+      for (final txid in batch) {
+        final ParsedTx parent;
         try {
-          parent = TxParser.parse(raw);
+          parent = TxParser.parse(raws[txid]!);
         } catch (_) {
-          throw InputValueMismatchException(txid: txid, vout: input.vout);
+          throw InputValueMismatchException(txid: txid, vout: firstVout[txid]!);
         }
         if (parent.txid != txid) {
-          throw InputValueMismatchException(txid: txid, vout: input.vout);
+          throw InputValueMismatchException(txid: txid, vout: firstVout[txid]!);
         }
         parents[txid] = parent;
       }
+    }
+    for (final input in inputs) {
+      final txid = input.txid.toLowerCase();
+      final parent = parents[txid]!;
       if (input.vout < 0 ||
           input.vout >= parent.outputs.length ||
           parent.outputs[input.vout].valueSat != input.valueSat) {

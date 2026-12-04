@@ -13,7 +13,6 @@ import 'package:convert/convert.dart';
 import 'package:hashlib/hashlib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:soqushield/crypto/dilithium_ffi_bindings.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
@@ -72,8 +71,7 @@ final _served = <String, String>{};
 var _parentDelay = Duration.zero;
 final _broadcast = <String>[];
 
-http.Client _gateway() => MockClient((req) async {
-      final body = json.decode(req.body) as Map<String, dynamic>;
+http.Client _gateway() => rpcMock((body) async {
       final params = body['params'] as List;
       switch (body['method']) {
         case 'sendrawtransaction':
