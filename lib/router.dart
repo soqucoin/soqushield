@@ -42,7 +42,8 @@ final routeAuth = ValueNotifier<AuthStatus?>(null);
 /// lock screen. A status not yet known (the storage check at a cold start)
 /// guards nothing for the moments it takes: the lock applies when it
 /// resolves, when the router re-reads it, and the app treats a check that
-/// has not answered within the splash's grace, or that failed, as locked.
+/// has not answered within the router's grace (3 s from the app's start,
+/// before the splash's own fallback), or that failed, as locked.
 /// A cold start never opens a named route at all: see
 /// `overridePlatformDefaultLocation` below.
 @visibleForTesting

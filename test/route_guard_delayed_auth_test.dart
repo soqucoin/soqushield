@@ -2,7 +2,8 @@
 //
 // A locked wallet is redirected to the lock screen (launch_route_lock_test).
 // A check that has not answered leaves the status unknown; after the
-// splash's grace the app treats that as locked, and a failed check is
+// router's grace (3 s from the app's start) the app treats that as locked,
+// and a failed check is
 // locked at once, so a route the platform pushes in either state lands on
 // the lock screen and not on the screen it names.
 
