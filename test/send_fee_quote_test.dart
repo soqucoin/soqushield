@@ -24,6 +24,7 @@ import 'package:soqushield/services/rpc_service.dart';
 import 'package:soqushield/services/tx_builder.dart';
 import 'package:soqushield/services/tx_parser.dart';
 import 'package:soqushield/services/utxo_service.dart';
+import 'package:soqushield/theme/figures.dart';
 import 'package:soqushield/theme/instrument.dart';
 
 import 'lite_test_support.dart';
@@ -187,8 +188,8 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), _address);
     await tester.enterText(find.byType(TextField).at(0), '1');
     await tester.pump();
-    expect(find.textContaining('0.0123'), findsWidgets,
-        reason: 'the quote is the fee shown');
+    expect(find.textContaining('0.0124'), findsWidgets,
+        reason: 'the quote is the fee shown, rounded up');
 
     final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
     await tester.ensureVisible(send);
@@ -201,11 +202,46 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
     await tester.pump(const Duration(minutes: 1));
   });
+
+  testWidgets('the fee shown is never below the quote', (tester) async {
+    // Ten inputs at the floor: 3,764,800 koinu, 0.037648 SOQ. Rounded to
+    // the nearest fourth place it would read 0.0376, below the fee paid.
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authProvider
+            .overrideWith(() => MockAuthNotifier(AuthStatus.authenticated)),
+        authServiceProvider.overrideWithValue(FakeAuthService()),
+        sessionProvider.overrideWith(MockSessionNotifier.new),
+        quietDisplayPrefs,
+        quietPrice,
+        walletProvider.overrideWith(() => _ApprovingWallet(feeSat: 3764800)),
+      ],
+      child: const MaterialApp(home: SendPilotScreen()),
+    ));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).at(0), '4.9');
+    await tester.pump();
+
+    expect(find.textContaining('0.0376'), findsNothing,
+        reason: 'the fee line shows a figure below the quote');
+    expect(find.textContaining('FEE ~0.0377 '), findsOneWidget,
+        reason: 'the fee line rounds up');
+    final figure = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((p) => p.painter)
+        .whereType<TxAnatomyPainter>()
+        .single;
+    expect(figure.feeValue, '~0.0377', reason: 'the figure rounds up');
+
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    await tester.pump(const Duration(minutes: 1));
+  });
 }
 
 /// A wallet whose quote is a known figure, recording what each send carries.
 class _ApprovingWallet extends MockWalletNotifier {
-  _ApprovingWallet()
+  _ApprovingWallet({this.feeSat = 1234567})
       : super(WalletState(
           balance: 100000,
           blockHeight: 100,
@@ -221,6 +257,7 @@ class _ApprovingWallet extends MockWalletNotifier {
           isInitialized: true,
         ));
 
+  final int feeSat;
   final approvals = <(double, int)>[];
 
   @override
@@ -231,7 +268,7 @@ class _ApprovingWallet extends MockWalletNotifier {
         amountSat: (amount * _koinu).round(),
         feePerKb: 0.002,
         inputCount: 3,
-        feeSat: 1234567,
+        feeSat: feeSat,
       );
 
   @override

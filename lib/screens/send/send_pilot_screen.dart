@@ -59,6 +59,20 @@ String formatKoinu(int koinu) {
   return '$whole.$frac';
 }
 
+/// [koinu] as SOQ to [places] decimal places (at most eight), rounded up, so
+/// a fee shown is never below the fee it stands for.
+String formatKoinuUp(int koinu, int places) {
+  var unit = 1;
+  for (var i = places; i < 8; i++) {
+    unit *= 10;
+  }
+  final up = (koinu + unit - 1) ~/ unit * unit;
+  final whole = up ~/ 100000000;
+  if (places == 0) return '$whole';
+  final frac = (up % 100000000).toString().padLeft(8, '0');
+  return '$whole.${frac.substring(0, places)}';
+}
+
 class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     with TickerProviderStateMixin, InstrumentFigureMixin {
   final _amountCtrl = TextEditingController();
@@ -154,9 +168,9 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   }
 
   String _formatFee(double fee, String ticker) {
-    if (fee >= 1.0) return '${fee.toStringAsFixed(2)} $ticker';
-    if (fee >= 0.01) return '${fee.toStringAsFixed(4)} $ticker';
-    return '${fee.toStringAsFixed(6)} $ticker';
+    final koinu = toKoinu(fee);
+    final places = koinu >= 100000000 ? 2 : (koinu >= 1000000 ? 4 : 6);
+    return '${formatKoinuUp(koinu, places)} $ticker';
   }
 
   /// Maximum sendable amount — the consensus MoneyRange cap (MAX_MONEY, a
@@ -405,7 +419,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
                         ? (masked ? maskedAmount : change.toStringAsFixed(2))
                         : '—',
                     feeValue:
-                        _feeLoading ? '…' : '~${fee.toStringAsFixed(4)}',
+                        _feeLoading ? '…' : '~${formatKoinuUp(toKoinu(fee), 4)}',
                     feeSub: 'FEE',
                     sigLabel: 'ML-DSA-44 · 2,420 B',
                     overspend: overspend,
