@@ -2,8 +2,8 @@
 //
 // The screen takes the provider's quote before the device credential and
 // hands its rate and figure to WalletNotifier.sendTransaction. These cases
-// run a real provider against one gateway whose rate rises after the quote,
-// and read the fee of the transaction the gateway was asked to broadcast.
+// run a real provider against one gateway whose rate or coin changes after
+// the quote, and read the fee of the transaction the gateway was asked to broadcast.
 
 import 'dart:convert';
 import 'dart:io';
@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/services/tx_builder.dart';
 import 'package:soqushield/services/tx_parser.dart';
 
 import 'lite_test_support.dart';
@@ -24,8 +25,8 @@ const _koinu = 100000000;
 const _floor = 0.001;
 const _coinSat = 10 * _koinu;
 
-/// The REST bridge and the RPC endpoint in one: one confirmed coin of 10 SOQ
-/// for [address], tip 777, and [rate] in SOQ/kB for every `estimatesmartfee`.
+/// The REST bridge and the RPC endpoint in one: one confirmed coin, of 10 SOQ
+/// until a case changes it, for [address], tip 777, and [rate] in SOQ/kB for every `estimatesmartfee`.
 /// Keeps the raw transaction it is asked to broadcast.
 class _Gateway {
   _Gateway(this.address);
@@ -34,6 +35,8 @@ class _Gateway {
   double rate = _floor;
   int feeRequests = 0;
   String? broadcast;
+  int coinSat = _coinSat;
+  String coinTxid = 'ab' * 32;
 
   http.Response _ok(Object body) => http.Response(jsonEncode(body), 200);
 
@@ -70,10 +73,10 @@ class _Gateway {
           return _ok({
             'utxos': [
               {
-                'txid': 'ab' * 32,
+                'txid': coinTxid,
                 'vout': 0,
-                'value_soq': _coinSat / _koinu,
-                'value': _coinSat,
+                'value_soq': coinSat / _koinu,
+                'value': coinSat,
                 'height': 100,
               }
             ]
@@ -90,7 +93,7 @@ class _Gateway {
     if (raw == null) return null;
     final tx = TxParser.parse(raw);
     expect(tx.inputs.length, 1);
-    return _coinSat - tx.outputs.fold<int>(0, (s, o) => s + o.valueSat);
+    return coinSat - tx.outputs.fold<int>(0, (s, o) => s + o.valueSat);
   }
 }
 
@@ -201,5 +204,32 @@ void main() {
     expect((s.balance * _koinu).round(), _coinSat - out,
         reason: 'the send took 1 SOQ and ${quote.feeSat} koinu of fee');
     expect((s.pendingBalance * _koinu).round(), -out);
+  });
+
+  test('a coin that changes after the quote does not raise the fee paid',
+      () async {
+    final wallet = container.read(walletProvider.notifier);
+    expect(await wallet.refreshFeeRate(), _floor);
+    final quote = wallet.quoteFee(1.0)!;
+    expect(quote.feeSat, 382800);
+
+    // At the send the quoted coin is gone and the gateway reports another,
+    // whose change is under the dust threshold: the change becomes fee,
+    // 50,000 koinu above the quote and below TxBuilder.defaultMaxFeeSat.
+    gateway.coinTxid = 'cd' * 32;
+    gateway.coinSat = _koinu + quote.feeSat + 50000;
+    expect(quote.feeSat + 50000 < TxBuilder.defaultMaxFeeSat, isTrue);
+
+    await expectLater(
+      wallet.sendTransaction(
+        toAddress: address,
+        amount: 1.0,
+        feePerKb: quote.feePerKb,
+        maxFeeSat: quote.feeSat,
+      ),
+      throwsA(isA<FeeAboveQuoteException>()),
+    );
+    expect(gateway.broadcast, isNull,
+        reason: 'the screen showed ${quote.feeSat} koinu');
   });
 }
