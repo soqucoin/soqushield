@@ -141,17 +141,19 @@ class _SoquShieldAppState extends ConsumerState<SoquShieldApp>
         router.go('/lock');
       }
     }, fireImmediately: true);
-    // An auth check that has not answered within the splash's own grace is
-    // a locked wallet to the router as well: the splash falls back to the
-    // lock screen then, and a route the platform pushes afterwards must
-    // land there too, not on the screen it names.
+    // An auth check that has not answered within [authGrace] of the app's
+    // start is a locked wallet to the router, so a route the platform pushes
+    // afterwards lands on the lock screen, not on the screen it names. The
+    // grace ends before the splash's own fallback to the lock screen, which
+    // comes about 5.5 s after the splash starts.
     _authGrace = Timer(authGrace, () {
       if (routeAuth.value == null) routeAuth.value = AuthStatus.locked;
     });
   }
 
   /// How long the router waits for the auth check before it treats the
-  /// wallet as locked: the splash's grace before its own fallback.
+  /// wallet as locked, counted from the app's start. It ends before the
+  /// splash's own fallback (2.5 s to its routing, then 3 s more).
   static const authGrace = Duration(seconds: 3);
   Timer? _authGrace;
 
