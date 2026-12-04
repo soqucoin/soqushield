@@ -1,0 +1,184 @@
+// A send through the wallet provider pays the figure the screen quoted.
+//
+// The screen takes the provider's quote before the device credential and
+// hands its rate and figure to WalletNotifier.sendTransaction. These cases
+// run a real provider against one gateway whose rate rises after the quote,
+// and read the fee of the transaction the gateway was asked to broadcast.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:soqushield/models/wallet_keys.dart';
+import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/services/tx_parser.dart';
+
+import 'lite_test_support.dart';
+
+const _koinu = 100000000;
+const _floor = 0.001;
+const _coinSat = 10 * _koinu;
+
+/// The REST bridge and the RPC endpoint in one: one confirmed coin of 10 SOQ
+/// for [address], tip 777, and [rate] in SOQ/kB for every `estimatesmartfee`.
+/// Keeps the raw transaction it is asked to broadcast.
+class _Gateway {
+  _Gateway(this.address);
+
+  final String address;
+  double rate = _floor;
+  int feeRequests = 0;
+  String? broadcast;
+
+  http.Response _ok(Object body) => http.Response(jsonEncode(body), 200);
+
+  http.Client get client => MockClient((req) async {
+        if (req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          switch (body['method']) {
+            case 'estimatesmartfee':
+              feeRequests++;
+              return _ok({
+                'result': {'feerate': rate},
+                'error': null,
+              });
+            case 'sendrawtransaction':
+              broadcast = (body['params'] as List).first as String;
+              return _ok({'result': 'f' * 64, 'error': null});
+            default:
+              return _ok({'result': null, 'error': null});
+          }
+        }
+        final p = req.url.path;
+        if (p == '/api/v2/multi-balance/$address') {
+          return _ok({
+            'soq': {
+              'confirmed': _coinSat,
+              'unconfirmed': 0,
+              'confirmed_soq': _coinSat / _koinu,
+              'unconfirmed_soq': 0.0,
+            }
+          });
+        }
+        if (p == '/api/v2/tip') return _ok({'height': 777});
+        if (p == '/api/v2/utxos/$address') {
+          return _ok({
+            'utxos': [
+              {
+                'txid': 'ab' * 32,
+                'vout': 0,
+                'value_soq': _coinSat / _koinu,
+                'value': _coinSat,
+                'height': 100,
+              }
+            ]
+          });
+        }
+        if (p.startsWith('/api/v2/history/')) return _ok({'transactions': []});
+        return http.Response('not found', 404);
+      });
+
+  /// The fee of the broadcast transaction, in koinu: its one coin less what
+  /// it pays out.
+  int? get feePaid {
+    final raw = broadcast;
+    if (raw == null) return null;
+    final tx = TxParser.parse(raw);
+    expect(tx.inputs.length, 1);
+    return _coinSat - tx.outputs.fold<int>(0, (s, o) => s + o.valueSat);
+  }
+}
+
+/// Refuses every request the app opens outside the mock client.
+class _RefusingHttpClient implements HttpClient {
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) =>
+      throw const SocketException('no network in tests');
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _RefusingOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _RefusingHttpClient();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final kat = jsonDecode(File('test/derivation.kat.json').readAsStringSync())
+      as Map<String, dynamic>;
+  final mnemonic = kat['mnemonic'] as String;
+  final address = (kat['vectors'] as List)
+      .cast<Map<String, dynamic>>()
+      .firstWhere((v) => v['network'] == 'mainnet' && v['accountIndex'] == 0)[
+          'address'] as String;
+
+  late ProviderContainer container;
+  late _Gateway gateway;
+
+  setUp(() async {
+    installSecureStorageMock();
+    SharedPreferences.setMockInitialValues({});
+    HttpOverrides.global = _RefusingOverrides();
+    secureStore['soq_mnemonic_v2'] = mnemonic;
+    secureStore['soq_address_v2'] = address;
+    secureStore['soq_deriv_path_v2'] = "m/44'/21329'/0'/0/0";
+    secureStore['soq_account_index_v2'] = '0';
+    secureStore['soq_backup_confirmed_v2'] = 'true';
+    secureStore['soq_network_v2'] = SoqNetwork.mainnet.name;
+    secureStore['soq_mainnet_switch_v1'] = 'kept';
+
+    gateway = _Gateway(address);
+    // The services create their HTTP clients when the provider is built.
+    container = http.runWithClient(() {
+      final c = ProviderContainer();
+      c.read(walletProvider);
+      return c;
+    }, () => gateway.client);
+    for (var i = 0; i < 400; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      final s = container.read(walletProvider);
+      if (!s.isLoading && s.blockHeight > 0) break;
+    }
+  });
+
+  tearDown(() async {
+    await container.read(walletProvider.notifier).wipeWallet();
+    container.dispose();
+    HttpOverrides.global = null;
+  });
+
+  test('a rate that rises after the quote does not raise the fee paid',
+      () async {
+    final wallet = container.read(walletProvider.notifier);
+    expect(container.read(walletProvider).blockHeight, 777);
+
+    // The screen: one rate request when it opens, then the quote at the tap.
+    expect(await wallet.refreshFeeRate(), _floor);
+    final quote = wallet.quoteFee(1.0)!;
+    expect(quote.feeSat, 382800, reason: 'one input, two outputs, the floor');
+
+    // The gateway answers every later request a hundred times higher.
+    gateway.rate = _floor * 100;
+    final requestsAtQuote = gateway.feeRequests;
+
+    await wallet.sendTransaction(
+      toAddress: address,
+      amount: 1.0,
+      feePerKb: quote.feePerKb,
+      maxFeeSat: quote.feeSat,
+    );
+
+    expect(gateway.feeRequests, requestsAtQuote,
+        reason: 'the send is priced at the rate the screen quoted at');
+    expect(gateway.feePaid, quote.feeSat,
+        reason: 'the screen quoted ${quote.feeSat} koinu');
+  });
+}
