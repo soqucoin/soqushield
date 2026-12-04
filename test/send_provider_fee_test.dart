@@ -181,4 +181,25 @@ void main() {
     expect(gateway.feePaid, quote.feeSat,
         reason: 'the screen quoted ${quote.feeSat} koinu');
   });
+
+  test('the balance shown after a send falls by the amount and the figure '
+      'the send was bound to', () async {
+    final wallet = container.read(walletProvider.notifier);
+    expect(container.read(walletProvider).balance, 10.0);
+
+    await wallet.refreshFeeRate();
+    final quote = wallet.quoteFee(1.0)!;
+    await wallet.sendTransaction(
+      toAddress: address,
+      amount: 1.0,
+      feePerKb: quote.feePerKb,
+      maxFeeSat: quote.feeSat,
+    );
+
+    final s = container.read(walletProvider);
+    final out = _koinu + quote.feeSat;
+    expect((s.balance * _koinu).round(), _coinSat - out,
+        reason: 'the send took 1 SOQ and ${quote.feeSat} koinu of fee');
+    expect((s.pendingBalance * _koinu).round(), -out);
+  });
 }

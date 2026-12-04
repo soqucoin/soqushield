@@ -1130,15 +1130,17 @@ class WalletNotifier extends Notifier<WalletState> {
         confirmations: 0,
       );
 
-      // Optimistic balance: immediately deduct the sent amount + fee
-      // so the user sees the balance change before on-chain confirmation.
-      // Dilithium TXs are ~4kB, so fee ≈ 0.005 SOQ at minrelaytxfee
-      final estFee = 0.005;
-      final optimisticBalance = state.balance - amount - estFee;
+      // Optimistic balance: take off the amount and the fee the send was
+      // bound to, so the balance changes before on-chain confirmation. The
+      // builder refused any send that would pay more; it pays less only when
+      // the coins changed since the quote, and the next refresh replaces
+      // both figures with the chain's.
+      final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
+      final optimisticBalance = state.balance - amount - feeSoq;
       final updatedHistory = [sentTx, ...state.recentTransactions];
       state = state.copyWith(
         balance: optimisticBalance > 0 ? optimisticBalance : 0,
-        pendingBalance: -(amount + estFee),
+        pendingBalance: -(amount + feeSoq),
         isLoading: false,
         recentTransactions: updatedHistory,
       );
