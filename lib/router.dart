@@ -26,7 +26,10 @@ final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
 /// The auth status the router guards every route by. The app keeps it
 /// current from the auth provider, and the router re-reads it on each
-/// change, so a lock that lands while a screen is up replaces that screen.
+/// change. The re-read redirects the location at the bottom of the stack
+/// only: a route the platform pushes is replaced by the lock screen when
+/// the lock lands, and a screen pushed over the lock screen or the splash
+/// is not.
 final routeAuth = ValueNotifier<AuthStatus?>(null);
 
 /// Where a route may open under [status].
