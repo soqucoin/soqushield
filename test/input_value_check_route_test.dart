@@ -3,6 +3,7 @@
 // deadline.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show sleep;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,10 @@ class _Gw {
 
   /// How long each HTTP request takes.
   Duration delay = Duration.zero;
+
+  /// How long each HTTP request blocks the event loop, so that its answer
+  /// arrives before any timer can fire.
+  Duration busy = Duration.zero;
 
   /// The public endpoint's limit: 100 requests a minute for each address.
   int? limit;
@@ -75,7 +80,11 @@ class _Gw {
     if (body is List && body.length > 10) {
       return _refuse(400, 'Batch requests limited to 10 calls');
     }
-    await Future<void>.delayed(delay);
+    if (busy > Duration.zero) {
+      sleep(busy);
+    } else {
+      await Future<void>.delayed(delay);
+    }
     completedAfter++;
     if (body is List) {
       return http.Response(
@@ -230,6 +239,19 @@ void main() {
     expect(gw.count, 2, reason: 'none started after it');
     expect(atThrow, 1);
     expect(gw.completedAfter, 2, reason: 'the second ran on past the deadline');
+    expect(gw.broadcast, isEmpty);
+  });
+
+  test('a batch that returns after the deadline before its timer fires: '
+      'no further batch starts', () async {
+    final gw = _Gw()..busy = const Duration(milliseconds: 400);
+    final b = await _builder(gw, [
+      for (var i = 0; i < 11; i++)
+        _coin(gw.parents.pay(_k, _v1), 0, _k)
+    ], deadline: const Duration(milliseconds: 300));
+    final e = await send(b, 10.0);
+    expect(gw.count, 1, reason: 'no second batch after the deadline');
+    expect(e, isA<TimeoutException>());
     expect(gw.broadcast, isEmpty);
   });
 }
