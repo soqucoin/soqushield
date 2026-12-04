@@ -56,7 +56,7 @@ void main() {
 
       expect(find.text('TRANSACTION FAILED'), findsOneWidget);
       expect(
-          find.text('Too many requests to the server from this device. '
+          find.text('Too many requests to the server from this network address. '
               'Nothing was sent. Wait a minute and try again.'),
           findsOneWidget);
 

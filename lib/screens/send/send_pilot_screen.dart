@@ -314,7 +314,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
           raw.contains('RpcException(429)')) {
         // The route refused the request past its limit, before the node
         // saw it: -429 from its Worker, 429 from a refusal with no JSON.
-        msg = 'Too many requests to the server from this device. '
+        msg = 'Too many requests to the server from this network address. '
             'Nothing was sent. Wait a minute and try again.';
       } else if (raw.contains('FeeAboveQuote')) {
         msg = 'The network fee would be above the figure shown. '
