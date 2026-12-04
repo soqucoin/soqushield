@@ -36,7 +36,12 @@ class _Gateway {
   int feeRequests = 0;
   String? broadcast;
   int coinSat = _coinSat;
-  String coinTxid = 'ab' * 32;
+  final parents = TestParents();
+  late String coinTxid = parents.pay(coinSat, parentSpk);
+
+  /// The script of the coin's parent output. The builder checks the value it
+  /// holds, not the script.
+  final String parentSpk = '5120${'bb' * 32}';
 
   http.Response _ok(Object body) => http.Response(jsonEncode(body), 200);
 
@@ -50,6 +55,8 @@ class _Gateway {
                 'result': {'feerate': rate},
                 'error': null,
               });
+            case 'getrawtransaction':
+              return _ok(parents.answer(body['params'] as List));
             case 'sendrawtransaction':
               broadcast = (body['params'] as List).first as String;
               return _ok({'result': 'f' * 64, 'error': null});
@@ -216,8 +223,8 @@ void main() {
     // At the send the quoted coin is gone and the gateway reports another,
     // whose change is under the dust threshold: the change becomes fee,
     // 50,000 koinu above the quote and below TxBuilder.defaultMaxFeeSat.
-    gateway.coinTxid = 'cd' * 32;
     gateway.coinSat = _koinu + quote.feeSat + 50000;
+    gateway.coinTxid = gateway.parents.pay(gateway.coinSat, gateway.parentSpk);
     expect(quote.feeSat + 50000 < TxBuilder.defaultMaxFeeSat, isTrue);
 
     await expectLater(

@@ -9,6 +9,7 @@ import '../models/transaction.dart';
 import '../services/rpc_service.dart';
 import '../models/wallet_keys.dart';
 import '../services/utxo_service.dart';
+import 'tx_parser.dart';
 
 /// Asset type byte for multi-asset output construction.
 /// Matches CTxOut::nAssetType in the L1 consensus.
@@ -255,6 +256,8 @@ class TxBuilder {
     // are also removed from the tracker by recordSentTransaction.
     _utxoService.reserveUtxos(selected);
     try {
+      await _checkInputValues(selected);
+
       // The fee this transaction pays, from the SAME function selection
       // priced against — so the amount deducted is the amount collected for,
       // and the change arithmetic below can never come out negative on a
@@ -345,8 +348,8 @@ class TxBuilder {
 
       // ⛔ THE FEE PAID, not the fee modelled: change under the dust threshold
       // was just dropped into it. SOQ in less SOQ out, computed from the coin
-      // values the gateway reported, may not exceed the figure the person saw
-      // either.
+      // values checked against their parent transactions above, may not
+      // exceed the figure the person saw either.
       final soqInSat = Utxo.totalValueSat(
           selected.where((u) => u.assetType == AssetType.soq).toList());
       final soqOutSat = outputs
@@ -406,6 +409,38 @@ class TxBuilder {
       // SB-8: release the reservation on every exit (success, throw, or
       // insufficient-change) so the coins aren't stranded as unspendable.
       _utxoService.releaseUtxos(selected);
+    }
+  }
+
+  /// ⛔ THE VALUES SIGNED ARE THE CHAIN'S. Each input's signature commits to
+  /// that input's own value only, so a value the gateway reported is not
+  /// signed until it is checked: the coin's parent transaction is fetched,
+  /// must hash to the coin's txid, and must hold the reported value at the
+  /// coin's output index. A difference, or a parent that cannot be read,
+  /// throws [InputValueMismatchException]; a parent that cannot be fetched
+  /// throws the gateway's error. Either way nothing is signed.
+  Future<void> _checkInputValues(List<Utxo> inputs) async {
+    final parents = <String, ParsedTx>{};
+    for (final input in inputs) {
+      final txid = input.txid.toLowerCase();
+      var parent = parents[txid];
+      if (parent == null) {
+        final raw = await _rpc.getRawTransactionHex(txid);
+        try {
+          parent = TxParser.parse(raw);
+        } catch (_) {
+          throw InputValueMismatchException(txid: txid, vout: input.vout);
+        }
+        if (parent.txid != txid) {
+          throw InputValueMismatchException(txid: txid, vout: input.vout);
+        }
+        parents[txid] = parent;
+      }
+      if (input.vout < 0 ||
+          input.vout >= parent.outputs.length ||
+          parent.outputs[input.vout].valueSat != input.valueSat) {
+        throw InputValueMismatchException(txid: txid, vout: input.vout);
+      }
     }
   }
 
@@ -1209,6 +1244,20 @@ class FeeAboveQuoteException implements Exception {
   String toString() =>
       'FeeAboveQuote: the send would pay ${feeSat / 100000000} SOQ, '
       'above the ${quotedSat / 100000000} SOQ shown';
+}
+
+/// Thrown, before anything is signed, when a coin's reported value is not the
+/// value its parent transaction holds, or the parent cannot be read.
+class InputValueMismatchException implements Exception {
+  final String txid;
+  final int vout;
+
+  const InputValueMismatchException({required this.txid, required this.vout});
+
+  @override
+  String toString() =>
+      'InputValueMismatch: the value reported for coin $txid:$vout is not '
+      'the value its parent transaction holds';
 }
 
 /// Thrown when the wallet doesn't have enough UTXOs for a transaction.

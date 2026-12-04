@@ -35,6 +35,7 @@ class _Gateway {
   _Gateway(this.answers);
 
   final List<double?> answers;
+  final parents = TestParents();
   int feeRequests = 0;
   String? broadcast;
 
@@ -54,6 +55,9 @@ class _Gateway {
                   'error': null,
                 }),
                 200);
+          case 'getrawtransaction':
+            return http.Response(
+                json.encode(parents.answer(body['params'] as List)), 200);
           case 'sendrawtransaction':
             broadcast = (body['params'] as List).first as String;
             return http.Response(
@@ -94,7 +98,7 @@ Future<int?> _feeOfSend(
   final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   for (var i = 0; i < coins; i++) {
     await utxos.addUtxo(Utxo(
-      txid: (i + 1).toRadixString(16).padLeft(64, '0'),
+      txid: gateway.parents.pay(coinSat, '5120${'bb' * 32}'),
       vout: 0,
       value: coinSat / _koinu,
       valueSat: coinSat,

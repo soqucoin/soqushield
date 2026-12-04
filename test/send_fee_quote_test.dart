@@ -37,6 +37,7 @@ const _floor = 0.001;
 /// A gateway at the relay floor that counts the rate requests and keeps
 /// what it is asked to broadcast.
 class _Gateway {
+  final parents = TestParents();
   int feeRequests = 0;
   String? broadcast;
 
@@ -51,6 +52,9 @@ class _Gateway {
                   'error': null,
                 }),
                 200);
+          case 'getrawtransaction':
+            return http.Response(
+                json.encode(parents.answer(body['params'] as List)), 200);
           case 'sendrawtransaction':
             broadcast = (body['params'] as List).first as String;
             return http.Response(
@@ -62,13 +66,18 @@ class _Gateway {
       });
 }
 
+/// The value of each coin [_wallet] made, by txid.
+final _coinSat = <String, int>{};
+
 /// A builder over a wallet of confirmed coins of [coinsSat] each.
 Future<TxBuilder> _wallet(_Gateway gateway, List<int> coinsSat) async {
   final rpc = RpcService(client: gateway.client, network: SoqNetwork.mainnet);
   final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   for (var i = 0; i < coinsSat.length; i++) {
+    final txid = gateway.parents.pay(coinsSat[i], '5120${'bb' * 32}');
+    _coinSat[txid] = coinsSat[i];
     await utxos.addUtxo(Utxo(
-      txid: (i + 1).toRadixString(16).padLeft(64, '0'),
+      txid: txid,
       vout: 0,
       value: coinsSat[i] / _koinu,
       valueSat: coinsSat[i],
@@ -93,12 +102,10 @@ Future<String> _send(TxBuilder b, double amountSoq,
     );
 
 /// The fee, in koinu, of the broadcast transaction: coins in less outputs.
-int _feePaid(String raw, List<int> coinsSat) {
+int _feePaid(String raw) {
   final tx = TxParser.parse(raw);
-  final inSat = tx.inputs.fold<int>(0, (sum, i) {
-    final n = int.parse(i.prevTxid, radix: 16) - 1;
-    return sum + coinsSat[n];
-  });
+  final inSat =
+      tx.inputs.fold<int>(0, (sum, i) => sum + _coinSat[i.prevTxid]!);
   final outSat = tx.outputs.fold<int>(0, (sum, o) => sum + o.valueSat);
   return inSat - outSat;
 }
@@ -120,7 +127,7 @@ void main() {
     await _send(b, 4.9, feePerKb: quote.feePerKb, maxFeeSat: quote.feeSat);
 
     expect(gateway.broadcast, isNotNull);
-    expect(_feePaid(gateway.broadcast!, coins), quote.feeSat);
+    expect(_feePaid(gateway.broadcast!), quote.feeSat);
     expect(gateway.feeRequests, 0, reason: 'the rate was the quote\'s');
   });
 
@@ -165,7 +172,7 @@ void main() {
     expect(gateway.broadcast, isNull);
 
     await _send(b, 1.0, feePerKb: _floor, maxFeeSat: quote.feeSat);
-    expect(_feePaid(gateway.broadcast!, coins), quote.feeSat);
+    expect(_feePaid(gateway.broadcast!), quote.feeSat);
   });
 
   testWidgets('the send screen hands the provider the figure it showed',

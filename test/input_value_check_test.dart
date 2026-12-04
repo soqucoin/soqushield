@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
-import 'package:crypto/crypto.dart';
+import 'package:hashlib/hashlib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -165,29 +165,33 @@ void main() {
   });
 
   test('a coin reported high is not signed for', () async {
-    await send(coins, [a + under, b]);
+    final e = await send(coins, [a + under, b]);
     expect(_broadcast, isEmpty);
+    expect(e, isA<InputValueMismatchException>());
   });
 
   test('a parent that does not hash to the coin txid is not taken', () async {
     // The gateway answers for coin A with another transaction that pays the
     // low value it reported.
     _served[pa.txid] = _Parent(3, [a - under]).hexTx;
-    await send(coins, [a - under, b]);
+    final e = await send(coins, [a - under, b]);
     expect(_broadcast, isEmpty);
+    expect(e, isA<InputValueMismatchException>());
   });
 
   test('a coin whose output index is not in its parent is not signed for',
       () async {
-    await send([(pa.txid, 1), (pb.txid, 0)], [a, b]);
+    final e = await send([(pa.txid, 1), (pb.txid, 0)], [a, b]);
     expect(_broadcast, isEmpty);
+    expect(e, isA<InputValueMismatchException>());
   });
 
   test('a coin whose parent the gateway does not serve is not signed for',
       () async {
     _served.remove(pb.txid);
-    await send(coins, [a, b]);
+    final e = await send(coins, [a, b]);
     expect(_broadcast, isEmpty);
+    expect(e, isA<RpcException>());
   });
 
   test('control: coins reported at their true values are signed', () async {
@@ -198,5 +202,34 @@ void main() {
     await send([(pa.txid, 0), (pb2.txid, 1)], [a, b]);
     expect(_broadcast, hasLength(1),
         reason: 'the send is signed and offered to the gateway');
+  });
+
+  group('a parent with a witness, as the node serves it', () {
+    // A mainnet coinbase (block 75381) paying 100,000 SOQ at output 0.
+    const cbTxid =
+        '6cb35ab5b7ef2fe46fbe3266cd29e2a6164ab830eceaff7b0a7061664c79fccb';
+    const cbValue = 100000 * _k;
+    const cbRaw =
+        '010000000001010000000000000000000000000000000000000000000000000000000000000000ffffffff290375260101010175205b323032362d31322d30345430383a33343a32352e3838353435303437365a5dffffffff0200a0724e180900002251202324dd7031a7c0bdbf7237296bcb5dd1487737b0d53d3218375e2b1ac79426e70000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf90120000000000000000000000000000000000000000000000000000000000000000000000000';
+
+    test('its coin reported at its true value is signed', () async {
+      _served[cbTxid] = cbRaw;
+      await send([(cbTxid, 0)], [cbValue]);
+      expect(_broadcast, hasLength(1));
+    });
+
+    test('its coin reported low is not signed for', () async {
+      _served[cbTxid] = cbRaw;
+      final e = await send([(cbTxid, 0)], [cbValue - under]);
+      expect(_broadcast, isEmpty);
+      expect(e, isA<InputValueMismatchException>());
+    });
+  });
+
+  test('the refusal names the coin', () async {
+    final e = await send(coins, [a - under, b]);
+    expect(e, isA<InputValueMismatchException>());
+    expect((e as InputValueMismatchException).txid, pa.txid);
+    expect(e.vout, 0);
   });
 }

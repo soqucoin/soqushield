@@ -3,6 +3,10 @@
 // provider mocks that arm no timers.
 
 import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:convert/convert.dart';
+import 'package:hashlib/hashlib.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -266,3 +270,54 @@ class FixedDisplayPrefs extends Notifier<DisplayPrefs>
 /// stray poll cannot leave a pending timer behind.
 final quietPrice = soqPriceProvider.overrideWith(
     (ref) => Stream.value(SoqPrice.unavailable(DateTime.now())));
+
+/// The parent transactions a test gateway serves to `getrawtransaction`.
+///
+/// The builder signs a coin only after reading its value from the coin's
+/// parent transaction, checked against the coin's txid. A test coin is
+/// therefore an output of a parent made here: [pay] serializes a version 2
+/// transaction paying the value to the script at output 0 and returns its
+/// txid, the hash of those bytes.
+class TestParents {
+  final Map<String, String> _raw = {};
+  int _seed = 0;
+
+  /// A new parent paying [valueSat] to [spkHex] at output 0; its txid.
+  String pay(int valueSat, String spkHex) {
+    final n = ++_seed;
+    final spk = hex.decode(spkHex);
+    Uint8List le(int v, int bytes) => Uint8List.sublistView(
+        ByteData(8)..setInt64(0, v, Endian.little), 0, bytes);
+    final b = BytesBuilder()
+      ..add(le(2, 4))
+      ..add([1])
+      ..add(le(n, 8))
+      ..add(Uint8List(24))
+      ..add(le(0, 4))
+      ..add([0])
+      ..add(le(0xFFFFFFFF, 4))
+      ..add([1])
+      ..add(le(valueSat, 8))
+      ..add([spk.length, ...spk])
+      ..add(le(0, 4));
+    final raw = b.toBytes();
+    final txid = hex.encode(
+        sha256.convert(sha256.convert(raw).bytes).bytes.reversed.toList());
+    _raw[txid] = hex.encode(raw);
+    return txid;
+  }
+
+  /// The JSON-RPC answer to `getrawtransaction` with [params].
+  Map<String, dynamic> answer(List<dynamic> params) {
+    final raw = _raw[params.first as String];
+    return raw == null
+        ? {
+            'result': null,
+            'error': {
+              'code': -5,
+              'message': 'No such mempool or blockchain transaction'
+            }
+          }
+        : {'result': raw, 'error': null};
+  }
+}

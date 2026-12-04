@@ -106,6 +106,18 @@ class RpcService {
     return result as Map<String, dynamic>;
   }
 
+  /// A transaction's serialized bytes, in hex (`getrawtransaction`, verbose
+  /// 0). Without a transaction index the node still finds a confirmed
+  /// transaction while one of its outputs is unspent, and any transaction in
+  /// its mempool.
+  Future<String> getRawTransactionHex(String txid) async {
+    final result = await _call('getrawtransaction', [txid, 0]);
+    if (result is! String) {
+      throw const FormatException('getrawtransaction returned no hex');
+    }
+    return result;
+  }
+
   /// Broadcast a signed raw transaction hex.
   /// Returns the transaction ID on success.
   Future<String> sendRawTransaction(String txHex) async {
