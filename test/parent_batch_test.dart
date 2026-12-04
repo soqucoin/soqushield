@@ -79,7 +79,8 @@ void main() {
         [a, b]
       ]);
       expect(hexes.keys, unorderedEquals([a, b]));
-      expect(hexes[a], isNot(hexes[b]));
+      expect(hexes[a], gw.parents.answer([a])['result']);
+      expect(hexes[b], gw.parents.answer([b])['result']);
     });
 
     test('an answer missing is refused', () async {
