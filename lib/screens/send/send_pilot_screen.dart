@@ -305,14 +305,27 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
         msg = 'Transaction rejected — invalid format or inputs already spent';
       } else if (raw.contains('RpcException(-26)')) {
         msg = 'Transaction rejected by mempool — fee too low or policy violation';
-      } else if (raw.contains('RpcException(-25)')) {
+      } else if (raw.contains('RpcException(-25)') ||
+          raw.contains('RpcException(-5)')) {
+        // -5: a coin's parent transaction is not found, as for a coin
+        // already spent (the builder fetches each parent before signing).
         msg = 'Transaction missing inputs — UTXOs may have been spent';
+      } else if (raw.contains('RpcException(-429)') ||
+          raw.contains('RpcException(429)')) {
+        // The route refused the request past its limit, before the node
+        // saw it: -429 from its Worker, 429 from a refusal with no JSON.
+        msg = 'Too many requests to the server from this network address. '
+            'Nothing was sent. Wait a minute and try again.';
       } else if (raw.contains('FeeAboveQuote')) {
         msg = 'The network fee would be above the figure shown. '
             'Check the fee and try again.';
+      } else if (raw.contains('InputValueMismatch')) {
+        msg = 'A coin\'s value from the server does not match the chain. '
+            'Nothing was sent.';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
-      } else if (raw.contains('Network error')) {
+      } else if (raw.contains('Network error') ||
+          raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';
       } else {
         msg = 'Transaction failed. Please try again.';

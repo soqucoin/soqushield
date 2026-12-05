@@ -12,7 +12,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/services/rpc_service.dart';
@@ -34,15 +33,20 @@ int _feeAtFloor(int inputCount, int outputCount) {
   return ((_floorPerKb * size) / 1000).ceil();
 }
 
+/// The parents of the coins [_wallet] and [_add] make.
+final _parents = TestParents();
+
 /// A node that quotes the relay floor and accepts whatever it is handed.
 /// [broadcast] captures the raw hex the builder actually sent.
 RpcService _rpc({void Function(String hex)? broadcast}) => RpcService(
-      client: MockClient((req) async {
-        final body = json.decode(req.body) as Map<String, dynamic>;
+      client: rpcMock((body) async {
         switch (body['method']) {
           case 'estimatesmartfee':
             return http.Response(
                 json.encode({'result': {'feerate': 0.001}, 'error': null}), 200);
+          case 'getrawtransaction':
+            return http.Response(
+                json.encode(_parents.answer(body['params'] as List)), 200);
           case 'sendrawtransaction':
             broadcast?.call((body['params'] as List).first as String);
             return http.Response(
@@ -62,7 +66,7 @@ Future<UtxoService> _wallet(RpcService rpc, int count, int valueSat) async {
   final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   for (var i = 0; i < count; i++) {
     await utxos.addUtxo(Utxo(
-      txid: i.toRadixString(16).padLeft(64, '0'),
+      txid: _parents.pay(valueSat, '5120${'bb' * 32}'),
       vout: 0,
       value: valueSat / 100000000,
       valueSat: valueSat,
@@ -79,7 +83,7 @@ Future<void> _add(UtxoService utxos, int count, int valueSat, AssetType asset,
     {int seed = 0}) async {
   for (var i = 0; i < count; i++) {
     await utxos.addUtxo(Utxo(
-      txid: (seed + i).toRadixString(16).padLeft(64, '0'),
+      txid: _parents.pay(valueSat, '5120${'bb' * 32}'),
       vout: 0,
       value: valueSat / 100000000,
       valueSat: valueSat,

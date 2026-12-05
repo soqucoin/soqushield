@@ -14,7 +14,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/services/rpc_service.dart';
@@ -35,11 +34,11 @@ class _Gateway {
   _Gateway(this.answers);
 
   final List<double?> answers;
+  final parents = TestParents();
   int feeRequests = 0;
   String? broadcast;
 
-  http.Client get client => MockClient((req) async {
-        final body = json.decode(req.body) as Map<String, dynamic>;
+  http.Client get client => rpcMock((body) async {
         switch (body['method']) {
           case 'estimatesmartfee':
             final i = feeRequests < answers.length
@@ -54,6 +53,9 @@ class _Gateway {
                   'error': null,
                 }),
                 200);
+          case 'getrawtransaction':
+            return http.Response(
+                json.encode(parents.answer(body['params'] as List)), 200);
           case 'sendrawtransaction':
             broadcast = (body['params'] as List).first as String;
             return http.Response(
@@ -94,7 +96,7 @@ Future<int?> _feeOfSend(
   final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   for (var i = 0; i < coins; i++) {
     await utxos.addUtxo(Utxo(
-      txid: (i + 1).toRadixString(16).padLeft(64, '0'),
+      txid: gateway.parents.pay(coinSat, '5120${'bb' * 32}'),
       vout: 0,
       value: coinSat / _koinu,
       valueSat: coinSat,
