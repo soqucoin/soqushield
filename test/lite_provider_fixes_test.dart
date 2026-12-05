@@ -145,13 +145,15 @@ void main() {
   /// stagenet, tip 777, [mainnetUtxos] for the mainnet address, nothing else.
   /// The mainnet balance reply waits on [holdMainnetBalance] when given, the
   /// first history request on [holdMainnetHistory] and the first raw
-  /// transaction request on [holdRaw].
+  /// transaction request on [holdRaw]. Node calls go to [rpc] when given and
+  /// are refused otherwise.
   MockClient client({
     Completer<void>? holdMainnetBalance,
     List<Map<String, dynamic>> mainnetUtxos = const [],
     List<Map<String, dynamic>> mainnetHistory = const [],
     Completer<void>? holdMainnetHistory,
     Completer<void>? holdRaw,
+    Future<http.Response> Function(Map<String, dynamic> body)? rpc,
     List<Uri>? requests,
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
@@ -168,7 +170,10 @@ void main() {
     return MockClient((req) async {
       requests?.add(req.url);
       final p = req.url.path;
-      if (req.method != 'GET') return http.Response('rpc refused', 400);
+      if (req.method != 'GET') {
+        if (rpc == null) return http.Response('rpc refused', 400);
+        return rpc(jsonDecode(req.body) as Map<String, dynamic>);
+      }
       if (p == '/api/v2/multi-balance/$mainnetAddress') {
         if (holdMainnetBalance != null) await holdMainnetBalance.future;
         return ok(soq(42.0));
@@ -537,6 +542,69 @@ void main() {
       expect(otherRow().confirmations, 777 - 760 + 1,
           reason: 'the indexer no longer lists it; nothing says its count '
               'changed');
+    });
+
+    test('4l. a send a sync lists while the builder finishes is listed once',
+        () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final sendId = 'ef' * 32;
+      final recipient = (kat['vectors'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((v) =>
+              v['network'] == 'mainnet' && v['accountIndex'] == 1)['address']
+          as String;
+      final utxos = [deposit];
+      final history = <Map<String, dynamic>>[listed];
+      final decoding = Completer<void>();
+      final holdDecode = Completer<void>();
+      http.Response result(Object? r) =>
+          http.Response(jsonEncode({'result': r, 'error': null}), 200);
+      await bootWith(client(
+        mainnetUtxos: utxos,
+        mainnetHistory: history,
+        rpc: (body) async {
+          switch (body['method']) {
+            case 'estimatesmartfee':
+              return result({'feerate': 0.001});
+            case 'sendrawtransaction':
+              return result(sendId);
+            case 'decoderawtransaction':
+              // After the broadcast: the builder's own bookkeeping.
+              if (!decoding.isCompleted) decoding.complete();
+              await holdDecode.future;
+              return result(null);
+            default:
+              return result(null);
+          }
+        },
+      ));
+      expect(rows(), hasLength(1));
+      Iterable<WalletTransaction> sendRows() => container
+          .read(walletProvider)
+          .recentTransactions
+          .where((t) => t.txid == sendId);
+
+      final n = container.read(walletProvider.notifier);
+      final sending = n.sendTransaction(toAddress: recipient, amount: 1.0);
+      await decoding.future.timeout(const Duration(seconds: 10));
+
+      // Broadcast, and the builder still awaits. The indexer lists the send
+      // and its change; a sync runs.
+      utxos.add(_remoteUtxo('ef', 1, 3.99));
+      history.add({'txid': sendId, 'height': 0, 'confirmed': false});
+      await n.refreshBalance();
+      expect(sendRows(), hasLength(1), reason: 'the sync listed the send');
+
+      holdDecode.complete();
+      expect(await sending, sendId);
+
+      expect(sendRows(), hasLength(1));
+      expect(sendRows().single.type, TxType.sent);
+      expect(sendRows().single.amount, 1.0);
+      final prefs = await SharedPreferences.getInstance();
+      final saved =
+          jsonDecode(prefs.getString('soqshield_tx_history_mainnet')!) as List;
+      expect(saved.where((e) => e['txid'] == sendId), hasLength(1));
     });
 
     test('4d. rows an earlier build saved twice load once', () async {

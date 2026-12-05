@@ -1080,7 +1080,13 @@ class WalletNotifier extends Notifier<WalletState> {
       // Dilithium TXs are ~4kB, so fee ≈ 0.005 SOQ at minrelaytxfee
       final estFee = 0.005;
       final optimisticBalance = state.balance - amount - estFee;
-      final updatedHistory = [sentTx, ...state.recentTransactions];
+      // A history sync runs outside this queue, so one that ran while the
+      // builder finished its bookkeeping may have listed this id already:
+      // the send's own row takes its place.
+      final updatedHistory = [
+        sentTx,
+        ...state.recentTransactions.where((t) => t.txid != txid),
+      ];
       state = state.copyWith(
         balance: optimisticBalance > 0 ? optimisticBalance : 0,
         pendingBalance: -(amount + estFee),
