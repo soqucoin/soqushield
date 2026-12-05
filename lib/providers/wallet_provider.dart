@@ -890,7 +890,7 @@ class WalletNotifier extends Notifier<WalletState> {
           await _syncTransactionHistory(tip, electrumUtxos, generation);
           if (stale()) return;
 
-          await _settlePendingWithIndexer();
+          await _settlePendingWithIndexer(generation);
           if (stale()) return;
 
           // ── F6 FIX: Auto-clear pending when confirmed balance already
@@ -1331,7 +1331,14 @@ class WalletNotifier extends Notifier<WalletState> {
   /// the transaction, it went through, the record goes, and the send joins
   /// the history once. A balance that already fell by its amount is not
   /// touched; the refresh above read it from the chain.
-  Future<void> _settlePendingWithIndexer() async {
+  ///
+  /// It runs beside sends and switches, not under [_walletOp]: it acts only
+  /// on the record it read, in the partition it read it from, and writes
+  /// nothing once a switch, an open, a wipe or a restore has retired
+  /// [generation].
+  Future<void> _settlePendingWithIndexer(int generation) async {
+    bool stale() => generation != _refreshGeneration;
+    final scope = _utxoService.pendingScope;
     final PendingBroadcast? pending;
     try {
       pending = await _utxoService.pendingBroadcast();
@@ -1339,14 +1346,16 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('REFRESH: pending broadcast not read: $e');
       return;
     }
-    if (pending == null) return;
+    if (pending == null || stale()) return;
     final record = pending;
     try {
       await _balanceService.getRawTransaction(record.txid);
     } catch (_) {
       return; // not there, or no answer: the record stays
     }
-    await _utxoService.clearPendingBroadcast();
+    if (stale()) return;
+    await _utxoService.clearPendingBroadcast(record.txid, scope);
+    if (stale()) return;
     if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
     final updatedHistory = [
       WalletTransaction(

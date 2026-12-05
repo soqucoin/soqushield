@@ -1,0 +1,339 @@
+// The record of a broadcast whose reply was lost, as the wallet's refresh
+// settles it.
+//
+// The refresh is not serialised with sends or switches: it reads the record,
+// waits on the indexer, and acts on what it read. What it does must leave a
+// record the network may still hold for the next send, act only on the
+// record it read and in the partition it read it from, and drop a record
+// only once its transaction can no longer confirm.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:soqushield/models/wallet_keys.dart';
+import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/services/key_service.dart';
+import 'package:soqushield/services/tx_parser.dart';
+
+import 'lite_test_support.dart';
+
+const _koinu = 100000000;
+const _mainnetKey = 'soq_pending_broadcast_mainnet';
+
+class _RefusingHttpClient implements HttpClient {
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) =>
+      throw const SocketException('no network in tests');
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _RefusingOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _RefusingHttpClient();
+}
+
+Future<void> _settle([int turns = 40]) async {
+  for (var i = 0; i < turns; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+}
+
+Future<void> _boot(ProviderContainer c) async {
+  c.read(walletProvider);
+  for (var i = 0; i < 400; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    if (!c.read(walletProvider).isLoading) break;
+  }
+  await _settle();
+}
+
+/// An honest gateway and indexer: relays what it is given, refuses a
+/// double spend, lists only unspent coins, serves every relayed transaction
+/// by id, and each coin's parent to `getrawtransaction`. The reply to one
+/// broadcast, the first by default, is lost.
+class _Gateway {
+  _Gateway(this.address);
+  final String address;
+
+  final TestParents parents = TestParents();
+  late final Map<String, int> coins = {
+    for (var i = 1; i <= 3; i++)
+      '${parents.pay(100 * _koinu, '5120${'bb' * 32}')}:0': 100 * _koinu,
+  };
+  final List<ParsedTx> relayed = [];
+  final Set<String> relayedHex = {};
+  final Map<String, String> byTxid = {};
+  final Set<String> spent = {};
+  int broadcasts = 0;
+
+  /// Which broadcast's reply is lost.
+  int lostReply = 1;
+
+  /// The chain tip and the address history the indexer serves.
+  int tip = 777;
+  final List<Map<String, dynamic>> history = [];
+
+  /// When set, an indexer lookup of a transaction waits on it.
+  Completer<void>? holdTxLookup;
+
+  http.Response _ok(Object m) => http.Response(jsonEncode(m), 200);
+
+  MockClient get client => MockClient((req) async {
+        final p = req.url.path;
+        if (req.method == 'GET') {
+          if (p.startsWith('/api/v2/multi-balance/')) {
+            return _ok({
+              'soq': {
+                'confirmed': 300 * _koinu,
+                'unconfirmed': 0,
+                'confirmed_soq': 300.0,
+                'unconfirmed_soq': 0.0,
+              }
+            });
+          }
+          if (p == '/api/v2/tip') return _ok({'height': tip});
+          if (p == '/api/v2/utxos/$address') {
+            return _ok({
+              'utxos': [
+                for (final c in coins.entries)
+                  if (!spent.contains(c.key))
+                    {
+                      'txid': c.key.split(':').first,
+                      'vout': 0,
+                      'value': c.value,
+                      'value_soq': c.value / _koinu,
+                      'height': 100,
+                    }
+              ]
+            });
+          }
+          if (p.startsWith('/api/v2/utxos/')) return _ok({'utxos': []});
+          if (p == '/api/v2/history/$address') {
+            return _ok({'transactions': history});
+          }
+          if (p.startsWith('/api/v2/history/')) {
+            return _ok({'transactions': []});
+          }
+          if (p.startsWith('/api/v2/tx/')) {
+            final id = p.substring('/api/v2/tx/'.length);
+            if (holdTxLookup != null && req.url.host.startsWith('mainnet')) {
+              await holdTxLookup!.future;
+            }
+            final raw = byTxid[id];
+            return raw == null
+                ? http.Response('not found', 404)
+                : _ok({'data': raw});
+          }
+          return http.Response('not found', 404);
+        }
+        return answerRpc(req, (body) async {
+          switch (body['method']) {
+            case 'estimatesmartfee':
+              return _ok({
+                'result': {'feerate': 0.001},
+                'error': null
+              });
+            case 'getrawtransaction':
+              final answer = parents.answer(body['params'] as List);
+              return http.Response(
+                  jsonEncode(answer), answer['error'] == null ? 200 : 500);
+            case 'sendrawtransaction':
+              broadcasts++;
+              final raw = (body['params'] as List).first as String;
+              if (relayedHex.contains(raw)) {
+                return _refusal(-27, 'transaction already in mempool');
+              }
+              final tx = TxParser.parse(raw);
+              final spends = [
+                for (final i in tx.inputs) '${i.prevTxid}:${i.prevVout}'
+              ];
+              if (spends.any(spent.contains)) {
+                return _refusal(-26, 'txn-mempool-conflict');
+              }
+              spent.addAll(spends);
+              relayedHex.add(raw);
+              relayed.add(tx);
+              if (broadcasts == lostReply) {
+                throw http.ClientException(
+                    'Connection closed before full header was received');
+              }
+              return _ok({'result': 'f' * 64, 'error': null});
+            default:
+              return _ok({'result': null, 'error': null});
+          }
+        });
+      });
+
+  static http.Response _refusal(int code, String message) => http.Response(
+      json.encode({
+        'result': null,
+        'error': {'code': code, 'message': message},
+      }),
+      500);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  final kat = jsonDecode(File('test/derivation.kat.json').readAsStringSync())
+      as Map<String, dynamic>;
+  final mnemonic = kat['mnemonic'] as String;
+  String address(String network) => (kat['vectors'] as List)
+      .cast<Map<String, dynamic>>()
+      .firstWhere((v) =>
+          v['network'] == network && v['accountIndex'] == 0)['address'] as String;
+  final mainnetAddress = address('mainnet');
+  final recipient = KeyService().deriveAddress(
+      Uint8List(WalletKeys.pubKeySize)..fillRange(0, 32, 7),
+      SoqNetwork.mainnet);
+
+  late ProviderContainer container;
+
+  setUp(() {
+    installSecureStorageMock();
+    SharedPreferences.setMockInitialValues({});
+    HttpOverrides.global = _RefusingOverrides();
+    container = ProviderContainer();
+  });
+
+  tearDown(() async {
+    await container.read(walletProvider.notifier).wipeWallet();
+    container.dispose();
+    HttpOverrides.global = null;
+  });
+
+  void storeWallet(SoqNetwork network, String addr) {
+    secureStore['soq_mnemonic_v2'] = mnemonic;
+    secureStore['soq_address_v2'] = addr;
+    secureStore['soq_deriv_path_v2'] = "m/44'/21329'/0'/0/0";
+    secureStore['soq_account_index_v2'] = '0';
+    secureStore['soq_backup_confirmed_v2'] = 'true';
+    secureStore['soq_network_v2'] = network.name;
+    secureStore['soq_mainnet_switch_v1'] = 'kept';
+  }
+
+  Future<void> bootWith(MockClient c) async {
+    container.dispose();
+    container = await http.runWithClient(() async {
+      final pc = ProviderContainer();
+      pc.read(walletProvider);
+      return pc;
+    }, () => c);
+    await _boot(container);
+  }
+
+  Map<String, dynamic>? stored(String key) => secureStore[key] == null
+      ? null
+      : jsonDecode(secureStore[key]!) as Map<String, dynamic>;
+
+  test('a network switch while the refresh looks up the mainnet record '
+      'leaves the stagenet record and the stagenet history alone', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final gw = _Gateway(mainnetAddress);
+    final mainTxid = 'c' * 64;
+    gw.byTxid[mainTxid] = 'aa';
+    secureStore[_mainnetKey] = jsonEncode({
+      'hex': 'aa',
+      'txid': mainTxid,
+      'toAddress': mainnetAddress,
+      'amountSat': 8000000000,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+    // A stagenet send whose reply was lost; the stagenet indexer does not
+    // have it yet.
+    final stagenetRecord = jsonEncode({
+      'hex': 'bb',
+      'txid': 'e' * 64,
+      'toAddress': address('stagenet'),
+      'amountSat': 100000000,
+      'createdAt': '2026-12-03T11:00:00.000Z',
+      'settled': false,
+    });
+    secureStore['soq_pending_broadcast_stagenet'] = stagenetRecord;
+    gw.holdTxLookup = Completer<void>();
+
+    unawaited(bootWith(gw.client));
+    await _settle(80); // the boot refresh is held in the mainnet lookup
+
+    await container.read(walletProvider.notifier).setNetwork(SoqNetwork.stagenet);
+    await _settle();
+    expect(secureStore['soq_pending_broadcast_stagenet'], stagenetRecord,
+        reason: 'precondition: the stagenet refresh kept its record');
+
+    gw.holdTxLookup!.complete();
+    await _settle();
+
+    expect(secureStore['soq_pending_broadcast_stagenet'], stagenetRecord,
+        reason: 'the mainnet settlement must not delete the stagenet record');
+    expect(
+        container
+            .read(walletProvider)
+            .recentTransactions
+            .where((t) => t.txid == mainTxid),
+        isEmpty,
+        reason: 'nor list the mainnet send in the stagenet history');
+  });
+
+  test('a send that writes a new record while the refresh looks up the old '
+      'one keeps its record when the lookup answers', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final gw = _Gateway(mainnetAddress);
+    // An earlier send whose reply was lost, on the network: the node knows
+    // its bytes, and the indexer serves it once the held lookup is let go.
+    final oldTxid = 'c' * 64;
+    gw.relayedHex.add('aa');
+    gw.byTxid[oldTxid] = 'aa';
+    secureStore[_mainnetKey] = jsonEncode({
+      'hex': 'aa',
+      'txid': oldTxid,
+      'toAddress': mainnetAddress,
+      'amountSat': 8000000000,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+    gw.lostReply = 2; // the reply to the new send's broadcast
+    gw.holdTxLookup = Completer<void>();
+
+    unawaited(bootWith(gw.client));
+    await _settle(80); // the boot refresh is held in its lookup of the old send
+    final notifier = container.read(walletProvider.notifier);
+
+    // The send settles the old record itself (the node has it), and is not
+    // made; the person sends again, and that reply is lost.
+    Object? first;
+    try {
+      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+    } catch (e) {
+      first = e;
+    }
+    expect('$first', contains('EarlierSendSettled'));
+    Object? second;
+    try {
+      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+    } catch (e) {
+      second = e;
+    }
+    expect('$second', contains('Network error'));
+    final newRecord = stored(_mainnetKey)!;
+    expect(newRecord['txid'], isNot(oldTxid));
+
+    gw.holdTxLookup!.complete();
+    await _settle();
+
+    expect(stored(_mainnetKey)?['txid'], newRecord['txid'],
+        reason: 'the refresh settled the old send; the new record stays');
+    expect(stored(_mainnetKey)?['found'], isNot(true));
+  });
+
+}

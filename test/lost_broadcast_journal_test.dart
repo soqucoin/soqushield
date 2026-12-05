@@ -237,7 +237,7 @@ void main() {
     await utxos.setPendingBroadcast(record);
     secureStorageDeleteFailures.add(_journalKey);
 
-    await utxos.clearPendingBroadcast();
+    await utxos.clearPendingBroadcast(record.txid, utxos.pendingScope);
 
     final stored = PendingBroadcast.fromJson(
         json.decode(secureStore[_journalKey]!) as Map<String, dynamic>);

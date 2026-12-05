@@ -175,8 +175,9 @@ class TxBuilder {
     // that transaction, and this send may well be the person trying it
     // again. It is settled by sending the SAME bytes again, never by
     // building a new transaction that would pay the recipient twice.
+    final scope = _utxoService.pendingScope;
     final pending = await _utxoService.pendingBroadcast();
-    if (pending != null && await _settlePendingBroadcast(pending)) {
+    if (pending != null && await _settlePendingBroadcast(pending, scope)) {
       if (pending.toAddress == toAddress && pending.amountSat == amountSat) {
         return pending.txid; // this send is that one, and it went through
       }
@@ -427,7 +428,9 @@ class TxBuilder {
         debugPrint('TxBuilder: Broadcast FAILED — $e');
         debugPrint('TxBuilder: Full hex length=${signedTx.length ~/ 2}');
         if (e.code != -27) {
-          if (refusedBytes(e)) await _utxoService.clearPendingBroadcast();
+          if (refusedBytes(e)) {
+            await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+          }
           rethrow;
         }
         txid = pendingTxid;
@@ -436,7 +439,7 @@ class TxBuilder {
         debugPrint('TxBuilder: Broadcast FAILED — $e');
         rethrow;
       }
-      await _utxoService.clearPendingBroadcast();
+      await _utxoService.clearPendingBroadcast(pendingTxid, scope);
 
       // 7. Record in UTXO tracker — best-effort bookkeeping, in a SEPARATE
       // try/catch that can ONLY log. A decode/record error here must never flip
@@ -474,7 +477,8 @@ class TxBuilder {
   /// ([BroadcastUnsettledException]). Any other answer, to the bytes or to
   /// the lookup, keeps the record and fails this send as the first one
   /// failed.
-  Future<bool> _settlePendingBroadcast(PendingBroadcast pending) async {
+  Future<bool> _settlePendingBroadcast(
+      PendingBroadcast pending, PendingScope scope) async {
     debugPrint('TxBuilder: settling the broadcast of ${pending.txid}');
     try {
       await _rpc.sendRawTransaction(pending.hex);
@@ -493,13 +497,13 @@ class TxBuilder {
             }
             debugPrint('TxBuilder: ${pending.txid} never entered the '
                 'network ($e); a fresh transaction follows');
-            await _utxoService.clearPendingBroadcast();
+            await _utxoService.clearPendingBroadcast(pending.txid, scope);
             return false;
           }
         }
       }
     }
-    await _utxoService.clearPendingBroadcast();
+    await _utxoService.clearPendingBroadcast(pending.txid, scope);
     await _recordBroadcast(pending.hex, null, pending.txid);
     return true;
   }
