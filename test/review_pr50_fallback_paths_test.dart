@@ -128,12 +128,14 @@ void main() {
   });
   tearDown(() => HttpOverrides.global = previous);
 
-  test('Create on the welcome screen reached from the hold replaces the '
-      'stored phrase at the next good launch', () async {
+  test('Create called during the hold leaves the stored phrase in place at '
+      'the next good launch', () async {
     store.launch(encryptedStoreOpens: false);
     final held = await _launchedApp();
     expect(held.read(walletProvider).error, kWalletStoreUnreadable);
-    // Settings > Recovery phrase > back lands on /welcome; Create:
+    // No screen reached from the hold offers Create: Back from the phrase
+    // never lands on /welcome (seed_backup_screen.dart, _back). Called
+    // directly, it is refused:
     await held.read(walletProvider.notifier).createWallet('Second');
     await _settle();
     held.dispose();
@@ -142,8 +144,8 @@ void main() {
     expect(await SecureStorageService().readMnemonic(), phrase);
   });
 
-  test('Import a wallet from the hold drops the held wallet from the wallet '
-      'list at the next good launch', () async {
+  test('Import a wallet from the hold keeps the held wallet in the wallet '
+      'list, and open, at the next good launch', () async {
     store.launch(encryptedStoreOpens: false);
     final held = await _launchedApp();
     expect(held.read(walletProvider).error, kWalletStoreUnreadable);
