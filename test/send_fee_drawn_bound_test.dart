@@ -140,7 +140,7 @@ void main() {
         child: MaterialApp(
           home: ValueListenableBuilder<int>(
             valueListenable: screen,
-            builder: (_, n, __) => n == 0
+            builder: (_, n, _) => n == 0
                 ? const SizedBox.shrink()
                 : SendPilotScreen(key: ValueKey(n)),
           ),
