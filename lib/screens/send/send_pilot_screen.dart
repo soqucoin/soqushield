@@ -123,7 +123,13 @@ String? amountRefusal(String text) {
   if (grouped != null) {
     final whole = grouped[1]!;
     final frac = grouped[2]!.replaceFirst(RegExp(r'0+$'), '');
-    final decimal = frac.isEmpty ? whole : '$whole.$frac';
+    // 999.999 has no trailing zero to drop; a fourth digit makes it a
+    // figure this rule passes.
+    final decimal = frac.isEmpty
+        ? whole
+        : frac.length == 3
+            ? '$whole.${frac}0'
+            : '$whole.$frac';
     return 'Write the amount as $whole${grouped[2]} or as $decimal, '
         'without grouping';
   }

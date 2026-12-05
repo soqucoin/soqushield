@@ -68,12 +68,16 @@ void main() {
       ('1.250', '1250', '1.25'),
       ('1,250', '1250', '1.25'),
       ('12.500', '12500', '12.5'),
-      ('999.999', '999999', '999.999'),
+      ('999.999', '999999', '999.9990'),
+      ('1,205', '1205', '1.2050'),
       ('1.000', '1000', '1'),
     ]) {
       expect(amountRefusal(held),
           'Write the amount as $whole or as $decimal, without grouping');
       expect(parseAmount(held), isNull);
+      expect(parseAmount(whole), double.parse(whole), reason: whole);
+      expect(parseAmount(decimal), double.parse(held.replaceAll(',', '.')),
+          reason: decimal);
     }
     for (final (held, amount) in [
       ('1.25', 1.25),
