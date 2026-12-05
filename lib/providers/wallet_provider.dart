@@ -505,9 +505,9 @@ class WalletNotifier extends Notifier<WalletState> {
   /// the launch holds, or the preferences say a wallet is here
   /// ([WalletPresence.indicated], or cannot be read) and the store reads
   /// none or cannot be read. On Android a phrase or a
-  /// wallet list written then goes to the plugin's older file, which the
-  /// next launch that opens the encrypted store copies over the wallet the
-  /// device holds. Create, restore and import write nothing then.
+  /// wallet list written then goes into the plugin's file without the
+  /// encryption, and the next launch that opens the encryption copies it
+  /// over the wallet the device holds. Create, restore and import write nothing then.
   ///
   /// The refusal's text, or null when nothing may be hidden. A mark that
   /// cannot be read with a store that reads none gets
@@ -1031,8 +1031,9 @@ class WalletNotifier extends Notifier<WalletState> {
   /// Mark seed phrase backup as confirmed.
   ///
   /// Not while the launch holds: the phrase screen then shows no words, and
-  /// on Android the flag would go to the plugin's older file, which the
-  /// next launch that opens the store copies over the held wallet's.
+  /// on Android the flag would go into the plugin's file without the
+  /// encryption, and the next launch that opens it copies the flag over the
+  /// held wallet's.
   Future<void> confirmBackup() async {
     if (state.storeHeld) return;
     await _storageService.confirmBackup();

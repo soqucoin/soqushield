@@ -4,11 +4,13 @@
 // The store in these cases follows the Android side of flutter_secure_storage
 // 9.2.4, the locked version (FlutterSecureStorage.java, ensureInitialized and
 // checkAndMigrateToEncrypted). Every instance of the app asks for
-// encryptedSharedPreferences. When that store opens, the plugin first copies
-// every entry of its older file over the entry of the same name and removes
-// it from the older file. When it does not open, the plugin logs the error,
-// answers from the older file, and stays on it for the life of the process:
-// a read returns null and nothing is thrown.
+// encryptedSharedPreferences. The plugin keeps one file and reads it through
+// the encryption when it opens. When it opens, the plugin first converts every
+// entry written without the encryption, over the entry of the same name. When
+// it does not open, the plugin logs the error and reads the file without the
+// encryption for the life of the process: the entries written through it are
+// not found, a read returns null and nothing is thrown. The double keeps the
+// two views as two maps.
 //
 // Nothing here ran on a device.
 
@@ -24,7 +26,8 @@ import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/services/secure_storage_service.dart';
 
-/// The two files of the Android plugin and the rule for which one answers.
+/// The two views of the Android plugin's one file, and the rule for which
+/// one answers.
 class _AndroidStore {
   final Map<String, String> encrypted = {};
   final Map<String, String> older = {};

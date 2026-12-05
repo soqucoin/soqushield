@@ -12,12 +12,13 @@ import 'tx_history_service.dart';
 /// ⛔ WHY A SECOND RECORD. On Android the secure store is
 /// EncryptedSharedPreferences, and when it fails to open at a launch the
 /// plugin (flutter_secure_storage 9.2.4, `ensureInitialized`) logs the
-/// error, answers every read from its older plain file, and stays on it
-/// for the life of the process: a read returns null and nothing is thrown.
-/// The app then saw "no wallet", offered onboarding to a wallet-holder, and
-/// a wallet created there was copied over the stored phrase at the next
-/// launch, when the store opened and the plugin migrated the older file
-/// into it. This mark lives in a different file, so it is readable when
+/// error and reads its one file without the encryption for the life of the
+/// process: the entries written through the encryption are not found, a
+/// read returns null and nothing is thrown. The app then saw "no wallet",
+/// offered onboarding to a wallet-holder, and a wallet created there was
+/// written without the encryption into the same file, then copied over the
+/// stored phrase at the next launch, when the encryption opened and the
+/// plugin converted every such entry. This mark lives in a different file, so it is readable when
 /// the store is not, and it carries no secret: only that a wallet is here.
 ///
 /// The mark is written BEFORE the phrase, and a phrase is not stored
