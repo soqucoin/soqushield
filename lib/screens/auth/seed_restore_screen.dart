@@ -242,9 +242,9 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
 
     try {
       await ref.read(walletProvider.notifier).restoreFromMnemonic(mnemonic);
-      // The notifier reports a failed restore in its state, not by throwing:
-      // nothing was stored, so the device holds what it held, and the
-      // session stays as it was.
+      // The notifier reports a failed restore in its state, not by throwing,
+      // and the session stays as it was. A refused restore stored nothing;
+      // one that failed after its store leaves the restored phrase stored.
       final error = ref.read(walletProvider).error;
       if (error != null) {
         setState(() {
