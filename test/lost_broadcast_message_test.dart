@@ -1,21 +1,30 @@
 // What the send screen says about a send whose broadcast got no reply.
 //
-// A record the wallet cannot settle yet, or cannot read, says what the
-// wallet is doing about it.
+// A reply that never came does not mean nothing was sent: the screen says
+// the send may have gone through, that the wallet checks it before any other
+// send, and that a retry sends the same transaction. A network error before
+// anything was broadcast keeps its own message. A record the wallet cannot
+// settle yet, or cannot read, says what the wallet is doing about it.
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soqushield/models/pending_broadcast.dart';
+import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/screens/send/send_pilot_screen.dart';
+import 'package:soqushield/services/rpc_service.dart';
 import 'package:soqushield/services/tx_builder.dart';
+import 'package:soqushield/services/utxo_service.dart';
 import 'package:soqushield/theme/instrument.dart';
 
 import 'lite_test_support.dart';
@@ -23,6 +32,13 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 const _koinu = 100000000;
+
+const _lostReply = 'The send may have gone through. The wallet checks it '
+    'before any other send, and a retry sends the same transaction.';
+const _networkError = 'Network error — check your connection and try again';
+
+/// Where the connection drops.
+enum _Drop { beforeBroadcast, afterBroadcast }
 
 Future<void> _tapSend(WidgetTester tester, MockWalletNotifier wallet) async {
   SharedPreferences.setMockInitialValues({});
@@ -61,6 +77,24 @@ Future<void> _leave(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(installSecureStorageMock);
+
+  testWidgets('a broadcast whose reply is lost says the send may have gone '
+      'through', (tester) async {
+    await _tapSend(tester, _BuilderWallet(_Drop.afterBroadcast));
+
+    expect(find.text('TRANSACTION FAILED'), findsOneWidget);
+    expect(find.text(_lostReply), findsOneWidget);
+    await _leave(tester);
+  });
+
+  testWidgets('a network error before the broadcast keeps its own message',
+      (tester) async {
+    await _tapSend(tester, _BuilderWallet(_Drop.beforeBroadcast));
+
+    expect(find.text('TRANSACTION FAILED'), findsOneWidget);
+    expect(find.text(_networkError), findsOneWidget);
+    await _leave(tester);
+  });
 
   testWidgets('an earlier send not yet settled says when it is ruled out',
       (tester) async {
@@ -143,4 +177,59 @@ class _ThrowingWallet extends MockWalletNotifier {
     int? maxFeeSat,
   }) async =>
       throw error;
+}
+
+/// A wallet whose sends go through the transaction builder to a gateway
+/// whose connection drops at [drop].
+class _BuilderWallet extends _ThrowingWallet {
+  _BuilderWallet(this.drop) : super(StateError('unused'));
+
+  final _Drop drop;
+
+  @override
+  Future<String> sendTransaction({
+    required String toAddress,
+    required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
+  }) async {
+    final parents = TestParents();
+    final coin = parents.pay(100 * _koinu, '5120${'bb' * 32}');
+    final client = MockClient((req) => answerRpc(req, (body) async {
+          switch (body['method']) {
+            case 'getrawtransaction':
+              if (drop == _Drop.beforeBroadcast) {
+                throw http.ClientException('Connection closed');
+              }
+              return http.Response(
+                  json.encode(parents.answer(body['params'] as List)), 200);
+            case 'sendrawtransaction':
+              throw http.ClientException('Connection closed');
+            default:
+              return http.Response(
+                  json.encode({'result': null, 'error': null}), 200);
+          }
+        }));
+    final rpc = RpcService(client: client, network: SoqNetwork.mainnet);
+    final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
+    await utxos.addUtxo(Utxo(
+      txid: coin,
+      vout: 0,
+      value: 100.0,
+      valueSat: 100 * _koinu,
+      scriptPubKey: '5120${'bb' * 32}',
+      address: _address,
+      confirmations: 6,
+    ));
+    return TxBuilder(rpc, utxos).sendTransaction(
+      toAddress: toAddress,
+      amountSoq: amount,
+      secretKey: Uint8List(WalletKeys.secKeySize),
+      publicKey: Uint8List(WalletKeys.pubKeySize),
+      myAddress: _address,
+      feePerKb: feePerKb,
+      maxFeeSat: maxFeeSat,
+      confidential: false,
+    );
+  }
 }

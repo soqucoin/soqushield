@@ -436,16 +436,19 @@ class TxBuilder {
         debugPrint('TxBuilder: Broadcast FAILED — $e');
         debugPrint('TxBuilder: Full hex length=${signedTx.length ~/ 2}');
         if (e.code != -27) {
-          if (refusedBytes(e)) {
-            await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+          if (!refusedBytes(e)) {
+            throw BroadcastReplyLostException(pendingTxid, e);
           }
+          await _utxoService.clearPendingBroadcast(pendingTxid, scope);
           rethrow;
         }
         txid = pendingTxid;
         debugPrint('TxBuilder: the node already holds $txid; sent');
       } catch (e) {
+        // A reply that came but cannot be read says nothing of the bytes.
         debugPrint('TxBuilder: Broadcast FAILED — $e');
-        rethrow;
+        throw BroadcastReplyLostException(pendingTxid,
+            RpcException(code: -1, message: 'No usable reply: $e'));
       }
       await _utxoService.clearPendingBroadcast(pendingTxid, scope);
 
@@ -492,7 +495,9 @@ class TxBuilder {
       await _rpc.sendRawTransaction(pending.hex);
     } on RpcException catch (e) {
       if (e.code != -27) {
-        if (!refusedBytes(e)) rethrow;
+        if (!refusedBytes(e)) {
+          throw BroadcastReplyLostException(pending.txid, e);
+        }
         if (!_utxoService.holdsOutputOf(pending.txid)) {
           final known = await _knownToNode(pending.txid);
           if (known == null) {
@@ -1380,6 +1385,19 @@ class EarlierSendSettledException implements Exception {
   String toString() =>
       'EarlierSendSettled: the send of ${earlier.amountSat / 100000000} SOQ '
       'tried before went through (${earlier.txid}); this one was not made';
+}
+
+/// Thrown by a send when a broadcast, its own or an earlier send's sent
+/// again, got no answer that says what became of the bytes: no reply, an
+/// HTTP status with no JSON body, or a code from a proxy or a node that did
+/// not read them. The transaction [txid] may be on the network; its record
+/// stays, and the next send settles it before anything else. The code and
+/// the text are the answer's, so it reads as the [RpcException] it was.
+class BroadcastReplyLostException extends RpcException {
+  final String txid;
+
+  BroadcastReplyLostException(this.txid, RpcException answer)
+      : super(code: answer.code, message: answer.message);
 }
 
 /// Thrown by a send while the broadcast before it, whose reply was lost,

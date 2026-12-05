@@ -345,9 +345,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('EarlierSendSettled')) {
         msg = 'The send you tried before went through. This one was not '
             'made; check Activity.';
+      } else if (e is BroadcastReplyLostException) {
+        // The bytes may be on the network. The record of them stays, and
+        // the next send, whatever it is, settles it first.
+        msg = 'The send may have gone through. The wallet checks it before '
+            'any other send, and a retry sends the same transaction.';
       } else if (raw.contains('Network error') ||
           raw.contains('TimeoutException')) {
-        // Trying again sends the same transaction again, never a second one.
         msg = 'Network error — check your connection and try again';
       } else {
         msg = 'Transaction failed. Please try again.';
