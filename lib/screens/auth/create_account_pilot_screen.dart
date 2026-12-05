@@ -96,6 +96,16 @@ class _CreateAccountPilotScreenState
 
       // Generate PQ wallet with ML-DSA-44 keys
       await ref.read(walletProvider.notifier).createWallet(name);
+      // createWallet reports a refusal or a failure in the wallet state, not
+      // by throwing. Nothing was stored, so the screen does not go on.
+      final notStored = ref.read(walletProvider).error;
+      if (notStored != null) {
+        if (mounted) {
+          setState(() => _creating = false);
+          _showFailure(notStored);
+        }
+        return;
+      }
 
       // Update auth state — ONLY after wallet is successfully created
       await ref.read(authProvider.notifier).onAccountCreated();
@@ -106,14 +116,18 @@ class _CreateAccountPilotScreenState
       debugPrint('Account creation error: $e');
       if (mounted) {
         setState(() => _creating = false);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Wallet creation failed. Please try again.',
-              style: TextStyle(fontSize: 13)),
-          backgroundColor: Instrument.void2,
-          behavior: SnackBarBehavior.floating,
-        ));
+        _showFailure('Wallet creation failed. Please try again.');
       }
     }
+  }
+
+  void _showFailure(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message, style: const TextStyle(fontSize: 13)),
+      backgroundColor: Instrument.void2,
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 8),
+    ));
   }
 
   @override
