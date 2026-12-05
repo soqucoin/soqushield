@@ -253,9 +253,10 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
     try {
       picked = await FilePicker.pickFiles(withData: true);
     } catch (e) {
-      setState(() => _error = 'Unable to open the file picker');
+      if (mounted) setState(() => _error = 'Unable to open the file picker');
       return;
     }
+    if (!mounted) return;
     final files = picked?.files ?? const <PlatformFile>[];
     final bytes = files.isEmpty ? null : files.first.bytes;
     if (bytes == null) return; // nothing picked
