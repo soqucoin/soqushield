@@ -21,6 +21,7 @@ import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hashlib/hashlib.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:soqushield/models/utxo.dart';
@@ -46,11 +47,44 @@ class _Gateway {
 
   final _Lost lost;
 
-  /// Three confirmed coins of 100 SOQ each.
-  final Map<String, int> coins = {
-    for (var i = 1; i <= 3; i++)
-      '${i.toRadixString(16).padLeft(64, '0')}:0': 100 * _koinu,
+  /// Three confirmed coins of 100 SOQ each. Each is output 0 of a parent
+  /// transaction the gateway serves to `getrawtransaction`, alone or in a
+  /// batch, for a builder that reads a coin's value from its parent.
+  late final Map<String, int> coins = {
+    for (var i = 1; i <= 3; i++) '${_parent(i, 100 * _koinu)}:0': 100 * _koinu,
   };
+  final Map<String, String> _parents = {};
+
+  /// A version 2 transaction paying [valueSat] at output 0, kept by its txid.
+  String _parent(int seed, int valueSat) {
+    Uint8List le(int v, int bytes) => Uint8List.sublistView(
+        ByteData(8)..setInt64(0, v, Endian.little), 0, bytes);
+    final spk = hex.decode('5120${'bb' * 32}');
+    final raw = (BytesBuilder()
+          ..add(le(2, 4))
+          ..add([1])
+          ..add(le(seed, 8))
+          ..add(Uint8List(24))
+          ..add(le(0, 4))
+          ..add([0])
+          ..add(le(0xFFFFFFFF, 4))
+          ..add([1])
+          ..add(le(valueSat, 8))
+          ..add([spk.length, ...spk])
+          ..add(le(0, 4)))
+        .toBytes();
+    final txid = hex.encode(
+        sha256.convert(sha256.convert(raw).bytes).bytes.reversed.toList());
+    _parents[txid] = hex.encode(raw);
+    return txid;
+  }
+
+  /// The parent [call] asks for, or null when it asks for none of them.
+  Map<String, dynamic>? _parentAnswer(Map<String, dynamic> call) {
+    if (call['method'] != 'getrawtransaction') return null;
+    final raw = _parents[(call['params'] as List).first];
+    return raw == null ? null : {'result': raw, 'error': null};
+  }
 
   /// Every transaction relayed to the network, in order.
   final List<ParsedTx> relayed = [];
@@ -79,7 +113,21 @@ class _Gateway {
               }),
               200);
         }
-        final body = json.decode(req.body) as Map<String, dynamic>;
+        final decoded = json.decode(req.body);
+        if (decoded is List) {
+          return http.Response(
+              json.encode([
+                for (final call in decoded.cast<Map<String, dynamic>>())
+                  {
+                    ...(_parentAnswer(call) ?? {'result': null, 'error': null}),
+                    'id': call['id'],
+                  }
+              ]),
+              200);
+        }
+        final body = decoded as Map<String, dynamic>;
+        final parent = _parentAnswer(body);
+        if (parent != null) return http.Response(json.encode(parent), 200);
         switch (body['method']) {
           case 'estimatesmartfee':
             return http.Response(

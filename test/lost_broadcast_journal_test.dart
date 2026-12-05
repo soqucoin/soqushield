@@ -7,7 +7,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:soqushield/models/pending_broadcast.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
@@ -42,8 +41,10 @@ class _Gateway {
   String? _firstHex;
   int broadcasts = 0;
 
-  http.Client get client => MockClient((req) async {
-        final body = json.decode(req.body) as Map<String, dynamic>;
+  /// The parents of the wallet's coins, served to `getrawtransaction`.
+  final TestParents parents = TestParents();
+
+  http.Client get client => rpcMock((body) async {
         switch (body['method']) {
           case 'estimatesmartfee':
             return http.Response(
@@ -85,7 +86,9 @@ class _Gateway {
             return http.Response(
                 json.encode({'result': 'f' * 64, 'error': null}), 200);
           case 'getrawtransaction':
-            return _refusal(-5, 'No such mempool or blockchain transaction');
+            final answer = parents.answer(body['params'] as List);
+            return http.Response(
+                json.encode(answer), answer['error'] == null ? 200 : 500);
           default:
             return http.Response(
                 json.encode({'result': null, 'error': null}), 200);
@@ -112,11 +115,12 @@ class _Wallet {
   late final UtxoService utxos;
   late final TxBuilder builder;
 
-  /// Two confirmed coins of 100 SOQ.
+  /// Two confirmed coins of 100 SOQ, each output 0 of a parent the gateway
+  /// serves.
   Future<void> fund() async {
     for (var i = 1; i <= 2; i++) {
       await utxos.addUtxo(Utxo(
-        txid: i.toRadixString(16).padLeft(64, '0'),
+        txid: gateway.parents.pay(100 * _koinu, '5120${'bb' * 32}'),
         vout: 0,
         value: 100.0,
         valueSat: 100 * _koinu,
