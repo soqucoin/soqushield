@@ -54,6 +54,10 @@ final Map<String, int> secureStorageReadFailuresAfter = {};
 /// write once, mid-operation.
 final Set<String> secureStorageWriteFailures = {};
 
+/// The next delete of one of these keys is refused with a platform error
+/// (the key is removed from the set as it fires).
+final Set<String> secureStorageDeleteFailures = {};
+
 /// Route the flutter_secure_storage channel to [secureStore].
 void installSecureStorageMock() {
   secureStore.clear();
@@ -63,6 +67,7 @@ void installSecureStorageMock() {
   secureStorageReadFailures.clear();
   secureStorageReadFailuresAfter.clear();
   secureStorageWriteFailures.clear();
+  secureStorageDeleteFailures.clear();
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
     const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
@@ -94,6 +99,9 @@ void installSecureStorageMock() {
           secureStore[args['key'] as String] = args['value'] as String;
           return null;
         case 'delete':
+          if (secureStorageDeleteFailures.remove(args['key'] as String)) {
+            throw PlatformException(code: 'test', message: 'delete refused');
+          }
           secureStore.remove(args['key'] as String);
           return null;
         case 'deleteAll':

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:convert/convert.dart';
 import 'package:hashlib/hashlib.dart';
 import '../crypto/dilithium_ffi_bindings.dart';
+import '../models/pending_broadcast.dart';
 import '../models/utxo.dart';
 import '../models/transaction.dart';
 import '../services/rpc_service.dart';
@@ -169,6 +170,28 @@ class TxBuilder {
     bool confidential = false,
   }) async {
     final amountSat = (amountSoq * 100000000).round();
+
+    // 0. A broadcast whose reply was lost comes first. The network may hold
+    // that transaction, and this send may well be the person trying it
+    // again. It is settled by sending the SAME bytes again, never by
+    // building a new transaction that would pay the recipient twice. A
+    // record the indexer has already listed (found) is on the network: the
+    // same payment returns its txid, and any other send goes ahead. The
+    // refresh may have marked it found without a history row; the history
+    // sync lists the transaction later.
+    final scope = _utxoService.pendingScope;
+    final pending = await _utxoService.pendingBroadcast();
+    if (pending != null) {
+      final sameSend =
+          pending.toAddress == toAddress && pending.amountSat == amountSat;
+      if (pending.found) {
+        await _utxoService.clearPendingBroadcast(pending.txid, scope);
+        if (sameSend) return pending.txid;
+      } else if (await _settlePendingBroadcast(pending, scope)) {
+        if (sameSend) return pending.txid; // this send is that one, sent
+        throw EarlierSendSettledException(pending);
+      }
+    }
 
     // 1. Estimate fee rate (returned as SOQ/kB from the node)
     final feeRateSoqPerKb = feePerKb ?? await _estimateFee();
@@ -389,34 +412,150 @@ class TxBuilder {
       // SB-6: once sendRawTransaction returns a txid, the funds have MOVED — the
       // send has succeeded. Broadcast is its own try/catch; only a broadcast
       // failure may propagate as a failed send.
-      final String txid;
+      //
+      // ⛔ The signed bytes and their id are recorded BEFORE the request. A
+      // reply that never arrives (a dropped connection, a proxy error, a
+      // timeout) leaves the record, and the next send settles it by sending
+      // the same bytes again, in place of a new transaction that pays the
+      // recipient twice. Only the node's refusal of the bytes themselves
+      // ([refusedBytes]) means they did not enter the network, and the record
+      // goes with it. The node already holding them (-27) is a send that went
+      // through.
+      final pendingTxid = _txidFromUnsigned(unsignedTx);
+      await _utxoService.setPendingBroadcast(PendingBroadcast(
+        hex: signedTx,
+        txid: pendingTxid,
+        toAddress: toAddress,
+        amountSat: amountSat,
+        createdAt: DateTime.now(),
+      ));
+      String txid;
       try {
         txid = await _rpc.sendRawTransaction(signedTx);
         debugPrint('TxBuilder: Broadcast success — txid=$txid');
-      } catch (e) {
+      } on RpcException catch (e) {
         debugPrint('TxBuilder: Broadcast FAILED — $e');
         debugPrint('TxBuilder: Full hex length=${signedTx.length ~/ 2}');
-        rethrow;
+        if (e.code != -27) {
+          if (!refusedBytes(e)) {
+            throw BroadcastReplyLostException(pendingTxid, e);
+          }
+          await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+          rethrow;
+        }
+        txid = pendingTxid;
+        debugPrint('TxBuilder: the node already holds $txid; sent');
+      } catch (e) {
+        // A reply that came but cannot be read says nothing of the bytes.
+        debugPrint('TxBuilder: Broadcast FAILED — $e');
+        throw BroadcastReplyLostException(pendingTxid,
+            RpcException(code: -1, message: 'No usable reply: $e'));
       }
+      await _utxoService.clearPendingBroadcast(pendingTxid, scope);
 
       // 7. Record in UTXO tracker — best-effort bookkeeping, in a SEPARATE
       // try/catch that can ONLY log. A decode/record error here must never flip
       // an already-broadcast tx to "failed" — that mislead users into retrying
       // and double-spending (SS-05).
-      try {
-        final decodedTx = await _rpc.decodeRawTransaction(signedTx);
-        final soqTx = SoqTransaction.fromRpc(decodedTx);
-        await _utxoService.recordSentTransaction(soqTx, myAddress);
-      } catch (e) {
-        debugPrint('TxBuilder: post-broadcast bookkeeping failed (non-fatal — '
-            'txid=$txid is already broadcast): $e');
-      }
+      await _recordBroadcast(signedTx, myAddress, txid);
 
       return txid;
     } finally {
       // SB-8: release the reservation on every exit (success, throw, or
       // insufficient-change) so the coins aren't stranded as unspendable.
       _utxoService.releaseUtxos(selected);
+    }
+  }
+
+  /// Whether [e] is the node's refusal of the bytes themselves: it read
+  /// them and did not take them (-22, they do not decode or are invalid;
+  /// -25, an input is missing; -26, the mempool's rules refuse them). Every
+  /// other answer says nothing of the bytes: no reply (-1), an HTTP status
+  /// with no JSON body, a proxy's JSON-RPC error such as -32603, or a node
+  /// still loading (-28).
+  static bool refusedBytes(RpcException e) =>
+      e.code == -22 || e.code == -25 || e.code == -26;
+
+  /// Whether [pending] is on the network, found out by sending its bytes
+  /// again: the node takes them, or says it already has them (-27, in its
+  /// mempool or in a block). A refusal of the bytes ([refusedBytes]) is
+  /// weighed before anything is rebuilt: the tracker holding an output of
+  /// the transaction (its change, synced from the indexer) or the node
+  /// handing it back by id means it is on the network. Bytes the node cannot
+  /// read (-22), with the node's word that it has no such transaction (-5),
+  /// never entered it, and the record goes. Inputs gone or in conflict (-25,
+  /// -26) without a word of the transaction may still be this send confirmed
+  /// and spent on, so the record stays and the send is refused
+  /// ([BroadcastUnsettledException]). Any other answer, to the bytes or to
+  /// the lookup, keeps the record and fails this send as the first one
+  /// failed.
+  Future<bool> _settlePendingBroadcast(
+      PendingBroadcast pending, PendingScope scope) async {
+    debugPrint('TxBuilder: settling the broadcast of ${pending.txid}');
+    try {
+      await _rpc.sendRawTransaction(pending.hex);
+    } on RpcException catch (e) {
+      if (e.code != -27) {
+        if (!refusedBytes(e)) {
+          throw BroadcastReplyLostException(pending.txid, e);
+        }
+        if (!_utxoService.holdsOutputOf(pending.txid)) {
+          final known = await _knownToNode(pending.txid);
+          if (known == null) {
+            throw BroadcastUnsettledException(
+                pending, 'the node gave no answer about it');
+          }
+          if (known == false) {
+            if (e.code != -22) {
+              throw BroadcastUnsettledException(pending, e.message);
+            }
+            debugPrint('TxBuilder: ${pending.txid} never entered the '
+                'network ($e); a fresh transaction follows');
+            await _utxoService.clearPendingBroadcast(pending.txid, scope);
+            return false;
+          }
+        }
+      }
+    } catch (e) {
+      // A reply that came but cannot be read says nothing of the bytes.
+      throw BroadcastReplyLostException(pending.txid,
+          RpcException(code: -1, message: 'No usable reply: $e'));
+    }
+    await _utxoService.clearPendingBroadcast(pending.txid, scope);
+    await _recordBroadcast(pending.hex, null, pending.txid);
+    return true;
+  }
+
+  /// Whether the node can hand back the transaction [txid]: true when it
+  /// returns bytes that hash to [txid] (its mempool, or a block with a
+  /// transaction index), false when it answers that it has no such
+  /// transaction (-5), null on any other answer or none.
+  Future<bool?> _knownToNode(String txid) async {
+    try {
+      final tx = await _rpc.getRawTransaction(txid);
+      final bytes = tx['hex'];
+      if (bytes is! String) return null;
+      return TxParser.parse(bytes).txid == txid ? true : null;
+    } on RpcException catch (e) {
+      return e.code == -5 ? false : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Best-effort bookkeeping after a broadcast, in a try/catch that can
+  /// ONLY log: the coins the transaction spent leave the tracker and its
+  /// change joins it. With no [myAddress] (a settled record) the change is
+  /// left to the next sync.
+  Future<void> _recordBroadcast(
+      String signedTx, String? myAddress, String txid) async {
+    try {
+      final decodedTx = await _rpc.decodeRawTransaction(signedTx);
+      final soqTx = SoqTransaction.fromRpc(decodedTx);
+      await _utxoService.recordSentTransaction(soqTx, myAddress ?? '');
+    } catch (e) {
+      debugPrint('TxBuilder: post-broadcast bookkeeping failed (non-fatal — '
+          'txid=$txid is already broadcast): $e');
     }
   }
 
@@ -1239,6 +1378,51 @@ class _Bech32mDecoded {
     required this.witnessVersion,
     required this.program,
   });
+}
+
+/// Thrown by a send when the broadcast before it, whose reply was lost,
+/// turns out to be on the network and is not this send (another recipient
+/// or amount). That earlier send is done; this one was not made.
+class EarlierSendSettledException implements Exception {
+  final PendingBroadcast earlier;
+
+  const EarlierSendSettledException(this.earlier);
+
+  @override
+  String toString() =>
+      'EarlierSendSettled: the send of ${earlier.amountSat / 100000000} SOQ '
+      'tried before went through (${earlier.txid}); this one was not made';
+}
+
+/// Thrown by a send when a broadcast, its own or an earlier send's sent
+/// again, got no answer that says what became of the bytes: no reply, an
+/// HTTP status with no JSON body, or a code from a proxy or a node that did
+/// not read them. The transaction [txid] may be on the network; its record
+/// stays, and the next send settles it before anything else. The code and
+/// the text are the answer's, so it reads as the [RpcException] it was.
+class BroadcastReplyLostException extends RpcException {
+  final String txid;
+
+  BroadcastReplyLostException(this.txid, RpcException answer)
+      : super(code: answer.code, message: answer.message);
+}
+
+/// Thrown by a send while the broadcast before it, whose reply was lost,
+/// can be neither confirmed nor ruled out: the node refuses its bytes for
+/// their inputs and has no word of the transaction. No new transaction is
+/// built until the wallet's refresh finds it at the indexer or rules it
+/// out.
+class BroadcastUnsettledException implements Exception {
+  final PendingBroadcast earlier;
+  final String reason;
+
+  const BroadcastUnsettledException(this.earlier, this.reason);
+
+  @override
+  String toString() =>
+      'BroadcastUnsettled: the send of ${earlier.amountSat / 100000000} SOQ '
+      'tried before (${earlier.txid}) is neither confirmed nor ruled out: '
+      '$reason';
 }
 
 /// The fee a send pays, quoted from the coins it would take: the figure the

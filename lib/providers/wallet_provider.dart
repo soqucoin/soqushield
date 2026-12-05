@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/pending_broadcast.dart';
 import '../models/wallet_keys.dart';
 import '../models/utxo.dart';
 import '../models/wallet_record.dart';
@@ -960,6 +961,9 @@ class WalletNotifier extends Notifier<WalletState> {
           await _syncTransactionHistory(tip, electrumUtxos, generation);
           if (stale()) return;
 
+          await _settlePendingWithIndexer(generation, tip, electrumUtxos);
+          if (stale()) return;
+
           // ── F6 FIX: Auto-clear pending when confirmed balance already
           //    reflects the expected post-TX amount ──
           // When ElectrumX returns unconfirmedSoq == 0 but we still have a
@@ -1194,6 +1198,15 @@ class WalletNotifier extends Notifier<WalletState> {
         confidential: false,
       );
 
+      // A send settled from an earlier broadcast may already be in the
+      // history (the refresh found it at the indexer and listed it): then
+      // nothing is added or deducted twice.
+      if (state.recentTransactions.any((t) => t.txid == txid)) {
+        state = state.copyWith(isLoading: false);
+        _startFastRefresh();
+        return txid;
+      }
+
       // SB-F2: record the outgoing tx in the Activity feed. Append + persist
       // on broadcast success so it shows immediately and survives restart.
       final sentTx = WalletTransaction(
@@ -1230,6 +1243,31 @@ class WalletNotifier extends Notifier<WalletState> {
       _startFastRefresh();
 
       return txid;
+    } on EarlierSendSettledException catch (e) {
+      // The send tried before this one, whose reply was lost, is on the
+      // network, and it is not this send. It joins the history as the send
+      // it was; this one was not made, and the screen says so.
+      debugPrint('SEND[ERROR] $e');
+      final earlier = WalletTransaction(
+        txid: e.earlier.txid,
+        type: TxType.sent,
+        amount: e.earlier.amountSat / 100000000,
+        timestamp: e.earlier.createdAt,
+        confirmations: 0,
+      );
+      final updatedHistory = [
+        if (!state.recentTransactions.any((t) => t.txid == earlier.txid))
+          earlier,
+        ...state.recentTransactions,
+      ];
+      state = state.copyWith(
+        isLoading: false,
+        error: 'Transaction failed: $e',
+        recentTransactions: updatedHistory,
+      );
+      await TxHistoryService.save(updatedHistory);
+      _startFastRefresh();
+      rethrow;
     } catch (e) {
       debugPrint('SEND[ERROR] $e');
       state = state.copyWith(
@@ -1355,6 +1393,174 @@ class WalletNotifier extends Notifier<WalletState> {
       }
       rethrow;
     }
+  }
+
+  /// Settle a broadcast whose reply was lost against the indexer, without a
+  /// new send and without the send screen's balance gate. When the indexer
+  /// has the transaction, it went through: the record is marked found, never
+  /// deleted, so the retry the person may still make returns this txid in
+  /// place of a new transaction, and the send joins the history once. When
+  /// the indexer does not have it, the record goes only once its transaction
+  /// can no longer confirm ([_ruledOut]). A balance that already fell by its
+  /// amount is not touched; the refresh above read it from the chain.
+  ///
+  /// It runs beside sends and switches, not under [_walletOp]: it acts only
+  /// on the record it read, in the partition it read it from, and writes
+  /// nothing once a switch, an open, a wipe or a restore has retired
+  /// [generation].
+  Future<void> _settlePendingWithIndexer(
+      int generation, int tip, List<Utxo> unspent) async {
+    bool stale() => generation != _refreshGeneration;
+    final scope = _utxoService.pendingScope;
+    final PendingBroadcast? pending;
+    try {
+      pending = await _utxoService.pendingBroadcast();
+    } catch (e) {
+      debugPrint('REFRESH: pending broadcast not read: $e');
+      return;
+    }
+    if (pending == null || stale()) return;
+    final record = pending;
+    if (!record.found) {
+      final String raw;
+      try {
+        raw = await _balanceService.getRawTransaction(record.txid);
+      } catch (_) {
+        // Not there, or no answer: the record stays, unless another
+        // transaction has spent one of its coins too deep to be undone.
+        if (!stale() && await _ruledOut(record, tip, unspent) && !stale()) {
+          await _utxoService.clearPendingBroadcast(record.txid, scope);
+          debugPrint('REFRESH: the broadcast of ${record.txid} is ruled out: '
+              'another transaction spent its coins');
+        }
+        return;
+      }
+      if (stale()) return;
+      // Bytes that are not this transaction say nothing of it.
+      if (_parseAs(raw, record.txid) == null) return;
+      await _utxoService.markPendingFound(record.txid, scope);
+      if (stale()) return;
+    }
+    if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
+    final updatedHistory = [
+      WalletTransaction(
+        txid: record.txid,
+        type: TxType.sent,
+        amount: record.amountSat / 100000000,
+        timestamp: record.createdAt,
+        confirmations: 0,
+      ),
+      ...state.recentTransactions,
+    ];
+    state = state.copyWith(recentTransactions: updatedHistory);
+    await TxHistoryService.save(updatedHistory);
+    debugPrint('REFRESH: the broadcast of ${pending.txid} settled at the '
+        'indexer');
+  }
+
+  /// The depth at which a transaction that spends one of a record's coins
+  /// rules the record out. The node refuses to reorganise the chain 288
+  /// blocks deep or more (nMaxReorgDepth, on mainnet and stagenet), so a
+  /// conflict that deep is final and the record's transaction can never
+  /// confirm. A shallower depth would drop a record a reorganisation could
+  /// still confirm, and the send after it would pay twice.
+  static const ruledOutDepth = 288;
+
+  /// Raw transactions [_ruledOut] fetches in one refresh at most; the rest
+  /// wait for the next.
+  static const _ruledOutFetches = 10;
+
+  /// Where [_ruledOut]'s fetches resume for the record it last scanned, so
+  /// entries the indexer cannot serve do not hold back the ones after them.
+  ({String txid, int next})? _ruledOutScan;
+
+  /// [raw] parsed, when its bytes are the transaction [txid]; else null.
+  static ParsedTx? _parseAs(String raw, String txid) {
+    try {
+      final tx = TxParser.parse(raw);
+      return tx.txid == txid ? tx : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether [record] can no longer confirm: a coin it spends is gone from
+  /// the indexer's unspent list [unspent], and another transaction in the
+  /// address history spends that coin at [ruledOutDepth] confirmations or
+  /// more. A history entry counts only when its bytes hash to its id. A
+  /// record whose bytes do not parse, or a history that cannot be read, is
+  /// never ruled out. Entries already parsed are all checked; up to
+  /// [_ruledOutFetches] others are fetched, from where the last refresh
+  /// left off.
+  Future<bool> _ruledOut(
+      PendingBroadcast record, int tip, List<Utxo> unspent) async {
+    final ParsedTx tx;
+    try {
+      tx = TxParser.parse(record.hex);
+    } catch (_) {
+      return false;
+    }
+    final listed = {for (final u in unspent) '${u.txid}:${u.vout}'};
+    final gone = {
+      for (final i in tx.inputs) '${i.prevTxid}:${i.prevVout}',
+    }..removeAll(listed);
+    if (gone.isEmpty) return false;
+
+    final List<TxHistoryEntry> history;
+    try {
+      history = await _balanceService.getHistory(state.address);
+    } catch (_) {
+      return false;
+    }
+    // A spend of a coin is no lower in the chain than the coin's parent; a
+    // parent the history does not place sets no floor.
+    final heightOf = {for (final e in history) e.txid: e.height};
+    int? floor;
+    for (final coin in gone) {
+      final h = heightOf[coin.split(':').first] ?? 0;
+      floor = floor == null || h < floor ? h : floor;
+    }
+    final candidates = history
+        .where((e) =>
+            e.txid != record.txid &&
+            e.height > 0 &&
+            e.height >= floor! &&
+            tip - e.height + 1 >= ruledOutDepth)
+        .toList()
+      ..sort((a, b) => a.height.compareTo(b.height));
+
+    bool spendsGone(ParsedTx other) =>
+        other.inputs.any((i) => gone.contains('${i.prevTxid}:${i.prevVout}'));
+
+    final unread = <TxHistoryEntry>[];
+    for (final entry in candidates) {
+      final other = _parsedTxCache[entry.txid];
+      if (other == null) {
+        unread.add(entry);
+      } else if (other.txid == entry.txid && spendsGone(other)) {
+        return true;
+      }
+    }
+    if (unread.isEmpty) return false;
+
+    final scan = _ruledOutScan;
+    var next = scan != null && scan.txid == record.txid ? scan.next : 0;
+    for (var n = 0; n < _ruledOutFetches && n < unread.length; n++) {
+      final entry = unread[next % unread.length];
+      next++;
+      final String raw;
+      try {
+        raw = await _balanceService.getRawTransaction(entry.txid);
+      } catch (_) {
+        continue;
+      }
+      final other = _parseAs(raw, entry.txid);
+      if (other == null) continue;
+      _parsedTxCache[entry.txid] = other;
+      if (spendsGone(other)) return true;
+    }
+    _ruledOutScan = (txid: record.txid, next: next);
+    return false;
   }
 
   /// Sync transaction history from ElectrumX into the Activity feed.

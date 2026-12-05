@@ -148,6 +148,7 @@ void main() {
     Completer<void>? holdMainnetBalance,
     List<Map<String, dynamic>> mainnetUtxos = const [],
     List<Uri>? requests,
+    Map<String, String> rawTxs = const {},
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
     Map<String, dynamic> soq(double v) => {
@@ -171,6 +172,10 @@ void main() {
       if (p == '/api/v2/utxos/$mainnetAddress') return ok({'utxos': mainnetUtxos});
       if (p.startsWith('/api/v2/utxos/')) return ok({'utxos': []});
       if (p.startsWith('/api/v2/history/')) return ok({'transactions': []});
+      if (p.startsWith('/api/v2/tx/')) {
+        final raw = rawTxs[p.substring('/api/v2/tx/'.length)];
+        return raw == null ? http.Response('not found', 404) : ok({'data': raw});
+      }
       return http.Response('not found', 404);
     });
   }
@@ -281,6 +286,59 @@ void main() {
     expect(prefs.getString('soqshield_tx_history_stagenet'), isNull,
         reason: "the replaced wallet's rows on the network that is not open "
             'are still its rows');
+  });
+
+  test('2d. a broadcast whose reply was lost is settled by the refresh when '
+      'the indexer has it, with no send and one history row', () async {
+    // The person never has to try the send again, and the send screen's
+    // balance gate never stands in the way: the refresh finds the
+    // transaction at the indexer, marks the record found, and lists the send
+    // once. The record stays for a retry, which returns this txid.
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final parents = TestParents();
+    final txid = parents.pay(80 * 100000000, '5120${'cc' * 32}');
+    final raw = parents.answer([txid])['result'] as String;
+    secureStore['soq_pending_broadcast_mainnet'] = jsonEncode({
+      'hex': raw,
+      'txid': txid,
+      'toAddress': mainnetAddress,
+      'amountSat': 8000000000,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+    await bootWith(client(rawTxs: {txid: raw}));
+    await _settle();
+    await container.read(walletProvider.notifier).refreshBalance();
+    await _settle();
+
+    expect(
+        (jsonDecode(secureStore['soq_pending_broadcast_mainnet']!)
+            as Map<String, dynamic>)['found'],
+        isTrue,
+        reason: 'the indexer has the transaction: the record is found');
+    final rows = container
+        .read(walletProvider)
+        .recentTransactions
+        .where((t) => t.txid == txid);
+    expect(rows, hasLength(1));
+    expect(rows.single.amount, 80.0);
+  });
+
+  test('2e. a record the indexer does not have stays', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    secureStore['soq_pending_broadcast_mainnet'] = jsonEncode({
+      'hex': 'aa',
+      'txid': 'd' * 64,
+      'toAddress': mainnetAddress,
+      'amountSat': 100000000,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+    await bootWith(client());
+    await _settle();
+
+    expect(secureStore['soq_pending_broadcast_mainnet'], isNotNull);
+    expect(container.read(walletProvider).recentTransactions, isEmpty);
   });
 
   test('3. a wipe deletes the default-instance keys of earlier builds by name',

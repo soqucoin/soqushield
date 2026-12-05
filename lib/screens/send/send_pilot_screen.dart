@@ -301,7 +301,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // A2-07: Sanitize error — never expose raw exception text.
       final raw = e.toString();
       final String msg;
-      if (raw.contains('RpcException(-22)')) {
+      if (e is BroadcastReplyLostException) {
+        // The bytes may be on the network, whatever the code (a 429 too):
+        // the record of them stays, and the next send, whatever it is,
+        // settles it first.
+        msg = 'The send may have gone through. The wallet checks it before '
+            'any other send, and a retry sends the same transaction.';
+      } else if (raw.contains('RpcException(-22)')) {
         msg = 'Transaction rejected — invalid format or inputs already spent';
       } else if (raw.contains('RpcException(-26)')) {
         msg = 'Transaction rejected by mempool — fee too low or policy violation';
@@ -324,6 +330,30 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             'Nothing was sent.';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
+      } else if (raw.contains('BroadcastUnsettled')) {
+        // The refresh rules the earlier send out at this depth
+        // (WalletNotifier.ruledOutDepth).
+        msg = 'The send you tried before is neither confirmed nor ruled out '
+            'yet, and no new send goes out until it is. Check Activity. '
+            'If another transaction spends its coins, the earlier send is '
+            'ruled out once that one is ${WalletNotifier.ruledOutDepth} '
+            'blocks deep, about five hours. If the network refused the send '
+            'and its coins stay unspent, the wallet cannot rule it out. '
+            'Wiping the wallet in Settings and restoring it from its '
+            'recovery phrase clears it.';
+      } else if (raw.contains('SendJournal') && raw.contains('decoded')) {
+        // Only a restore, which deletes the record, clears one that does
+        // not decode; trying again meets the same record.
+        msg = 'The record of your last send could not be read, so the '
+            'wallet cannot tell whether it went through, and no send goes '
+            'out. Check Activity. Restoring the wallet from its recovery '
+            'phrase clears the record.';
+      } else if (raw.contains('SendJournal')) {
+        msg = 'The record of your sends could not be read or kept. '
+            'Try again.';
+      } else if (raw.contains('EarlierSendSettled')) {
+        msg = 'The send you tried before went through. This one was not '
+            'made; check Activity.';
       } else if (raw.contains('Network error') ||
           raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';
