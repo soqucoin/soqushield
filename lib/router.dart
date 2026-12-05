@@ -47,12 +47,30 @@ final routeAuth = ValueNotifier<AuthStatus?>(null);
 /// before the splash's own fallback), or that failed, as locked.
 /// A cold start never opens a named route at all: see
 /// `overridePlatformDefaultLocation` below.
+///
+/// ⛔ A DEVICE WITH NO ACCOUNT OPENS THE ONBOARDING SCREENS ALONE: the
+/// splash, the welcome screen and the two screens it opens, create and
+/// restore ([_onboarding]). Any other location the platform names goes to
+/// the welcome screen. The create and restore screens set the status to
+/// `authenticated` before they open the phrase screen or the risk
+/// disclosure.
 @visibleForTesting
 String? guardedRedirect(AuthStatus? status, String location) {
-  if (status != AuthStatus.locked) return null;
-  if (location == '/lock' || location == '/splash') return null;
-  return '/lock';
+  switch (status) {
+    case AuthStatus.locked:
+      if (location == '/lock' || location == '/splash') return null;
+      return '/lock';
+    case AuthStatus.noAccount:
+      return _onboarding.contains(location) ? null : '/welcome';
+    default:
+      return null;
+  }
 }
+
+/// The screens a device with no account may be on: the splash
+/// (`initialLocation` below), the welcome screen the splash opens, and the
+/// create and restore screens the welcome screen opens.
+const _onboarding = {'/splash', '/welcome', '/create-account', '/seed-restore'};
 
 /// The lite wallet's routes: onboarding and lock outside the shell, the seed
 /// screens full-screen, the wallet shell (Wallet, Send, Activity, Network

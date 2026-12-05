@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/session_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../services/backup_service.dart';
 import '../../services/key_service.dart';
@@ -94,8 +95,10 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Back is held while the restore runs, as on the create screen.
             InstrumentTopBar(
-                label: 'RESTORE', onBack: () => context.go('/welcome')),
+                label: 'RESTORE',
+                onBack: _restoring ? null : () => context.go('/welcome')),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 22),
               child: Column(
@@ -409,16 +412,24 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
       return;
     }
 
+    // Read before the first await: a restore that stored its phrase goes on
+    // to the account record and the auth status whether or not the screen
+    // is still up, and a screen that has gone cannot read its `ref`.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final authService = container.read(authServiceProvider);
+
     // bead agx: the app locks on every launch via the device screen lock.
     // Importing on a device WITHOUT one produces an unopenable wallet after
     // restart — require enrollment before restore.
-    if (!await ref.read(authServiceProvider).isDeviceAuthAvailable()) {
+    if (!await authService.isDeviceAuthAvailable()) {
+      if (!mounted) return;
       setState(() => _error = 'Set a screen lock (PIN, pattern or passcode) '
           'in your device settings first — SoquShield uses it to protect '
           'your wallet.');
       if (!kIsWeb) HapticFeedback.heavyImpact();
       return;
     }
+    if (!mounted) return;
 
     setState(() {
       _restoring = true;
@@ -427,39 +438,51 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
     if (!kIsWeb) HapticFeedback.mediumImpact();
 
     try {
-      await ref.read(walletProvider.notifier).restoreFromMnemonic(mnemonic);
-      if (!mounted) return;
+      await container.read(walletProvider.notifier).restoreFromMnemonic(mnemonic);
       // The notifier reports a failed restore in its state, not by throwing,
-      // and the session stays as it was. A refused restore stored nothing;
-      // one that failed after its store leaves the restored phrase stored.
-      final error = ref.read(walletProvider).error;
+      // and the auth status stays as it was. A refused restore stored
+      // nothing; one that failed after its store leaves the restored phrase
+      // stored. Either way no account record is written.
+      final error = container.read(walletProvider).error;
       if (error != null) {
-        setState(() {
-          _error = error;
-          _restoring = false;
-        });
+        if (mounted) {
+          setState(() {
+            _error = error;
+            _restoring = false;
+          });
+        }
         return;
       }
 
-      // SB-F1: a restored wallet must ALSO register the account name that the
-      // auth gate (hasAccount → soq_account_name) checks on cold start.
-      // restoreFromMnemonic writes the mnemonic but not that name, so without
-      // this the restored wallet is invisible on the next launch and the user
-      // is bounced back to onboarding believing their funds are lost. Mirror the
-      // create-account path: write the name + flip auth to authenticated.
-      final authService = ref.read(authServiceProvider);
-      if (!await authService.hasAccount()) {
-        await authService.createAccount('My Wallet');
+      // The next launch finds the restored wallet by its phrase, not by this
+      // record (AuthNotifier._checkAuthState). The record and the status
+      // `authenticated` are for this run: without them the wallet is loaded
+      // while the status says no account, and no lock acts on it. A failed
+      // record write still sets the status, as on the create screen.
+      try {
+        if (!await authService.hasAccount()) {
+          await authService.createAccount('My Wallet');
+        }
+      } catch (e) {
+        debugPrint('Account record write failed: $e');
       }
-      await ref.read(authProvider.notifier).onAccountCreated();
+      await container.read(authProvider.notifier).onAccountCreated();
 
-      if (mounted) context.go('/risk-disclosure');
+      if (mounted) {
+        context.go('/risk-disclosure');
+      } else {
+        // The screen has gone, so no risk disclosure follows and no tap may
+        // come: the inactivity timer starts here, as a touch would start it.
+        container.read(sessionProvider.notifier).recordActivity();
+      }
     } catch (e) {
       debugPrint('Restore error: $e');
-      setState(() {
-        _error = 'Restoration failed: ${e.toString()}';
-        _restoring = false;
-      });
+      if (mounted) {
+        setState(() {
+          _error = 'Restoration failed: ${e.toString()}';
+          _restoring = false;
+        });
+      }
     }
   }
 }
