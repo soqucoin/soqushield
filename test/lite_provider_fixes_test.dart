@@ -286,7 +286,8 @@ void main() {
       'the indexer has it, with no send and one history row', () async {
     // The person never has to try the send again, and the send screen's
     // balance gate never stands in the way: the refresh finds the
-    // transaction at the indexer, drops the record, and lists the send once.
+    // transaction at the indexer, marks the record found, and lists the send
+    // once. The record stays for a retry, which returns this txid.
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     final txid = 'c' * 64;
     secureStore['soq_pending_broadcast_mainnet'] = jsonEncode({
@@ -302,8 +303,11 @@ void main() {
     await container.read(walletProvider.notifier).refreshBalance();
     await _settle();
 
-    expect(secureStore['soq_pending_broadcast_mainnet'], isNull,
-        reason: 'the indexer has the transaction: the record is settled');
+    expect(
+        (jsonDecode(secureStore['soq_pending_broadcast_mainnet']!)
+            as Map<String, dynamic>)['found'],
+        isTrue,
+        reason: 'the indexer has the transaction: the record is found');
     final rows = container
         .read(walletProvider)
         .recentTransactions

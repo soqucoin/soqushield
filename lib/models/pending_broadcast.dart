@@ -24,6 +24,11 @@ class PendingBroadcast {
   /// broadcast still unanswered.
   final bool settled;
 
+  /// True once the indexer has listed the transaction: it is on the
+  /// network. The record stays for the next send, which returns this txid
+  /// when it is the same payment and builds nothing new.
+  final bool found;
+
   const PendingBroadcast({
     required this.hex,
     required this.txid,
@@ -31,15 +36,21 @@ class PendingBroadcast {
     required this.amountSat,
     required this.createdAt,
     this.settled = false,
+    this.found = false,
   });
 
-  PendingBroadcast asSettled() => PendingBroadcast(
+  PendingBroadcast asSettled() => _copy(settled: true);
+
+  PendingBroadcast asFound() => _copy(found: true);
+
+  PendingBroadcast _copy({bool? settled, bool? found}) => PendingBroadcast(
         hex: hex,
         txid: txid,
         toAddress: toAddress,
         amountSat: amountSat,
         createdAt: createdAt,
-        settled: true,
+        settled: settled ?? this.settled,
+        found: found ?? this.found,
       );
 
   Map<String, dynamic> toJson() => {
@@ -49,6 +60,7 @@ class PendingBroadcast {
         'amountSat': amountSat,
         'createdAt': createdAt.toIso8601String(),
         'settled': settled,
+        'found': found,
       };
 
   factory PendingBroadcast.fromJson(Map<String, dynamic> json) =>
@@ -59,6 +71,7 @@ class PendingBroadcast {
         amountSat: json['amountSat'] as int,
         createdAt: DateTime.parse(json['createdAt'] as String),
         settled: json['settled'] == true,
+        found: json['found'] == true,
       );
 }
 

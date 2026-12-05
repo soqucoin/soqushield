@@ -240,6 +240,29 @@ class UtxoService {
     }
   }
 
+  /// Mark the record of [txid] kept under [scope] found: the indexer has
+  /// listed its transaction. Nothing is written when the stored record is
+  /// another one, a tombstone, or already found. A failed write leaves the
+  /// record unfound, which the next send settles by sending its bytes again.
+  Future<void> markPendingFound(String txid, PendingScope scope) =>
+      _journal(() async {
+        final key = _pendingKeyOf(scope);
+        try {
+          final stored = await _readStoredPending(key);
+          if (stored == null ||
+              stored.txid != txid ||
+              stored.settled ||
+              stored.found) {
+            return;
+          }
+          final found = stored.asFound();
+          await _storage.write(key: key, value: json.encode(found.toJson()));
+          if (_isOpen(scope)) _pendingBroadcast = found;
+        } catch (e) {
+          debugPrint('UtxoService: pending broadcast not marked found: $e');
+        }
+      });
+
   Future<PendingBroadcast?> _readStoredPending(String key) async {
     final raw = await _storage.read(key: key);
     if (raw == null || raw.isEmpty) return null;

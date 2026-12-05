@@ -1328,8 +1328,9 @@ class WalletNotifier extends Notifier<WalletState> {
   ///
   /// A broadcast whose reply was lost is settled here too, without a new
   /// send and without the send screen's balance gate: when the indexer has
-  /// the transaction, it went through, the record goes, and the send joins
-  /// the history once. A balance that already fell by its amount is not
+  /// the transaction, it went through. The record is marked found, never
+  /// deleted, so the retry the person may still make returns this txid in
+  /// place of a new transaction; and the send joins the history once. A balance that already fell by its amount is not
   /// touched; the refresh above read it from the chain.
   ///
   /// It runs beside sends and switches, not under [_walletOp]: it acts only
@@ -1348,14 +1349,16 @@ class WalletNotifier extends Notifier<WalletState> {
     }
     if (pending == null || stale()) return;
     final record = pending;
-    try {
-      await _balanceService.getRawTransaction(record.txid);
-    } catch (_) {
-      return; // not there, or no answer: the record stays
+    if (!record.found) {
+      try {
+        await _balanceService.getRawTransaction(record.txid);
+      } catch (_) {
+        return; // not there, or no answer: the record stays
+      }
+      if (stale()) return;
+      await _utxoService.markPendingFound(record.txid, scope);
+      if (stale()) return;
     }
-    if (stale()) return;
-    await _utxoService.clearPendingBroadcast(record.txid, scope);
-    if (stale()) return;
     if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
     final updatedHistory = [
       WalletTransaction(

@@ -12,8 +12,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:convert/convert.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hashlib/hashlib.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,7 +23,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/services/key_service.dart';
+import 'package:soqushield/services/tx_builder.dart';
 import 'package:soqushield/services/tx_parser.dart';
+import 'package:soqushield/services/rpc_service.dart';
+import 'package:soqushield/services/utxo_service.dart';
 
 import 'lite_test_support.dart';
 
@@ -55,6 +60,31 @@ Future<void> _boot(ProviderContainer c) async {
     if (!c.read(walletProvider).isLoading) break;
   }
   await _settle();
+}
+
+/// A transaction with one input, [prevTxid]:[vout], paying [valueSat] to a
+/// script of no wallet here; its bytes and its id.
+({String hex, String txid}) _spending(String prevTxid, int vout, int valueSat) {
+  Uint8List le(int v, int bytes) => Uint8List.sublistView(
+      ByteData(8)..setInt64(0, v, Endian.little), 0, bytes);
+  final spk = hex.decode('5120${'cc' * 32}');
+  final raw = (BytesBuilder()
+        ..add(le(2, 4))
+        ..add([1])
+        ..add(hex.decode(prevTxid).reversed.toList())
+        ..add(le(vout, 4))
+        ..add([0])
+        ..add(le(0xFFFFFFFF, 4))
+        ..add([1])
+        ..add(le(valueSat, 8))
+        ..add([spk.length, ...spk])
+        ..add(le(0, 4)))
+      .toBytes();
+  return (
+    hex: hex.encode(raw),
+    txid: hex.encode(
+        sha256.convert(sha256.convert(raw).bytes).bytes.reversed.toList()),
+  );
 }
 
 /// An honest gateway and indexer: relays what it is given, refuses a
@@ -232,9 +262,62 @@ void main() {
     await _boot(container);
   }
 
+  int paidTo(_Gateway gw, String to) {
+    final script = hex.encode(TxBuilder(
+            RpcService(network: SoqNetwork.mainnet),
+            UtxoService(RpcService(network: SoqNetwork.mainnet),
+                network: SoqNetwork.mainnet))
+        .scriptPubKeyForAddress(to));
+    var paid = 0;
+    for (final tx in gw.relayed) {
+      for (final o in tx.outputs) {
+        if (hex.encode(o.scriptPubKey) == script) paid += o.valueSat;
+      }
+    }
+    return paid;
+  }
+
   Map<String, dynamic>? stored(String key) => secureStore[key] == null
       ? null
       : jsonDecode(secureStore[key]!) as Map<String, dynamic>;
+
+  test('after a lost reply the refresh finds the send at the indexer, and '
+      'the retry the screen asks for pays the recipient once', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final gw = _Gateway(mainnetAddress);
+    await bootWith(gw.client);
+    final notifier = container.read(walletProvider.notifier);
+
+    Object? first;
+    try {
+      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+    } catch (e) {
+      first = e;
+    }
+    expect('$first', contains('Network error'));
+    expect(gw.relayed, hasLength(1));
+
+    // The indexer has the relayed transaction (as ElectrumX does from its
+    // mempool), and the next poll runs.
+    final record = stored(_mainnetKey)!;
+    gw.byTxid[record['txid'] as String] = record['hex'] as String;
+    await notifier.refreshBalance();
+    await _settle();
+    expect(stored(_mainnetKey)?['found'], isTrue,
+        reason: 'the refresh marked the record found');
+
+    // The person taps Send again, as the screen told them.
+    Object? second;
+    try {
+      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+    } catch (e) {
+      second = e;
+    }
+
+    expect(paidTo(gw, recipient), 50 * _koinu,
+        reason: 'second send returned ${second ?? 'success'}; the recipient '
+            'is paid by ${gw.relayed.length} transactions');
+  });
 
   test('a network switch while the refresh looks up the mainnet record '
       'leaves the stagenet record and the stagenet history alone', () async {
@@ -336,4 +419,27 @@ void main() {
     expect(stored(_mainnetKey)?['found'], isNot(true));
   });
 
+  test('a record whose transaction is at the indexer, unconfirmed, stays',
+      () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final gw = _Gateway(mainnetAddress)..tip = 1000;
+    final coin = gw.coins.keys.first;
+    gw.spent.add(coin);
+    final record = _spending(coin.split(':').first, 0, 50 * _koinu);
+    gw.byTxid[record.txid] = record.hex;
+    gw.history.add({'txid': record.txid, 'height': 0, 'confirmed': false});
+    secureStore[_mainnetKey] = jsonEncode({
+      'hex': record.hex,
+      'txid': record.txid,
+      'toAddress': recipient,
+      'amountSat': 50 * _koinu,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+
+    await bootWith(gw.client);
+    await _settle();
+
+    expect(stored(_mainnetKey)?['txid'], record.txid);
+  });
 }

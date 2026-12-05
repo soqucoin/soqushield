@@ -174,14 +174,22 @@ class TxBuilder {
     // 0. A broadcast whose reply was lost comes first. The network may hold
     // that transaction, and this send may well be the person trying it
     // again. It is settled by sending the SAME bytes again, never by
-    // building a new transaction that would pay the recipient twice.
+    // building a new transaction that would pay the recipient twice. A
+    // record the indexer has already listed (found) is on the network: the
+    // same payment returns its txid, and any other send goes ahead, since
+    // the refresh that found it listed it in the history.
     final scope = _utxoService.pendingScope;
     final pending = await _utxoService.pendingBroadcast();
-    if (pending != null && await _settlePendingBroadcast(pending, scope)) {
-      if (pending.toAddress == toAddress && pending.amountSat == amountSat) {
-        return pending.txid; // this send is that one, and it went through
+    if (pending != null) {
+      final sameSend =
+          pending.toAddress == toAddress && pending.amountSat == amountSat;
+      if (pending.found) {
+        await _utxoService.clearPendingBroadcast(pending.txid, scope);
+        if (sameSend) return pending.txid;
+      } else if (await _settlePendingBroadcast(pending, scope)) {
+        if (sameSend) return pending.txid; // this send is that one, sent
+        throw EarlierSendSettledException(pending);
       }
-      throw EarlierSendSettledException(pending);
     }
 
     // 1. Estimate fee rate (returned as SOQ/kB from the node)
