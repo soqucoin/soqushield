@@ -87,9 +87,9 @@ class BackupService {
     final network = await _storage.readNetwork();
     final accountIndex = await _storage.readAccountIndex();
 
-    // SB-2 (Option A): include the XMSS vault keystate so a vault created with a
-    // random seed — which the mnemonic alone cannot regenerate — is recoverable
-    // from this encrypted backup. Null when no vault has been created.
+    // SB-2 (Option A): include the XMSS vault keystate when the device holds a
+    // vault. No build reads it back: the import returns the phrase only. Null
+    // when no vault has been created.
     final xmssVault = await XmssKeyManager().exportVaultMap();
 
     final payload = json.encode({
@@ -153,11 +153,10 @@ class BackupService {
   /// phrase it holds.
   ///
   /// ⛔ Nothing is stored here. The restore screen puts the phrase in its
-  /// word cells, and the usual Restore follows, with its checks. An XMSS
-  /// vault the file carries (SB-2, written by the export for backups of
-  /// earlier builds) stays in the file: this build has no use for a vault
-  /// and installing one before a restore is confirmed left keys on the
-  /// device of whoever opened the file.
+  /// word cells, and the usual Restore follows. The export writes an XMSS
+  /// vault into the file when the device holds one (SB-2). This build
+  /// creates no vault, and the import installs none: a vault the file
+  /// carries stays in the file.
   Future<String> importBackup(Uint8List fileBytes, String password) async {
     // Validate format
     if (fileBytes.length < 49) {
