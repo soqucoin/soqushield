@@ -176,8 +176,9 @@ class TxBuilder {
     // again. It is settled by sending the SAME bytes again, never by
     // building a new transaction that would pay the recipient twice. A
     // record the indexer has already listed (found) is on the network: the
-    // same payment returns its txid, and any other send goes ahead, since
-    // the refresh that found it listed it in the history.
+    // same payment returns its txid, and any other send goes ahead. The
+    // refresh may have marked it found without a history row; the history
+    // sync lists the transaction later.
     final scope = _utxoService.pendingScope;
     final pending = await _utxoService.pendingBroadcast();
     if (pending != null) {
