@@ -1222,15 +1222,23 @@ class WalletNotifier extends Notifier<WalletState> {
     });
   }
 
-  /// The fee rate, in SOQ/kB, the send screen last fetched through
-  /// [refreshFeeRate]: the rate every quote and the send itself are priced
-  /// at, so the figure shown and the fee paid come from one answer.
+  /// The fee rate, in SOQ/kB, from the latest [refreshFeeRate] request that
+  /// has answered: the rate every quote is priced at. The send screen holds
+  /// a send to the quote it drew, so a rate kept after the draw changes the
+  /// figure on screen before it changes any bound.
   double? _feePerKb;
 
+  /// The number of the last [refreshFeeRate] request made, and of the one
+  /// whose answer [_feePerKb] holds.
+  int _feeRequestsMade = 0;
+  int _feeRequestKept = 0;
+
   /// Ask the network for the fee rate the next send is priced at, and keep
-  /// it. On no answer the rate is the relay floor, the least a transaction
-  /// can pay, so a gateway outage never raises a fee. Returns the rate.
+  /// it unless a request made after this one has already answered. On no
+  /// answer the rate is the relay floor, the least a transaction can pay, so
+  /// a gateway outage never raises a fee. Returns the rate kept.
   Future<double> refreshFeeRate() async {
+    final request = ++_feeRequestsMade;
     double rate;
     try {
       rate = await _rpcService.estimateSmartFee(6);
@@ -1241,7 +1249,11 @@ class WalletNotifier extends Notifier<WalletState> {
     if (!rate.isFinite || rate <= 0) {
       rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
     }
-    return _feePerKb = rate;
+    if (request > _feeRequestKept) {
+      _feeRequestKept = request;
+      _feePerKb = rate;
+    }
+    return _feePerKb!;
   }
 
   /// The fee a send of [amount] SOQ pays right now, from the coins this

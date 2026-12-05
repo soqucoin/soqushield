@@ -208,6 +208,57 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
   });
 
+  testWidgets('a quote that changes between the draw and the tap refuses '
+      'that tap; the next tap carries the figure then shown', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final wallet = _ApprovingWallet();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith(
+            () => MockAuthNotifier(AuthStatus.authenticated),
+          ),
+          authServiceProvider.overrideWithValue(FakeAuthService()),
+          sessionProvider.overrideWith(MockSessionNotifier.new),
+          quietDisplayPrefs,
+          quietPrice,
+          walletProvider.overrideWith(() => wallet),
+        ],
+        child: const MaterialApp(home: SendPilotScreen()),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).at(1), _address);
+    await tester.enterText(find.byType(TextField).at(0), '1');
+    await tester.pump();
+    expect(find.textContaining('FEE ~0.0124 '), findsOneWidget);
+
+    // The quote moves with nothing on the screen rebuilt.
+    wallet.feeSat = 2345678;
+    final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
+    await tester.ensureVisible(send);
+    await tester.tap(send);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      wallet.approvals,
+      isEmpty,
+      reason: 'the tap carried a figure the screen had not drawn',
+    );
+    expect(find.textContaining('network fee changed'), findsOneWidget);
+    expect(find.textContaining('FEE ~0.0235 '), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.ensureVisible(send);
+    await tester.pump();
+    await tester.tap(send);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(wallet.approvals, [(0.002, 2345678)]);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    await tester.pump(const Duration(minutes: 1));
+  });
+
   testWidgets('the fee shown is never below the quote', (tester) async {
     // Ten inputs at the floor: 3,764,800 koinu, 0.037648 SOQ. Rounded to
     // the nearest fourth place it would read 0.0376, below the fee paid.
@@ -262,7 +313,7 @@ class _ApprovingWallet extends MockWalletNotifier {
           isInitialized: true,
         ));
 
-  final int feeSat;
+  int feeSat;
   final approvals = <(double, int)>[];
 
   @override

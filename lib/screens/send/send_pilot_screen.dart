@@ -201,6 +201,11 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   double? _feePerKb;
   bool _feeLoading = true;
 
+  /// The wallet's quote the last build drew, for the amount then in the
+  /// field: the one a tap hands through. Null when it drew the standing
+  /// figure.
+  FeeQuote? _drawnQuote;
+
   @override
   void initState() {
     super.initState();
@@ -255,16 +260,20 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     }
   }
 
-  /// The fee this send pays, in SOQ: the wallet's quote for [amount] from
-  /// the coins it holds at the fetched rate, which is also the most the
-  /// transaction may pay. Before a rate answers, or when the coins do not
-  /// cover the send, the standing two-input figure, so the balance check
-  /// still has a fee to count.
-  double _feeFor(double amount) {
+  /// The wallet's quote for [amount] from the coins it holds, once this
+  /// screen's rate request has answered; null before, or when the coins do
+  /// not cover the send.
+  FeeQuote? _quoteFor(double amount) => _feePerKb == null
+      ? null
+      : ref.read(walletProvider.notifier).quoteFee(amount);
+
+  /// The fee this send pays, in SOQ: [quote], which is also the most the
+  /// transaction may pay. With no quote, the standing two-input figure, so
+  /// the balance check still has a fee to count.
+  double _feeFor(FeeQuote? quote) {
+    if (quote != null) return quote.feeSoq;
     final rate = _feePerKb;
     if (rate == null) return 0.005;
-    final quote = ref.read(walletProvider.notifier).quoteFee(amount);
-    if (quote != null) return quote.feeSoq;
     // FN-12: size the standing figure to the REAL TX tx_builder builds
     // (~7.6 kB, 2-input Dilithium), not the old 4 kB.
     final standardFee = rate * 7.6;
@@ -323,17 +332,25 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       _showError('Insufficient SOQ balance');
       return;
     }
-    // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote on the
-    // screen at this moment, handed through unchanged. Nothing that lands
-    // during the prompt (a late rate, a coin pruned by a refresh) can change
+    // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote the
+    // last build drew, handed through unchanged. When the wallet now quotes
+    // this amount otherwise (a rate or a coin that landed since the draw),
+    // the tap is refused and the screen draws the new figure; the next tap
+    // approves that one. Nothing that lands during the prompt can change
     // what the transaction may pay. No quote, no send.
     if (_feeLoading) {
       setState(() => _inFlight = false);
       _showError('Estimating the network fee. Try again in a moment.');
       return;
     }
-    final quote = ref.read(walletProvider.notifier).quoteFee(amount);
-    final fee = quote?.feeSoq ?? _feeFor(amount);
+    final quote = _drawnQuote;
+    if (!_sameQuote(quote, _quoteFor(amount))) {
+      setState(() => _inFlight = false);
+      _showError('The network fee changed. Check the new fee and tap Send '
+          'again.');
+      return;
+    }
+    final fee = _feeFor(quote);
     if (quote == null || exceedsBalance(amount, fee, wallet.balance)) {
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
@@ -382,6 +399,15 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // CRITICAL: await so the build cycle runs between phase transitions.
     await _broadcastTransaction(recipient, amount, quote);
   }
+
+  /// Whether [a] and [b] hold the send to the same amount, rate and fee.
+  static bool _sameQuote(FeeQuote? a, FeeQuote? b) =>
+      identical(a, b) ||
+      (a != null &&
+          b != null &&
+          a.amountSat == b.amountSat &&
+          a.feePerKb == b.feePerKb &&
+          a.feeSat == b.feeSat);
 
   Future<void> _broadcastTransaction(
       String recipient, double amount, FeeQuote quote) async {
@@ -522,7 +548,9 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
 
     // ── the transaction, live, for the anatomy figure ──
     final amount = parseAmount(_amountCtrl.text) ?? 0;
-    final fee = _feeFor(amount);
+    final quote = _quoteFor(amount);
+    _drawnQuote = quote;
+    final fee = _feeFor(quote);
     final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
     // Hidden balances stay hidden here too: the spendable rail is the
