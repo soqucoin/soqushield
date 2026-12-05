@@ -106,6 +106,68 @@ class RpcService {
     return result as Map<String, dynamic>;
   }
 
+  /// The most calls the public routes take in one JSON-RPC batch; their
+  /// Workers count a batch as one request.
+  static const int maxBatch = 10;
+
+  /// The serialized bytes, in hex, of each transaction in [txids], by txid:
+  /// one JSON-RPC batch of `getrawtransaction` verbose 0 calls, each with its
+  /// txid as its id. Without a transaction index the node still finds a
+  /// confirmed transaction while one of its outputs is unspent, and any
+  /// transaction in its mempool. The answers are matched to the calls by id;
+  /// an answer missing, repeated or not asked for is a [FormatException]. A
+  /// call the node refuses throws its [RpcException], and a batch the route
+  /// refuses whole (a 429 past its limit) throws the route's.
+  Future<Map<String, String>> getRawTransactionHexes(List<String> txids) async {
+    if (txids.isEmpty ||
+        txids.length > maxBatch ||
+        txids.toSet().length != txids.length) {
+      throw ArgumentError.value(txids, 'txids', '1 to $maxBatch distinct txids');
+    }
+    final data = await _post([
+      for (final txid in txids)
+        {
+          'jsonrpc': '1.0',
+          'id': txid,
+          'method': 'getrawtransaction',
+          'params': [txid, 0],
+        },
+    ]);
+    if (data is! List || data.length != txids.length) {
+      throw const FormatException('getrawtransaction batch: not one answer a call');
+    }
+    final answers = <String, Map<dynamic, dynamic>>{};
+    for (final answer in data) {
+      final id = answer is Map ? answer['id'] : null;
+      if (id is! String || !txids.contains(id) || answers.containsKey(id)) {
+        throw const FormatException('getrawtransaction batch: an answer to no call');
+      }
+      answers[id] = answer as Map;
+    }
+    final hexes = <String, String>{};
+    for (final txid in txids) {
+      final answer = answers[txid]!;
+      final error = answer['error'];
+      if (error != null) {
+        if (error is! Map) {
+          throw const FormatException('getrawtransaction batch: an error with no code');
+        }
+        final code = error['code'];
+        final message = error['message'];
+        throw RpcException(
+          code: code is int ? code : -1,
+          message: message is String ? message : 'Unknown RPC error',
+        );
+      }
+      final result = answer['result'];
+      if (result is! String) {
+        throw const FormatException('getrawtransaction returned no hex');
+      }
+      hexes[txid] = result;
+    }
+    return hexes;
+  }
+
   /// Broadcast a signed raw transaction hex.
   /// Returns the transaction ID on success.
   Future<String> sendRawTransaction(String txHex) async {
@@ -172,45 +234,53 @@ class RpcService {
   /// Low-level JSON-RPC 1.0 call.
   Future<dynamic> _call(String method, [List<dynamic>? params]) async {
     _requestId++;
-    final body = json.encode({
+    final data = await _post({
       'jsonrpc': '1.0',
       'id': 'soqshield-$_requestId',
       'method': method,
       'params': params ?? [],
     });
+    return data is Map ? data['result'] : null;
+  }
 
+  /// POSTs [payload], a call or a batch, and returns the answer decoded, or
+  /// null if it is not JSON. An answer that is one JSON-RPC error (a call the
+  /// node refused, or a request the route refused whole) throws its
+  /// [RpcException], and so does a status other than 200 without a JSON
+  /// object.
+  Future<dynamic> _post(Object payload) async {
     try {
       final response = await _client.post(
         Uri.parse(endpoint),
         headers: {'Content-Type': 'application/json'},
-        body: body,
+        body: json.encode(payload),
       ).timeout(const Duration(seconds: 30));
 
       // Try to parse JSON body regardless of status code.
       // The node returns error details in the body even on 500.
-      Map<String, dynamic>? data;
+      dynamic data;
       try {
-        data = json.decode(response.body) as Map<String, dynamic>;
+        data = json.decode(response.body);
       } catch (_) {
         // Body isn't valid JSON (e.g., nginx error page)
       }
 
       // If we got a parsed JSON error, use the node's message
-      if (data != null && data['error'] != null) {
+      if (data is Map && data['error'] != null) {
         final errMsg = data['error']['message'] as String? ?? 'Unknown RPC error';
         final errCode = data['error']['code'] as int? ?? -1;
         throw RpcException(code: errCode, message: errMsg);
       }
 
       // Non-200 with no parseable error body
-      if (response.statusCode != 200 && data == null) {
+      if (response.statusCode != 200 && data is! Map) {
         throw RpcException(
           code: response.statusCode,
           message: 'HTTP ${response.statusCode}: ${response.reasonPhrase}',
         );
       }
 
-      return data?['result'];
+      return data;
     } on RpcException {
       rethrow;
     } catch (e) {

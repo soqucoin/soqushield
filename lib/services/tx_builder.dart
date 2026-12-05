@@ -1,4 +1,6 @@
 // ignore_for_file: unused_element
+import 'dart:async';
+import 'dart:math' show min;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:convert/convert.dart';
@@ -9,6 +11,7 @@ import '../models/transaction.dart';
 import '../services/rpc_service.dart';
 import '../models/wallet_keys.dart';
 import '../services/utxo_service.dart';
+import 'tx_parser.dart';
 
 /// Asset type byte for multi-asset output construction.
 /// Matches CTxOut::nAssetType in the L1 consensus.
@@ -68,11 +71,92 @@ class TxBuilder {
   final RpcService _rpc;
   final UtxoService _utxoService;
 
-  TxBuilder(this._rpc, this._utxoService);
+  /// The longest the check of a send's parent transactions may take, all
+  /// requests together; past it the send is refused before anything is
+  /// signed. The gateway's own timeout bounds each request, not their sum.
+  final Duration inputCheckDeadline;
+
+  TxBuilder(this._rpc, this._utxoService,
+      {this.inputCheckDeadline = const Duration(seconds: 60)});
+
+  /// minrelaytxfee, in koinu per kB: 0.001 SOQ/kB.
+  static const int minRelayFeeSatPerKb = 100000;
+
+  /// Change at or under this, in koinu, is not paid out: it stays in the
+  /// transaction as fee. The quote counts it, as the builder's check of the
+  /// fee paid does.
+  static const int dustSat = 100000;
+
+  /// The fee, in koinu, a transaction of [inputCount] inputs and
+  /// [outputCount] outputs pays at [feeRateSatPerKb], floored at
+  /// minrelaytxfee. The one function every fee figure comes from: the send
+  /// screen's quote, coin selection, the change arithmetic and the bound.
+  static int feeSatFor({
+    required int feeRateSatPerKb,
+    required int inputCount,
+    required int outputCount,
+  }) {
+    // Base tx overhead: ~10 bytes (version + locktime + vin/vout counts)
+    // Each input: ~3,750 bytes (txid:32 + vout:4 + scriptSig:~3,734 + seq:4)
+    //   scriptSig = push(sig:2420) + push(pubkey:1312) + varint headers
+    // Each output: ~34 bytes (value:8 + scriptPubKey:~26)
+    // PQ transactions are far larger than ECDSA ones — an input costs about
+    // 375,000 koinu of fee at the floor, which is why the count matters.
+    final size = 10 + (inputCount * 3750) + (outputCount * 34);
+    final atRate = ((feeRateSatPerKb * size) / 1000).ceil();
+    final floor = ((minRelayFeeSatPerKb * size) / 1000).ceil();
+    return atRate < floor ? floor : atRate;
+  }
+
+  /// The most fee a send pays when its caller states no bound: the standard
+  /// two-input, two-output transaction at the relay floor, 757,800 koinu.
+  /// A send that would pay more has to carry the figure a screen showed for
+  /// it, so no caller pays a fee nobody saw.
+  static final int defaultMaxFeeSat = feeSatFor(
+    feeRateSatPerKb: minRelayFeeSatPerKb,
+    inputCount: 2,
+    outputCount: 2,
+  );
+
+  /// The fee a SOQ send of [amountSat] pays at [feePerKb] from the coins the
+  /// tracker holds now, with the inputs it takes. This is what the send
+  /// screen shows, and the bound it then hands [sendTransaction] as
+  /// [maxFeeSat]. Null when the coins do not cover the amount and the fee.
+  FeeQuote? quoteSoqFee({required int amountSat, required double feePerKb}) {
+    final feeRateSatPerKb = (feePerKb * 100000000).round();
+    int feeFor(int inputCount) => feeSatFor(
+          feeRateSatPerKb: feeRateSatPerKb,
+          inputCount: inputCount,
+          outputCount: 2, // recipient + change, as the SOQ branch below prices
+        );
+    final selected = _utxoService.selectUtxosForVariableFee(
+      amountSat,
+      feeFor,
+      assetType: AssetType.soq,
+    );
+    if (selected == null) return null;
+    final feeSat = feeFor(selected.length);
+    // Change under the dust threshold is dropped into the fee below, so the
+    // quote counts it, as the builder's check of the fee paid does.
+    final changeSat = Utxo.totalValueSat(selected) - amountSat - feeSat;
+    final droppedSat = changeSat > 0 && changeSat <= dustSat ? changeSat : 0;
+    return FeeQuote(
+      amountSat: amountSat,
+      feePerKb: feePerKb,
+      inputCount: selected.length,
+      feeSat: feeSat + droppedSat,
+    );
+  }
 
   /// Build, sign, and broadcast a transaction.
   ///
   /// Returns the transaction ID on success, or throws on failure.
+  ///
+  /// [feePerKb] is the rate the caller showed, so the fee is priced at the
+  /// rate the person saw and the gateway is not asked a second time.
+  /// [maxFeeSat] is the fee figure the caller showed: a selection that would
+  /// pay more is refused before anything is signed. Without it the send is
+  /// held to [defaultMaxFeeSat].
   Future<String> sendTransaction({
     required String toAddress,
     required double amountSoq,
@@ -80,6 +164,7 @@ class TxBuilder {
     required Uint8List publicKey,
     required String myAddress,
     double? feePerKb,
+    int? maxFeeSat,
     AssetType assetType = AssetType.soq,
     bool confidential = false,
   }) async {
@@ -89,6 +174,9 @@ class TxBuilder {
     final feeRateSoqPerKb = feePerKb ?? await _estimateFee();
     // Convert to satoshis/kB for integer arithmetic
     final feeRateSatPerKb = (feeRateSoqPerKb * 100000000).round();
+    // The most this send may pay: the figure the caller showed, or the
+    // standard transaction at the floor when it showed none.
+    final feeBoundSat = maxFeeSat ?? defaultMaxFeeSat;
 
     /// The fee, in koinu, a transaction with [inputCount] inputs and
     /// [outputCount] outputs would pay — floored at minrelaytxfee.
@@ -97,20 +185,13 @@ class TxBuilder {
     /// arithmetic and the amount actually deducted all read THIS, so they
     /// cannot disagree. They used to: selection priced a guessed two inputs
     /// and the builder then re-priced the real count, which is how a wallet
-    /// with enough money could be told it had none.
-    int feeFor(int inputCount, int outputCount) {
-      // Base tx overhead: ~10 bytes (version + locktime + vin/vout counts)
-      // Each input: ~3,750 bytes (txid:32 + vout:4 + scriptSig:~3,734 + seq:4)
-      //   scriptSig = push(sig:2420) + push(pubkey:1312) + varint headers
-      // Each output: ~34 bytes (value:8 + scriptPubKey:~26)
-      // PQ transactions are far larger than ECDSA ones — an input costs about
-      // 375,000 koinu of fee at the floor, which is why the count matters.
-      final size = 10 + (inputCount * 3750) + (outputCount * 34);
-      final atRate = ((feeRateSatPerKb * size) / 1000).ceil();
-      // minrelaytxfee = 0.001 SOQ/kB = 100,000 koinu/kB.
-      final floor = ((100000 * size) / 1000).ceil();
-      return atRate < floor ? floor : atRate;
-    }
+    /// with enough money could be told it had none. The send screen's quote
+    /// ([quoteSoqFee]) reads the same [feeSatFor].
+    int feeFor(int inputCount, int outputCount) => feeSatFor(
+          feeRateSatPerKb: feeRateSatPerKb,
+          inputCount: inputCount,
+          outputCount: outputCount,
+        );
 
     // The output count selection prices against. A send is recipient + change;
     // a USDSOQ send is USDSOQ recipient + USDSOQ change + SOQ change. Pricing
@@ -183,11 +264,25 @@ class TxBuilder {
     // are also removed from the tracker by recordSentTransaction.
     _utxoService.reserveUtxos(selected);
     try {
+      await _checkInputValues(selected);
+
       // The fee this transaction pays, from the SAME function selection
       // priced against — so the amount deducted is the amount collected for,
       // and the change arithmetic below can never come out negative on a
       // selection that was accepted.
       final actualFeeSat = feeFor(selected.length, outputCount);
+
+      // ⛔ NO MORE THAN THE FIGURE THE PERSON SAW. The screen quoted this send
+      // from the same coins at the same rate; a selection that now needs more
+      // (a coin spent elsewhere since, a rate the caller did not state) is
+      // refused here, before anything is signed, and the screen quotes
+      // again. The amount is never touched to make room for a fee.
+      if (actualFeeSat > feeBoundSat) {
+        throw FeeAboveQuoteException(
+          feeSat: actualFeeSat,
+          quotedSat: feeBoundSat,
+        );
+      }
 
       final outputs = <_RawOutput>[];
       final outputVisibility = confidential ? 0x01 : 0x00;
@@ -226,7 +321,7 @@ class TxBuilder {
           ));
         }
         // SOQ fee change (subject to dust).
-        if (soqChange > 100000) {
+        if (soqChange > dustSat) {
           outputs.add(_RawOutput(
             valueSat: soqChange,
             scriptPubKey: changeSpk,
@@ -249,7 +344,7 @@ class TxBuilder {
           visibility: outputVisibility,
           assetType: kAssetTypeSoq,
         ));
-        if (changeSat > 100000) {
+        if (changeSat > dustSat) {
           outputs.add(_RawOutput(
             valueSat: changeSat,
             scriptPubKey: changeSpk,
@@ -257,6 +352,23 @@ class TxBuilder {
             assetType: kAssetTypeSoq,
           ));
         }
+      }
+
+      // ⛔ THE FEE PAID, not the fee modelled: change under the dust threshold
+      // was just dropped into it. SOQ in less SOQ out, computed from the coin
+      // values checked against their parent transactions above, may not
+      // exceed the figure the person saw either.
+      final soqInSat = Utxo.totalValueSat(
+          selected.where((u) => u.assetType == AssetType.soq).toList());
+      final soqOutSat = outputs
+          .where((o) => o.assetType == kAssetTypeSoq)
+          .fold<int>(0, (sum, o) => sum + o.valueSat);
+      final paidFeeSat = soqInSat - soqOutSat;
+      if (paidFeeSat > feeBoundSat) {
+        throw FeeAboveQuoteException(
+          feeSat: paidFeeSat,
+          quotedSat: feeBoundSat,
+        );
       }
 
       // 4. Build unsigned transaction
@@ -305,6 +417,58 @@ class TxBuilder {
       // SB-8: release the reservation on every exit (success, throw, or
       // insufficient-change) so the coins aren't stranded as unspendable.
       _utxoService.releaseUtxos(selected);
+    }
+  }
+
+  /// ⛔ THE VALUES SIGNED ARE THE CHAIN'S. Each input's signature commits to
+  /// that input's own value only, so a value the gateway reported is not
+  /// signed until it is checked: the coin's parent transaction is fetched,
+  /// must hash to the coin's txid, and must hold the reported value at the
+  /// coin's output index. A difference, or a parent that cannot be read,
+  /// throws [InputValueMismatchException]; a parent that cannot be fetched
+  /// throws the gateway's error, and the whole check past
+  /// [inputCheckDeadline] a [TimeoutException]. Either way nothing is signed.
+  Future<void> _checkInputValues(List<Utxo> inputs) async {
+    final clock = Stopwatch()..start();
+    // Each parent once, with the first coin it holds for a refusal to name.
+    final firstVout = <String, int>{};
+    for (final input in inputs) {
+      firstVout.putIfAbsent(input.txid.toLowerCase(), () => input.vout);
+    }
+    final txids = firstVout.keys.toList();
+    final parents = <String, ParsedTx>{};
+    // The parents go in batches of up to [RpcService.maxBatch] calls, which
+    // the public routes count as one request each.
+    for (var i = 0; i < txids.length; i += RpcService.maxBatch) {
+      final batch = txids.sublist(i, min(i + RpcService.maxBatch, txids.length));
+      // Each request waits only for what is left of the deadline, and none
+      // starts after it.
+      final left = inputCheckDeadline - clock.elapsed;
+      if (left <= Duration.zero) {
+        throw TimeoutException('checking the coins\' parents', inputCheckDeadline);
+      }
+      final raws = await _rpc.getRawTransactionHexes(batch).timeout(left);
+      for (final txid in batch) {
+        final ParsedTx parent;
+        try {
+          parent = TxParser.parse(raws[txid]!);
+        } catch (_) {
+          throw InputValueMismatchException(txid: txid, vout: firstVout[txid]!);
+        }
+        if (parent.txid != txid) {
+          throw InputValueMismatchException(txid: txid, vout: firstVout[txid]!);
+        }
+        parents[txid] = parent;
+      }
+    }
+    for (final input in inputs) {
+      final txid = input.txid.toLowerCase();
+      final parent = parents[txid]!;
+      if (input.vout < 0 ||
+          input.vout >= parent.outputs.length ||
+          parent.outputs[input.vout].valueSat != input.valueSat) {
+        throw InputValueMismatchException(txid: txid, vout: input.vout);
+      }
     }
   }
 
@@ -1075,6 +1239,53 @@ class _Bech32mDecoded {
     required this.witnessVersion,
     required this.program,
   });
+}
+
+/// The fee a send pays, quoted from the coins it would take: the figure the
+/// send screen shows and the bound the builder then holds the send to.
+class FeeQuote {
+  final int amountSat;
+  final double feePerKb;
+  final int inputCount;
+  final int feeSat;
+
+  const FeeQuote({
+    required this.amountSat,
+    required this.feePerKb,
+    required this.inputCount,
+    required this.feeSat,
+  });
+
+  double get feeSoq => feeSat / 100000000;
+}
+
+/// Thrown, before anything is signed, when the fee a send would pay is above
+/// the figure its caller showed (or above [TxBuilder.defaultMaxFeeSat] when
+/// it showed none).
+class FeeAboveQuoteException implements Exception {
+  final int feeSat;
+  final int quotedSat;
+
+  const FeeAboveQuoteException({required this.feeSat, required this.quotedSat});
+
+  @override
+  String toString() =>
+      'FeeAboveQuote: the send would pay ${feeSat / 100000000} SOQ, '
+      'above the ${quotedSat / 100000000} SOQ shown';
+}
+
+/// Thrown, before anything is signed, when a coin's reported value is not the
+/// value its parent transaction holds, or the parent cannot be read.
+class InputValueMismatchException implements Exception {
+  final String txid;
+  final int vout;
+
+  const InputValueMismatchException({required this.txid, required this.vout});
+
+  @override
+  String toString() =>
+      'InputValueMismatch: the value reported for coin $txid:$vout is not '
+      'the value its parent transaction holds';
 }
 
 /// Thrown when the wallet doesn't have enough UTXOs for a transaction.
