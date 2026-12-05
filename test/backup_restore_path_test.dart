@@ -67,8 +67,15 @@ void main() {
       ),
       network: SoqNetwork.mainnet,
     );
+    // A device that holds a vault, so the export writes it into the file;
+    // the vault is then gone before the file is read back.
+    secureStore['xmss_vault_seed_v1'] = 'ab' * 32;
+    secureStore['xmss_vault_leaf_index_v1'] = '3';
+    secureStore['xmss_vault_tree_depth_v1'] = '4';
     final backup = BackupService(storage);
     final bytes = (await backup.exportBackup(_password))!;
+    secureStore.removeWhere((k, _) => k.startsWith('xmss_vault_'));
+    expect(await XmssKeyManager().hasVault(), isFalse);
     final callsBefore = secureStorageCalls.length;
 
     final mnemonic = await backup.importBackup(bytes, _password);
