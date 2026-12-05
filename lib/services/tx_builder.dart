@@ -1407,7 +1407,8 @@ class BroadcastReplyLostException extends RpcException {
 /// Thrown by a send while the broadcast before it, whose reply was lost,
 /// can be neither confirmed nor ruled out: the node refuses its bytes for
 /// their inputs and has no word of the transaction. No new transaction is
-/// built until the wallet's refresh finds it at the indexer.
+/// built until the wallet's refresh finds it at the indexer or rules it
+/// out.
 class BroadcastUnsettledException implements Exception {
   final PendingBroadcast earlier;
   final String reason;

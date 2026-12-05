@@ -6,7 +6,8 @@
 /// for: a dropped connection, a proxy error, a timeout. The request may have
 /// reached the network, so the transaction may be in its mempool or in a
 /// block. Kept, with everything the next send needs to settle it, until the
-/// network says whether it has it.
+/// network says whether it has it; once the indexer has listed it ([found]),
+/// until the next send.
 class PendingBroadcast {
   /// The signed transaction, hex, exactly as it was sent. No secret: the
   /// witness holds the signature and the public key.

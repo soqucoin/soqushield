@@ -1128,8 +1128,8 @@ class WalletNotifier extends Notifier<WalletState> {
       );
 
       // A send settled from an earlier broadcast may already be in the
-      // history (the refresh found it at the indexer, or it was recorded
-      // when its reply was lost): then nothing is added or deducted twice.
+      // history (the refresh found it at the indexer and listed it): then
+      // nothing is added or deducted twice.
       if (state.recentTransactions.any((t) => t.txid == txid)) {
         state = state.copyWith(isLoading: false);
         _startFastRefresh();
@@ -1324,16 +1324,14 @@ class WalletNotifier extends Notifier<WalletState> {
     }
   }
 
-  /// Sync transaction history from ElectrumX into the Activity feed.
-  ///
-  /// A broadcast whose reply was lost is settled here too, without a new
-  /// send and without the send screen's balance gate: when the indexer has
-  /// the transaction, it went through. The record is marked found, never
+  /// Settle a broadcast whose reply was lost against the indexer, without a
+  /// new send and without the send screen's balance gate. When the indexer
+  /// has the transaction, it went through: the record is marked found, never
   /// deleted, so the retry the person may still make returns this txid in
-  /// place of a new transaction; and the send joins the history once.
-  /// When the indexer does not have it, the record goes only once its
-  /// transaction can no longer confirm ([_ruledOut]). A balance that already fell by its amount is not
-  /// touched; the refresh above read it from the chain.
+  /// place of a new transaction, and the send joins the history once. When
+  /// the indexer does not have it, the record goes only once its transaction
+  /// can no longer confirm ([_ruledOut]). A balance that already fell by its
+  /// amount is not touched; the refresh above read it from the chain.
   ///
   /// It runs beside sends and switches, not under [_walletOp]: it acts only
   /// on the record it read, in the partition it read it from, and writes
@@ -1460,6 +1458,8 @@ class WalletNotifier extends Notifier<WalletState> {
     return false;
   }
 
+  /// Sync transaction history from ElectrumX into the Activity feed.
+  ///
   /// Compares chain-reported txids against locally-tracked transactions
   /// and discovers new incoming TXs (pool payouts, external deposits) that
   /// weren't initiated from SoquShield.
