@@ -245,10 +245,8 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
   }
 
   /// The encrypted backup Settings writes (`.soqbackup`), picked from the
-  /// device's files. Its phrase goes into the word cells for the same
-  /// restore as a typed phrase: the words are checked and shown before
-  /// anything is stored, and nothing is stored on a device that holds a
-  /// wallet.
+  /// device's files. Its phrase goes into the word cells, and the usual
+  /// Restore follows, as for a typed phrase.
   Future<void> _openBackupFile() async {
     final FilePickerResult? picked;
     try {
