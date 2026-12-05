@@ -9,7 +9,8 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -256,11 +257,27 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
       if (mounted) setState(() => _error = 'Unable to open the file picker');
       return;
     }
+    if (picked != null) await _clearPickerCopy();
     if (!mounted) return;
     final files = picked?.files ?? const <PlatformFile>[];
     final bytes = files.isEmpty ? null : files.first.bytes;
     if (bytes == null) return; // nothing picked
     await _fillFromBackup(bytes);
+  }
+
+  /// file_picker copies a picked file into the app's cache on Android and its
+  /// tmp folder on iOS. The bytes are in memory once the picker returns, so
+  /// the copy is removed before the password is asked. A failure to remove
+  /// it does not stop the restore.
+  Future<void> _clearPickerCopy() async {
+    if (kIsWeb) return;
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    try {
+      await FilePicker.clearTemporaryFiles();
+    } catch (_) {}
   }
 
   /// Asks for the backup's password, opens [bytes] with it, and puts the
