@@ -1,6 +1,7 @@
 // Review of PR 50, round one: what the hold leaves reachable, and when the
 // hold is entered on a device that holds no wallet. Not part of the change.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -95,19 +96,32 @@ void main() {
         reason: 'the welcome screen offers Create and Restore from the hold');
   });
 
-  test('a mark with no wallet in the store (an iOS backup restored to a new '
-      'phone, or a create cut short) is not held at every launch', () async {
+  test('on iOS a mark with no wallet in the store (a backup restored to a '
+      'new phone) does not hold the device', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     SharedPreferences.setMockInitialValues({WalletPresence.key: true});
     for (var launch = 0; launch < 3; launch++) {
       final c = await _launch();
       final auth = await c.read(authProvider.future);
-      final error = c.read(walletProvider).error;
+      final held = c.read(walletProvider).storeHeld;
       c.dispose();
-      expect(error == kWalletStoreUnreadable && auth == AuthStatus.locked,
-          isFalse,
-          reason: 'launch $launch holds a device whose store is readable and '
-              'holds no wallet; "Restart the app" does not end it');
+      expect(held, isFalse, reason: 'launch $launch held an iOS device');
+      expect(auth, isNot(AuthStatus.locked));
     }
+  });
+
+  test('on Android a mark with no wallet in the store holds the device, and '
+      'the hold names Settings > Wipe wallet and the recovery phrase',
+      () async {
+    SharedPreferences.setMockInitialValues({WalletPresence.key: true});
+    final c = await _launch();
+    addTearDown(c.dispose);
+    expect(await c.read(authProvider.future), AuthStatus.locked);
+    expect(c.read(walletProvider).storeHeld, isTrue);
+    expect(c.read(walletProvider).error, kWalletStoreUnreadable);
+    expect(kWalletStoreUnreadable, contains('Settings > Wipe wallet'));
+    expect(kWalletStoreUnreadable, contains('recovery phrase'));
   });
 
   test('a create whose phrase write fails leaves the device held at the next '

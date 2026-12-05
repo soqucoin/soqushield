@@ -41,9 +41,6 @@ class StoreHoldScreen extends ConsumerWidget {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                         color: Instrument.readout, fontSize: 14, height: 1.5)),
-                const SizedBox(height: 8),
-                Text('Your funds are safe.',
-                    style: TextStyle(color: Instrument.label, fontSize: 13)),
                 const SizedBox(height: 24),
                 InstrumentButton(
                   label: 'Settings',

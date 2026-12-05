@@ -21,15 +21,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The mark is written BEFORE the phrase, and a phrase is not stored
 /// unless the mark landed: a wallet without its mark is a wallet the next
 /// store fallback would offer to replace.
+///
+/// Android only. The iOS keychain has no second file, so on iOS a store
+/// that reads no wallet holds none, and a mark restored from a backup of
+/// another phone would hold a device with no wallet behind it. Elsewhere
+/// the mark is neither written nor read. On Android the preferences file
+/// is kept out of cloud backup and device transfer
+/// (res/xml/data_extraction_rules.xml) for the same reason.
 class WalletPresence {
   WalletPresence._();
 
   static const key = 'soqshield_wallet_on_device';
 
+  static bool get _applies =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   /// Record that a wallet is stored on this device. True when the mark is
   /// in the preferences file; false when it is not, and then no phrase
   /// may be stored behind it.
   static Future<bool> mark() async {
+    if (!_applies) return true;
     try {
       final prefs = await SharedPreferences.getInstance();
       return await prefs.setBool(key, true) && prefs.getBool(key) == true;
@@ -53,6 +64,7 @@ class WalletPresence {
   /// cannot be read. Null is not "no wallet": a caller that cannot tell
   /// protects the wallet, as it does when the secure store cannot be read.
   static Future<bool?> marked() async {
+    if (!_applies) return false;
     try {
       final prefs = await SharedPreferences.getInstance();
       return prefs.getBool(key) == true;

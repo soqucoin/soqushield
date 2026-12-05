@@ -44,11 +44,16 @@ class WalletTransaction {
   });
 }
 
-/// What [WalletState.error] carries when the device holds a wallet and the
-/// secure store did not open at this launch: nothing is offered in its
-/// place, and the next launch opens the store again.
+/// What the hold shows, and what [WalletState.error] carries, when the
+/// launch could not open a wallet this device may hold
+/// ([WalletState.storeHeld]). A later launch may open the store; a store
+/// that never opens again ends only with a wipe, and a wipe keeps the
+/// wallet only for a user who has its recovery phrase.
 const String kWalletStoreUnreadable =
-    'The wallet on this device could not be opened. Restart the app.';
+    'The wallet on this device could not be opened. Close the app and open '
+    'it again. If it still does not open, use Settings > Wipe wallet. Then '
+    'restore the wallet from its recovery phrase. Without the recovery '
+    'phrase, a wipe loses the wallet.';
 
 /// What [WalletState.error] carries when the mark that a wallet is on this
 /// device could not be written: no phrase is stored behind a missing mark.
@@ -337,7 +342,7 @@ class WalletNotifier extends Notifier<WalletState> {
         // encrypted store does not open, the Android plugin answers from an
         // empty plain file and throws nothing. The mark outside the store
         // says whether a wallet is here; if so this launch holds, with no
-        // onboarding, and the next launch opens the store again.
+        // onboarding. A later launch may open the store again.
         if (await WalletPresence.marked() != false) {
           debugPrint('BOOT[1/5] A wallet is on this device (or the mark '
               'cannot be read) and the store did not open');
@@ -474,6 +479,18 @@ class WalletNotifier extends Notifier<WalletState> {
     }
   }
 
+  /// After a create or restore that failed: a mark written for a phrase
+  /// that never landed would hold this device at every launch, so it is
+  /// cleared when the store reads no wallet. A store that cannot be read
+  /// keeps the mark.
+  Future<void> _unmarkIfNoWallet() async {
+    try {
+      if (!await _storageService.hasWallet()) await WalletPresence.clear();
+    } catch (e) {
+      debugPrint('WalletPresence: mark kept, store unreadable: $e');
+    }
+  }
+
   /// Create a new wallet with a fresh mnemonic on the current network.
   Future<void> createWallet(String accountName) async {
     if (await _walletMayBeHidden()) {
@@ -529,6 +546,7 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('Wallet created successfully');
     } catch (e) {
       debugPrint('Create wallet error: $e');
+      await _unmarkIfNoWallet();
       state = state.copyWith(
         isLoading: false,
         error: 'Failed to create wallet: $e',
@@ -886,6 +904,7 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('Wallet restored successfully');
     } catch (e) {
       debugPrint('Restore error: $e');
+      await _unmarkIfNoWallet();
       state = state.copyWith(
         isLoading: false,
         error: 'Restore failed: $e',
