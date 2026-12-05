@@ -334,10 +334,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
         // The refresh rules the earlier send out at this depth
         // (WalletNotifier.ruledOutDepth).
         msg = 'The send you tried before is neither confirmed nor ruled out '
-            'yet, and no new send goes out until it is. It is ruled out once '
-            'another transaction spending its coins is '
-            '${WalletNotifier.ruledOutDepth} blocks deep, about five hours. '
-            'Check Activity.';
+            'yet, and no new send goes out until it is. Check Activity. '
+            'If another transaction spends its coins, the earlier send is '
+            'ruled out once that one is ${WalletNotifier.ruledOutDepth} '
+            'blocks deep, about five hours. If the network refused the send '
+            'and its coins stay unspent, the wallet cannot rule it out. '
+            'Wiping the wallet in Settings and restoring it from its '
+            'recovery phrase clears it.';
       } else if (raw.contains('SendJournal') && raw.contains('decoded')) {
         // Only a restore, which deletes the record, clears one that does
         // not decode; trying again meets the same record.
