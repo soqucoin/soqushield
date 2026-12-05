@@ -301,7 +301,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // A2-07: Sanitize error — never expose raw exception text.
       final raw = e.toString();
       final String msg;
-      if (raw.contains('RpcException(-22)')) {
+      if (e is BroadcastReplyLostException) {
+        // The bytes may be on the network, whatever the code (a 429 too):
+        // the record of them stays, and the next send, whatever it is,
+        // settles it first.
+        msg = 'The send may have gone through. The wallet checks it before '
+            'any other send, and a retry sends the same transaction.';
+      } else if (raw.contains('RpcException(-22)')) {
         msg = 'Transaction rejected — invalid format or inputs already spent';
       } else if (raw.contains('RpcException(-26)')) {
         msg = 'Transaction rejected by mempool — fee too low or policy violation';
@@ -345,11 +351,6 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('EarlierSendSettled')) {
         msg = 'The send you tried before went through. This one was not '
             'made; check Activity.';
-      } else if (e is BroadcastReplyLostException) {
-        // The bytes may be on the network. The record of them stays, and
-        // the next send, whatever it is, settles it first.
-        msg = 'The send may have gone through. The wallet checks it before '
-            'any other send, and a retry sends the same transaction.';
       } else if (raw.contains('Network error') ||
           raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';

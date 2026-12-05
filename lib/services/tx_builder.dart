@@ -515,6 +515,10 @@ class TxBuilder {
           }
         }
       }
+    } catch (e) {
+      // A reply that came but cannot be read says nothing of the bytes.
+      throw BroadcastReplyLostException(pending.txid,
+          RpcException(code: -1, message: 'No usable reply: $e'));
     }
     await _utxoService.clearPendingBroadcast(pending.txid, scope);
     await _recordBroadcast(pending.hex, null, pending.txid);

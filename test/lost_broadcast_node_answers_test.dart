@@ -54,6 +54,10 @@ class _Gateway {
   /// While true, the node answers every call with -28 (still loading).
   bool warmingUp = false;
 
+  /// While true, a broadcast is answered with a JSON-RPC body that holds no
+  /// result and no error.
+  bool emptyReply = false;
+
   http.Client get client => MockClient((req) async {
         if (req.method == 'GET') {
           if (!req.url.path.contains('/utxos/')) {
@@ -87,6 +91,10 @@ class _Gateway {
                   200);
             case 'sendrawtransaction':
               broadcasts++;
+              if (emptyReply) {
+                return http.Response(
+                    json.encode({'result': null, 'error': null}), 200);
+              }
               final raw = (body['params'] as List).first as String;
               if (_relayedHex.contains(raw)) {
                 return _refusal(-27, 'transaction already in mempool');
@@ -209,6 +217,20 @@ void main() {
         reason: 'second: $second; third: ${third ?? 'success'}; the '
             'recipient is paid by ${wallet.gateway.relayed.length} '
             'transactions');
+  });
+
+  test('a retry answered with a reply that cannot be read keeps the record '
+      'and is a lost reply', () async {
+    final wallet = _Wallet(_Gateway(relayFirst: true));
+    await wallet.send(wallet.recipient, 50);
+    final record = secureStore[_journalKey];
+    expect(record, isNotNull);
+
+    wallet.gateway.emptyReply = true;
+    final second = await wallet.send(wallet.recipient, 50);
+
+    expect(second, isA<BroadcastReplyLostException>());
+    expect(secureStore[_journalKey], record);
   });
 
   test('a first broadcast the node answers with -27 is a send that went '

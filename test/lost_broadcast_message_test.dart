@@ -37,8 +37,8 @@ const _lostReply = 'The send may have gone through. The wallet checks it '
     'before any other send, and a retry sends the same transaction.';
 const _networkError = 'Network error — check your connection and try again';
 
-/// Where the connection drops.
-enum _Drop { beforeBroadcast, afterBroadcast }
+/// Where the connection drops, or what the broadcast is answered.
+enum _Drop { beforeBroadcast, afterBroadcast, broadcastRateLimited }
 
 Future<void> _tapSend(WidgetTester tester, MockWalletNotifier wallet) async {
   SharedPreferences.setMockInitialValues({});
@@ -81,6 +81,15 @@ void main() {
   testWidgets('a broadcast whose reply is lost says the send may have gone '
       'through', (tester) async {
     await _tapSend(tester, _BuilderWallet(_Drop.afterBroadcast));
+
+    expect(find.text('TRANSACTION FAILED'), findsOneWidget);
+    expect(find.text(_lostReply), findsOneWidget);
+    await _leave(tester);
+  });
+
+  testWidgets('a broadcast refused past the rate limit, whose record stays, '
+      'says the send may have gone through', (tester) async {
+    await _tapSend(tester, _BuilderWallet(_Drop.broadcastRateLimited));
 
     expect(find.text('TRANSACTION FAILED'), findsOneWidget);
     expect(find.text(_lostReply), findsOneWidget);
@@ -204,6 +213,9 @@ class _BuilderWallet extends _ThrowingWallet {
               return http.Response(
                   json.encode(parents.answer(body['params'] as List)), 200);
             case 'sendrawtransaction':
+              if (drop == _Drop.broadcastRateLimited) {
+                return http.Response('Too Many Requests', 429);
+              }
               throw http.ClientException('Connection closed');
             default:
               return http.Response(
