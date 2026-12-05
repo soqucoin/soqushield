@@ -206,6 +206,7 @@ class UtxoService {
           throw SendJournalException('the record of this send could not be '
               'written: $e');
         }
+        _clearsUnwritten.remove('${_pendingKeyOf(scope)} ${pending.txid}');
         if (_isOpen(scope)) _pendingBroadcast = pending;
       });
 
