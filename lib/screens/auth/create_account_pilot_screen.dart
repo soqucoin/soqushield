@@ -1,8 +1,8 @@
 // Create Account ("Activation"). The figure is the module lattice, the
 // structure ML-DSA rests on, in points and edges. On Activate it bursts apart
-// and locks back into order: the keys coming online. Logic preserved verbatim
-// from CreateAccountScreen (createAccount → biometric pref → createWallet
-// (ML-DSA-44) → onAccountCreated → /seed-backup; name validation).
+// and locks back into order: the keys coming online. Logic from
+// CreateAccountScreen (createWallet (ML-DSA-44) → createAccount → biometric
+// pref → onAccountCreated → /seed-backup; name validation).
 //
 // Copyright 2026 Soqucoin Labs Inc.
 
@@ -87,19 +87,13 @@ class _CreateAccountPilotScreenState
     _burst.forward(from: 0);
 
     try {
-      final service = ref.read(authServiceProvider);
-      await service.createAccount(name);
-
-      if (!_enableBiometric) {
-        await service.setBiometricEnabled(false);
-      }
-
       // Generate PQ wallet with ML-DSA-44 keys
       await ref.read(walletProvider.notifier).createWallet(name);
-      // The notifier reports a failed create in its state, not by throwing:
-      // nothing was stored, so the device holds what it held, and the
-      // session stays as it was. On a device that already holds a wallet
-      // that is the wallet's own phrase, which this screen must not reach.
+      // The notifier reports a failed create in its state, not by throwing,
+      // and the session stays as it was. A refused create stored nothing; one
+      // that failed after its store leaves the new phrase stored. The account
+      // record (name, date, biometric choice) is written only below, so a
+      // failed create leaves the record of a wallet on the device as it was.
       final error = ref.read(walletProvider).error;
       if (error != null) {
         if (mounted) {
@@ -109,6 +103,19 @@ class _CreateAccountPilotScreenState
               : 'Wallet creation failed. Please try again.');
         }
         return;
+      }
+
+      // The wallet is stored, and the launch finds it by its phrase, not by
+      // this record, so a failed write here still goes on to the phrase
+      // screen: a retry would be refused and the phrase never shown.
+      final service = ref.read(authServiceProvider);
+      try {
+        await service.createAccount(name);
+        if (!_enableBiometric) {
+          await service.setBiometricEnabled(false);
+        }
+      } catch (e) {
+        debugPrint('Account record write failed: $e');
       }
 
       // Update auth state — ONLY after wallet is successfully created
