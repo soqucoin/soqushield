@@ -75,10 +75,11 @@ class AuthNotifier extends AsyncNotifier<AuthStatus> {
     // ⛔ A store that answers "no wallet" without throwing is not believed
     // on its own. On Android the plugin answers from a plain, empty file
     // when the encrypted store fails to open, and throws nothing
-    // (WalletPresence). The mark kept outside that store says a wallet is
-    // here: then the answer is unknown, and the wallet is protected.
-    // A mark that cannot be read is not "no mark" either.
-    if (await WalletPresence.marked() != false) return null;
+    // (WalletPresence). The preferences file outside that store says a
+    // wallet is here, by the mark or by an earlier build's history
+    // (WalletPresence.indicated): then the answer is unknown, and the wallet
+    // is protected. A file that cannot be read is not "no wallet" either.
+    if (await WalletPresence.indicated() != false) return null;
     return false;
   }
 

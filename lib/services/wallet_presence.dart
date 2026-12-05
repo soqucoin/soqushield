@@ -5,6 +5,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'tx_history_service.dart';
+
 /// A mark, in the plain preferences file, that this device holds a wallet.
 ///
 /// ⛔ WHY A SECOND RECORD. On Android the secure store is
@@ -70,6 +72,32 @@ class WalletPresence {
       return prefs.getBool(key) == true;
     } catch (e) {
       debugPrint('WalletPresence: mark not read: $e');
+      return null;
+    }
+  }
+
+  /// ⛔ Whether the preferences file says a wallet is on this device: true,
+  /// false, or null when it cannot be read. Every reader that decides
+  /// whether a store that reads no wallet is believed asks this, not
+  /// [marked].
+  ///
+  /// True when the mark is set, and also, with no mark, when the file holds
+  /// a transaction history ([TxHistoryService.isHistoryKey]). Builds up to
+  /// 2.8.0 wrote no mark: a wallet they stored gets it at the first launch
+  /// that reads its phrase, and until then its history is the record that
+  /// it is here. Those builds wrote the history at a send and at the first
+  /// refresh that found a transaction, and their wipe removed it. A wallet
+  /// they stored that never sent and never had a transaction found has
+  /// neither, and is not covered. A history with no wallet behind it holds
+  /// the device as a mark does, until the wipe in Settings removes both.
+  static Future<bool?> indicated() async {
+    final mark = await marked();
+    if (mark != false || !_applies) return mark;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getKeys().any(TxHistoryService.isHistoryKey);
+    } catch (e) {
+      debugPrint('WalletPresence: history not read: $e');
       return null;
     }
   }
