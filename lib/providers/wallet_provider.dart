@@ -364,7 +364,12 @@ class WalletNotifier extends Notifier<WalletState> {
       // Read stored mnemonic and re-derive keys
       final mnemonic = await _storageService.readMnemonic();
       if (mnemonic == null) {
-        state = const WalletState(isLoading: false);
+        // The store showed a wallet a moment ago: hold, as above.
+        state = const WalletState(
+          isLoading: false,
+          storeHeld: true,
+          error: kWalletStoreUnreadable,
+        );
         return;
       }
 
