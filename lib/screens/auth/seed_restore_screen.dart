@@ -216,6 +216,7 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
   Future<void> _pasteAll() async {
     try {
       final data = await Clipboard.getData('text/plain');
+      if (!mounted) return;
       if (data?.text == null) return;
 
       final text = data!.text!.trim();
@@ -240,7 +241,7 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
 
       _fillWords(words);
     } catch (e) {
-      setState(() => _error = 'Unable to read clipboard');
+      if (mounted) setState(() => _error = 'Unable to read clipboard');
     }
   }
 
