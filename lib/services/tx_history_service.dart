@@ -43,6 +43,18 @@ class TxHistoryService {
   /// The wallet whose history is being read and written.
   static String get walletId => _walletId;
 
+  /// A history partition of a wallet added after the registry: the
+  /// [WalletRecord.scopeKey] prefix over the history key.
+  static final _walletHistoryKey =
+      RegExp(r'^soq_w_[^_]+_soqshield_tx_history_');
+
+  /// Whether a preferences key holds a history, of any wallet on any
+  /// network. The wipe removes every such key, and
+  /// [WalletPresence.indicated] reads one as a wallet on this device.
+  static bool isHistoryKey(String key) =>
+      key.startsWith('soqshield_tx_history_') ||
+      _walletHistoryKey.hasMatch(key);
+
   /// Save a list of transactions to persistent storage.
   ///
   /// The partition is fixed when the call is made, not after the first

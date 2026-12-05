@@ -369,10 +369,11 @@ class WalletNotifier extends Notifier<WalletState> {
       if (!hasWallet) {
         // ⛔ "No wallet" from the store is not the last word: when the
         // encrypted store does not open, the Android plugin answers from an
-        // empty plain file and throws nothing. The mark outside the store
-        // says whether a wallet is here; if so this launch holds, with no
-        // onboarding. A later launch may open the store again.
-        final marked = await WalletPresence.marked();
+        // empty plain file and throws nothing. The preferences outside the
+        // store say whether a wallet is here (WalletPresence.indicated); if
+        // so this launch holds, with no onboarding. A later launch may open
+        // the store again.
+        final marked = await WalletPresence.indicated();
         if (marked != false) {
           debugPrint('BOOT[1/5] A wallet is on this device (or the mark '
               'cannot be read) and the store did not open');
@@ -389,8 +390,10 @@ class WalletNotifier extends Notifier<WalletState> {
         state = const WalletState(isLoading: false);
         return;
       }
-      // A wallet found in the store carries the mark from here on, so an
-      // install from before the mark is covered at its next launch.
+      // A wallet found in the store carries the mark from here on. Before
+      // this launch, a wallet stored by a build without the mark was held
+      // by its history alone (WalletPresence.indicated), and one that had
+      // no history was not held.
       await WalletPresence.mark();
 
       // Read stored mnemonic and re-derive keys
@@ -501,17 +504,18 @@ class WalletNotifier extends Notifier<WalletState> {
   }
 
   /// ⛔ Whether this device may hold a wallet its store does not show now:
-  /// the launch holds, or the mark says a wallet is here (or cannot be read)
-  /// and the store reads none or cannot be read. On Android a phrase or a
-  /// wallet list written then goes to the plugin's older file, which the
-  /// next launch that opens the encrypted store copies over the wallet the
-  /// device holds. Create, restore and import write nothing then.
+  /// the launch holds, or the preferences say a wallet is here
+  /// ([WalletPresence.indicated], or cannot be read) and the store reads
+  /// none or cannot be read. On Android a phrase or a
+  /// wallet list written then goes into the plugin's file without the
+  /// encryption, and the next launch that opens the encryption copies it
+  /// over the wallet the device holds. Create, restore and import write nothing then.
   ///
   /// The refusal's text, or null when nothing may be hidden. A mark that
   /// cannot be read with a store that reads none gets
   /// [kWalletSettingsUnreadable]; every other refusal [kWalletStoreUnreadable].
   Future<String?> _hiddenWalletRefusal() async {
-    final marked = await WalletPresence.marked();
+    final marked = await WalletPresence.indicated();
     if (!state.storeHeld && marked == false) return null;
     final bool storeReadsNone;
     try {
@@ -1029,8 +1033,9 @@ class WalletNotifier extends Notifier<WalletState> {
   /// Mark seed phrase backup as confirmed.
   ///
   /// Not while the launch holds: the phrase screen then shows no words, and
-  /// on Android the flag would go to the plugin's older file, which the
-  /// next launch that opens the store copies over the held wallet's.
+  /// on Android the flag would go into the plugin's file without the
+  /// encryption, and the next launch that opens it copies the flag over the
+  /// held wallet's.
   Future<void> confirmBackup() async {
     if (state.storeHeld) return;
     await _storageService.confirmBackup();
@@ -2049,11 +2054,6 @@ class WalletNotifier extends Notifier<WalletState> {
     state = const WalletState();
   }
 
-  /// A history partition of a wallet added after the registry: the
-  /// [WalletRecord.scopeKey] prefix over the history key.
-  static final _walletHistoryKey =
-      RegExp(r'^soq_w_[^_]+_soqshield_tx_history_');
-
   /// SS-10: remove residual per-user data from SharedPreferences so a resold
   /// device carries nothing over to the next owner, across every network
   /// partition. The secure-storage namespace (mnemonic + XMSS vault seed) is
@@ -2074,8 +2074,7 @@ class WalletNotifier extends Notifier<WalletState> {
       final stale = prefs
           .getKeys()
           .where((k) =>
-              k.startsWith('soqshield_tx_history_') ||
-              _walletHistoryKey.hasMatch(k) ||
+              TxHistoryService.isHistoryKey(k) ||
               k.startsWith('soqshield_lightning_') ||
               k.startsWith('soqshield_channels_') ||
               k.startsWith('soq_sns_cache_') ||
