@@ -329,6 +329,7 @@ const _liteRoutes = {
   '/splash',
   '/welcome',
   '/lock',
+  '/hold',
   '/create-account',
   '/seed-backup',
   '/seed-restore',
