@@ -212,6 +212,21 @@ class _SettingsPilotScreenState extends ConsumerState<SettingsPilotScreen> {
       return;
     }
     setState(() => _exporting = true);
+    // ⛔ The backup carries the recovery phrase, so its export is a seed
+    // export, as a reveal of the phrase is: the device credential is asked
+    // for once, before the phrase is read. A refused, cancelled or
+    // unavailable credential, or a prompt that fails, exports nothing. It is
+    // asked outside the try below, whose fallback exports again.
+    final service = ref.read(authServiceProvider);
+    final allowed = await ref
+        .read(sessionProvider.notifier)
+        .whileSystemUi(service.authenticateWithBiometrics)
+        .catchError((Object _) => false);
+    if (!allowed) {
+      if (mounted) setState(() => _exporting = false);
+      _showSnack('Authentication required to export a backup');
+      return;
+    }
     try {
       final backup =
           BackupService(ref.read(walletProvider.notifier).openWalletStorage());

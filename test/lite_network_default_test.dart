@@ -133,12 +133,15 @@ void main() {
 
   Set<String> hosts() => overrides.urls.map((u) => u.host).toSet();
 
-  test('a restore drops the coins of the wallet it replaces', () async {
+  test('a wipe and a restore drop the coins of the wallet they replace',
+      () async {
     // ⛔ The cached coin set is keyed by NETWORK, not by wallet
-    // (soq_utxo_set_mainnet), so it survives a restore unless something
-    // clears it. wipeWallet calls clearAll; restoreFromMnemonic did not, so
-    // the restored wallet opened holding the previous wallet's coins — a
-    // balance it does not own, feeding the selection the builder spends from.
+    // (soq_utxo_set_mainnet), so it survives a change of wallet unless
+    // something clears it, and the restored wallet would open holding the
+    // previous wallet's coins — a balance it does not own, feeding the
+    // selection the builder spends from. The one way to put another wallet
+    // in this one's place is a wipe and then a restore: a restore on a
+    // device that holds a wallet writes nothing (onboarding_overwrite_test).
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     secureStore['soq_utxo_set_mainnet'] = jsonEncode([
       {
@@ -160,7 +163,8 @@ void main() {
     expect(container.read(walletProvider).balance, closeTo(5.0, 1e-9),
         reason: 'the previous wallet is holding 5 SOQ');
 
-    // A different wallet takes its place.
+    // A different wallet takes its place, the one way it can.
+    await container.read(walletProvider.notifier).wipeWallet();
     await container.read(walletProvider.notifier).restoreFromMnemonic(
         'legal winner thank year wave sausage worth useful legal winner '
         'thank year wave sausage worth useful legal will');

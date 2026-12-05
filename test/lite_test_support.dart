@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
@@ -211,8 +212,25 @@ class MockSessionNotifier extends Notifier<SessionConfig> implements SessionNoti
 class MockWalletNotifier extends Notifier<WalletState> implements WalletNotifier {
   final WalletState _state;
   MockWalletNotifier(this._state);
+
+  /// A state built with an unconfirmed phrase stands for a wallet just
+  /// created: the first phrase display takes the phrase, and a lock before
+  /// it revokes it, as [WalletNotifier.takeCreatedPhrase] does.
+  bool _createdTaken = false;
   @override
-  WalletState build() => _state;
+  SeedPhrase? takeCreatedPhrase() {
+    if (_createdTaken || state.backupConfirmed) return null;
+    _createdTaken = true;
+    return state.seedPhrase;
+  }
+
+  @override
+  WalletState build() {
+    ref.listen(authProvider, (_, next) {
+      if (next.value == AuthStatus.locked) _createdTaken = true;
+    });
+    return _state;
+  }
   @override
   Future<void> refreshBalance() async {}
   @override
