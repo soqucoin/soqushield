@@ -517,7 +517,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             // regions that write decimals with one, and a pasted figure may
             // carry either. A comma IS the decimal point here: dropping it,
             // as the old digits-and-point filter did, turned "12,5" into 125
-            // and sent a hundred times the amount typed.
+            // and sent ten times the amount typed.
             formatters: const [DecimalSeparatorFormatter()],
             onChanged: (value) {
               if (value.length > 1 &&
