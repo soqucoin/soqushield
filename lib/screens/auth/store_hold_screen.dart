@@ -20,6 +20,10 @@ class StoreHoldScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final held = ref.watch(walletProvider.select((w) => w.storeHeld));
+    // A hold whose preferences could not be read says so; any other hold,
+    // or an error set while holding, shows the store text.
+    final settings = ref.watch(walletProvider
+        .select((w) => w.error == kWalletSettingsUnreadable));
     if (!held) {
       // A wipe, or a load that opened the wallet, ended the hold.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -37,7 +41,10 @@ class StoreHoldScreen extends ConsumerWidget {
               children: [
                 Icon(Icons.shield_outlined, color: Instrument.label, size: 48),
                 const SizedBox(height: 16),
-                Text(kWalletStoreUnreadable,
+                Text(
+                    settings
+                        ? kWalletSettingsUnreadable
+                        : kWalletStoreUnreadable,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                         color: Instrument.readout, fontSize: 14, height: 1.5)),

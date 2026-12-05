@@ -5,9 +5,9 @@
 // not open reads and writes the plugin's older file, and the next launch
 // that opens it copies the older file over the encrypted one.
 
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -22,6 +22,7 @@ import 'package:soqushield/models/wallet_record.dart';
 import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/screens/auth/store_hold_screen.dart';
 import 'package:soqushield/services/secure_storage_service.dart';
 import 'package:soqushield/services/wallet_presence.dart';
 
@@ -217,6 +218,7 @@ void main() {
       expect(text, allOf(isNotNull, isNot(kWalletStoreUnreadable)),
           reason: 'the store text speaks of a wallet the device may never '
               'have held');
+      expect(text, kWalletSettingsUnreadable);
 
       // Settings > Wipe wallet. TxHistoryService.clear reads the
       // preferences and throws; the wipe still ends.
@@ -228,5 +230,20 @@ void main() {
       expect(c.read(walletProvider).keys, isNull);
       expect(await WalletPresence.marked(), isNull);
     });
+  });
+
+  testWidgets('the hold shows the settings text when the preferences could '
+      'not be read', (t) async {
+    await t.pumpWidget(ProviderScope(
+      overrides: [
+        walletProvider.overrideWith(() => MockWalletNotifier(const WalletState(
+            isLoading: false,
+            storeHeld: true,
+            error: kWalletSettingsUnreadable))),
+      ],
+      child: const MaterialApp(home: StoreHoldScreen()),
+    ));
+    expect(find.text(kWalletSettingsUnreadable), findsOneWidget);
+    expect(find.text(kWalletStoreUnreadable), findsNothing);
   });
 }
