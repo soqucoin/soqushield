@@ -477,6 +477,37 @@ void main() {
           reason: "the boot's pass and one pass for the three that joined");
     });
 
+    test('4j. a row the indexer lists back in the mempool takes 0 '
+        'confirmations; a row it does not list keeps its count', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final other = 'cd' * 32;
+      final history = <Map<String, dynamic>>[
+        listed,
+        {'txid': other, 'height': 760, 'confirmed': true},
+      ];
+      await bootWith(client(
+          mainnetUtxos: [deposit, _remoteUtxo('cd', 0, 3.0)],
+          mainnetHistory: history));
+      expect(rows().single.confirmations, 777 - 700 + 1);
+      WalletTransaction otherRow() => container
+          .read(walletProvider)
+          .recentTransactions
+          .singleWhere((t) => t.txid == other);
+      expect(otherRow().confirmations, 777 - 760 + 1);
+
+      history
+        ..clear()
+        ..add({'txid': txid, 'height': 0, 'confirmed': false});
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(rows().single.confirmations, 0,
+          reason: 'the indexer lists it in the mempool again');
+      expect(otherRow().confirmations, 777 - 760 + 1,
+          reason: 'the indexer no longer lists it; nothing says its count '
+              'changed');
+    });
+
     test('4d. rows an earlier build saved twice load once', () async {
       storeWallet(SoqNetwork.mainnet, mainnetAddress);
       final row = {

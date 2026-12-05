@@ -1429,16 +1429,18 @@ class WalletNotifier extends Notifier<WalletState> {
       // belong to the old network and must not reach the new partition.
       if (generation != _refreshGeneration) return;
 
-      // The rows already listed follow the chain: a row discovered from the
-      // mempool, at no confirmations, takes its confirmations from the
-      // height the indexer now lists it at. Nothing else of a row changes.
-      var confirmed = 0;
+      // A row the indexer lists takes its confirmations from the height it
+      // lists it at: 0 at height 0 or below (in the mempool, or back in it
+      // after a reorganisation), the count from the tip above that. A row
+      // the indexer does not list keeps its count. Nothing else of a row
+      // changes.
+      var recounted = 0;
       final current = state.recentTransactions.map((t) {
         final entry = listed[t.txid];
-        if (entry == null || entry.height <= 0) return t;
+        if (entry == null) return t;
         final confs = confirmationsOf(entry);
         if (confs == t.confirmations) return t;
-        confirmed++;
+        recounted++;
         return WalletTransaction(
           txid: t.txid,
           type: t.type,
@@ -1453,9 +1455,9 @@ class WalletNotifier extends Notifier<WalletState> {
       // earlier sync) is not listed again.
       final present = current.map((t) => t.txid).toSet();
       final fresh = newTxs.where((t) => present.add(t.txid)).toList();
-      if (fresh.isNotEmpty || confirmed > 0) {
-        debugPrint('HISTORY: Discovered ${fresh.length} new incoming TX(s), '
-            '$confirmed confirmed');
+      if (fresh.isNotEmpty || recounted > 0) {
+        debugPrint('HISTORY: Discovered ${fresh.length} new TX(s), '
+            '$recounted recounted');
         final merged = [...fresh, ...current]
           ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
         // Cap at 100 entries
