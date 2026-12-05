@@ -87,9 +87,9 @@ class BackupService {
     final network = await _storage.readNetwork();
     final accountIndex = await _storage.readAccountIndex();
 
-    // SB-2 (Option A): include the XMSS vault keystate so a vault created with a
-    // random seed — which the mnemonic alone cannot regenerate — is recoverable
-    // from this encrypted backup. Null when no vault has been created.
+    // SB-2 (Option A): include the XMSS vault keystate when the device holds a
+    // vault. No build reads it back: the import returns the phrase only. Null
+    // when no vault has been created.
     final xmssVault = await XmssKeyManager().exportVaultMap();
 
     final payload = json.encode({
@@ -149,12 +149,14 @@ class BackupService {
     return buf.toBytes();
   }
 
-  /// Import wallet data from an encrypted `.soqbackup` file.
+  /// Open an encrypted `.soqbackup` file with [password] and hand back the
+  /// phrase it holds.
   ///
-  /// Decrypts using [password], validates the payload, and stores
-  /// the mnemonic to secure storage.
-  ///
-  /// Returns the wallet address on success.
+  /// ⛔ Nothing is stored here. The restore screen puts the phrase in its
+  /// word cells, and the usual Restore follows. The export writes an XMSS
+  /// vault into the file when the device holds one (SB-2). This build
+  /// creates no vault, and the import installs none: a vault the file
+  /// carries stays in the file.
   Future<String> importBackup(Uint8List fileBytes, String password) async {
     // Validate format
     if (fileBytes.length < 49) {
@@ -206,14 +208,6 @@ class BackupService {
 
       if (mnemonic == null || mnemonic.isEmpty) {
         throw BackupException('Backup file contains no mnemonic');
-      }
-
-      // SB-2 (Option A): restore the XMSS vault keystate if the backup carries
-      // it. importVaultMap() is a no-op when a vault already exists on-device,
-      // so this never clobbers a live seed.
-      final xmssVault = payload['xmssVault'];
-      if (xmssVault is Map<String, dynamic>) {
-        await XmssKeyManager().importVaultMap(xmssVault);
       }
 
       return mnemonic;
