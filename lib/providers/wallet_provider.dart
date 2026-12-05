@@ -1346,9 +1346,27 @@ class WalletNotifier extends Notifier<WalletState> {
       );
 
       // A send settled from an earlier broadcast may already be in the
-      // history (the refresh found it at the indexer and listed it): then
-      // nothing is added or deducted twice.
-      if (state.recentTransactions.any((t) => t.txid == txid)) {
+      // history (the refresh found it at the indexer and listed it), and so
+      // may a send a history sync listed while the builder finished its
+      // bookkeeping, since the sync runs outside this queue: then nothing is
+      // added or deducted twice. The one row is the send's own, at the time
+      // and count it was listed with; a sync that could not read the raw
+      // transaction lists it as a receipt of its change.
+      final at = state.recentTransactions.indexWhere((t) => t.txid == txid);
+      if (at >= 0) {
+        final listed = state.recentTransactions[at];
+        if (listed.type != TxType.sent || listed.amount != amount) {
+          final updatedHistory = [...state.recentTransactions]
+            ..[at] = WalletTransaction(
+              txid: txid,
+              type: TxType.sent,
+              amount: amount,
+              timestamp: listed.timestamp,
+              confirmations: listed.confirmations,
+            );
+          state = state.copyWith(recentTransactions: updatedHistory);
+          await TxHistoryService.save(updatedHistory);
+        }
         state = state.copyWith(isLoading: false);
         _startFastRefresh();
         return txid;
@@ -1373,13 +1391,7 @@ class WalletNotifier extends Notifier<WalletState> {
       // replaces both figures with the chain's.
       final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
       final optimisticBalance = state.balance - amount - feeSoq;
-      // A history sync runs outside this queue, so one that ran while the
-      // builder finished its bookkeeping may have listed this id already:
-      // the send's own row takes its place.
-      final updatedHistory = [
-        sentTx,
-        ...state.recentTransactions.where((t) => t.txid != txid),
-      ];
+      final updatedHistory = [sentTx, ...state.recentTransactions];
       state = state.copyWith(
         balance: optimisticBalance > 0 ? optimisticBalance : 0,
         pendingBalance: -(amount + feeSoq),
