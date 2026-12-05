@@ -70,15 +70,21 @@ class TxHistoryService {
 
     try {
       final List<dynamic> entries = jsonDecode(raw);
-      return entries.map((e) => WalletTransaction(
-        txid: e['txid'] as String? ?? '',
-        type: TxType.values[e['type'] as int? ?? 0],
-        amount: (e['amount'] as num?)?.toDouble() ?? 0,
-        timestamp: DateTime.fromMillisecondsSinceEpoch(
-          e['timestamp'] as int? ?? 0,
-        ),
-        confirmations: e['confirmations'] as int? ?? 0,
-      )).toList();
+      // One row per transaction. Earlier builds saved a receive twice when
+      // two history syncs ran at once; the first row of a pair is kept.
+      final seen = <String>{};
+      return entries
+          .map((e) => WalletTransaction(
+                txid: e['txid'] as String? ?? '',
+                type: TxType.values[e['type'] as int? ?? 0],
+                amount: (e['amount'] as num?)?.toDouble() ?? 0,
+                timestamp: DateTime.fromMillisecondsSinceEpoch(
+                  e['timestamp'] as int? ?? 0,
+                ),
+                confirmations: e['confirmations'] as int? ?? 0,
+              ))
+          .where((t) => seen.add(t.txid))
+          .toList();
     } catch (_) {
       return [];
     }

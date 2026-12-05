@@ -143,14 +143,23 @@ void main() {
 
   /// The REST bridge for both networks: 42 SOQ confirmed on mainnet, 0 on
   /// stagenet, tip 777, [mainnetUtxos] for the mainnet address, nothing else.
-  /// The mainnet balance reply waits on [holdMainnetBalance] when given.
+  /// The mainnet balance reply waits on [holdMainnetBalance] when given, the
+  /// first history request on [holdMainnetHistory] and the first raw
+  /// transaction request on [holdRaw]. Node calls go to [rpc] when given and
+  /// are refused otherwise.
   MockClient client({
     Completer<void>? holdMainnetBalance,
     List<Map<String, dynamic>> mainnetUtxos = const [],
+    List<Map<String, dynamic>> mainnetHistory = const [],
+    Completer<void>? holdMainnetHistory,
+    Completer<void>? holdRaw,
+    Future<http.Response> Function(Map<String, dynamic> body)? rpc,
     List<Uri>? requests,
     Map<String, String> rawTxs = const {},
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
+    var historyHeldOnce = false;
+    var rawHeldOnce = false;
     Map<String, dynamic> soq(double v) => {
           'soq': {
             'confirmed': (v * 100000000).round(),
@@ -162,7 +171,10 @@ void main() {
     return MockClient((req) async {
       requests?.add(req.url);
       final p = req.url.path;
-      if (req.method != 'GET') return http.Response('rpc refused', 400);
+      if (req.method != 'GET') {
+        if (rpc == null) return http.Response('rpc refused', 400);
+        return answerRpc(req, rpc);
+      }
       if (p == '/api/v2/multi-balance/$mainnetAddress') {
         if (holdMainnetBalance != null) await holdMainnetBalance.future;
         return ok(soq(42.0));
@@ -171,8 +183,22 @@ void main() {
       if (p == '/api/v2/tip') return ok({'height': 777});
       if (p == '/api/v2/utxos/$mainnetAddress') return ok({'utxos': mainnetUtxos});
       if (p.startsWith('/api/v2/utxos/')) return ok({'utxos': []});
+      if (p == '/api/v2/history/$mainnetAddress') {
+        // Only the FIRST history request waits: the sync it holds is the
+        // one a later sync must neither join across a switch nor wait on.
+        if (holdMainnetHistory != null && !historyHeldOnce) {
+          historyHeldOnce = true;
+          await holdMainnetHistory.future;
+        }
+        return ok({'transactions': mainnetHistory});
+      }
       if (p.startsWith('/api/v2/history/')) return ok({'transactions': []});
       if (p.startsWith('/api/v2/tx/')) {
+        if (holdRaw != null && !rawHeldOnce) {
+          // Only the FIRST raw request waits, as the history request above.
+          rawHeldOnce = true;
+          await holdRaw.future;
+        }
         final raw = rawTxs[p.substring('/api/v2/tx/'.length)];
         return raw == null ? http.Response('not found', 404) : ok({'data': raw});
       }
@@ -339,6 +365,342 @@ void main() {
 
     expect(secureStore['soq_pending_broadcast_mainnet'], isNotNull);
     expect(container.read(walletProvider).recentTransactions, isEmpty);
+  });
+
+  group('4. a received transaction is listed once', () {
+    // A deposit is discovered by the history sync alone (a send is recorded
+    // at broadcast), and the sync asks the indexer for the raw transaction
+    // of every unknown id. Here that request is refused, so the sync falls
+    // back to the live coin of the deposit, as it does when its budget is
+    // spent; the row is the same either way.
+    final txid = 'ab' * 32;
+    final deposit = _remoteUtxo('ab', 0, 5.0);
+    final listed = {'txid': txid, 'height': 700, 'confirmed': true};
+
+    Iterable<WalletTransaction> rows() =>
+        container.read(walletProvider).recentTransactions.where((t) => t.txid == txid);
+
+    test('4a. two refreshes in flight list the deposit once', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final history = <Map<String, dynamic>>[];
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: history));
+      expect(rows(), isEmpty);
+      history.add(listed);
+
+      // The 30-second poll and a pull to refresh, together.
+      final n = container.read(walletProvider.notifier);
+      await Future.wait([n.refreshBalance(), n.refreshBalance()]);
+      await _settle();
+
+      expect(rows(), hasLength(1),
+          reason: 'each sync in flight found the deposit new');
+      final prefs = await SharedPreferences.getInstance();
+      final saved = jsonDecode(prefs.getString('soqshield_tx_history_mainnet')!) as List;
+      expect(saved.where((e) => e['txid'] == txid), hasLength(1));
+    });
+
+    test('4b. a history that lists the deposit twice lists it once', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      await bootWith(client(
+        mainnetUtxos: [deposit],
+        mainnetHistory: [
+          {'txid': txid, 'height': 0, 'confirmed': false},
+          listed,
+        ],
+      ));
+
+      expect(rows(), hasLength(1));
+    });
+
+    test('4c. a later refresh does not list the deposit again', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed]));
+      expect(rows(), hasLength(1));
+
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(rows(), hasLength(1));
+    });
+
+    test('4e. a mempool entry listed before its confirmed twin takes the '
+        'confirmed height', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      await bootWith(client(
+        mainnetUtxos: [deposit],
+        mainnetHistory: [
+          {'txid': txid, 'height': 0, 'confirmed': false},
+          listed,
+        ],
+      ));
+
+      expect(rows().single.confirmations, 777 - 700 + 1,
+          reason: 'the tip is 777 and the deposit confirmed at 700');
+    });
+
+    test('4f. a row discovered from the mempool takes its confirmations '
+        'from the height it is listed at later', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final history = <Map<String, dynamic>>[
+        {'txid': txid, 'height': 0, 'confirmed': false},
+      ];
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: history));
+      expect(rows().single.confirmations, 0);
+
+      history[0] = listed;
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(rows(), hasLength(1));
+      expect(rows().single.confirmations, 777 - 700 + 1);
+    });
+
+    test('4g. a refresh awaited while a sync runs ends when the sync does',
+        () async {
+      // The Activity screen's spinner awaits the refresh. A caller that
+      // finds a sync running joins it rather than returning at once.
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final hold = Completer<void>();
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed],
+          holdMainnetHistory: hold));
+      // The boot's own sync is held at the history request.
+      final n = container.read(walletProvider.notifier);
+      var done = false;
+      final awaited = n.refreshBalance().then((_) => done = true);
+      await _settle(8);
+      expect(done, isFalse, reason: 'the sync it joined is still held');
+      expect(rows(), isEmpty);
+
+      hold.complete();
+      await awaited;
+      await _settle();
+
+      expect(done, isTrue);
+      expect(rows(), hasLength(1));
+    });
+
+    /// Neither the state nor any saved partition holds the deposit.
+    Future<void> expectNothingListed() async {
+      expect(container.read(walletProvider).recentTransactions, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys()) {
+        final v = prefs.get(k);
+        if (v is String) expect(v.contains(txid), isFalse, reason: 'key $k');
+      }
+    }
+
+    test('4h. a sync retired by a network switch neither blocks the next '
+        'sync nor writes past its generation', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final hold = Completer<void>();
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed],
+          holdMainnetHistory: hold));
+      // The boot's own sync is held at the history request.
+      await _settle(4);
+      expect(rows(), isEmpty);
+      final n = container.read(walletProvider.notifier);
+
+      // A new generation: its refresh runs while the old sync is held.
+      await n.setNetwork(SoqNetwork.stagenet);
+      var done = false;
+      final next = n.refreshBalance().then((_) => done = true);
+      await _settle();
+      expect(done, isTrue,
+          reason: 'the held sync of the old generation did not block it');
+
+      // Released while the wallet stays on the other network.
+      hold.complete();
+      await next;
+      await _settle();
+
+      expect(container.read(walletProvider).network, SoqNetwork.stagenet);
+      await expectNothingListed();
+    });
+
+    test('4k. a sync retired by a network switch while it fetches a raw '
+        'transaction writes nothing', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final hold = Completer<void>();
+      await bootWith(client(
+          mainnetUtxos: [deposit], mainnetHistory: [listed], holdRaw: hold));
+      // The boot's own sync has read the history and is held at the raw
+      // request for the deposit.
+      await container
+          .read(walletProvider.notifier)
+          .setNetwork(SoqNetwork.stagenet);
+      await _settle();
+
+      hold.complete();
+      await _settle();
+
+      expect(container.read(walletProvider).network, SoqNetwork.stagenet);
+      await expectNothingListed();
+    });
+
+    test('4i. a refresh that joins a running sync lists a deposit that '
+        'sync read the history too early to see', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final early = 'cd' * 32;
+      final utxos = [_remoteUtxo('cd', 0, 3.0)];
+      final history = <Map<String, dynamic>>[
+        {'txid': early, 'height': 700, 'confirmed': true},
+      ];
+      final hold = Completer<void>();
+      final requests = <Uri>[];
+      await bootWith(client(
+          mainnetUtxos: utxos,
+          mainnetHistory: history,
+          holdRaw: hold,
+          requests: requests));
+      // The boot's own sync has read the history and is held at the raw
+      // request for the earlier transaction.
+      final n = container.read(walletProvider.notifier);
+
+      // The deposit arrives; the poll, a pull to refresh and the burst all
+      // find the boot's sync running.
+      utxos.add(deposit);
+      history.add({'txid': txid, 'height': 0, 'confirmed': false});
+      final joined = Future.wait(
+          [n.refreshBalance(), n.refreshBalance(), n.refreshBalance()]);
+      await _settle(8);
+      hold.complete();
+      await joined;
+
+      expect(rows(), hasLength(1),
+          reason: 'the refresh the spinner awaited ended without the deposit '
+              'its own balance already counts');
+      expect(container.read(walletProvider).recentTransactions
+          .where((t) => t.txid == early), hasLength(1));
+      expect(
+          requests.where((u) => u.path == '/api/v2/history/$mainnetAddress'),
+          hasLength(2),
+          reason: "the boot's pass and one pass for the three that joined");
+    });
+
+    test('4j. a row the indexer lists back in the mempool takes 0 '
+        'confirmations; a row it does not list keeps its count', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final other = 'cd' * 32;
+      final history = <Map<String, dynamic>>[
+        listed,
+        {'txid': other, 'height': 760, 'confirmed': true},
+      ];
+      await bootWith(client(
+          mainnetUtxos: [deposit, _remoteUtxo('cd', 0, 3.0)],
+          mainnetHistory: history));
+      expect(rows().single.confirmations, 777 - 700 + 1);
+      WalletTransaction otherRow() => container
+          .read(walletProvider)
+          .recentTransactions
+          .singleWhere((t) => t.txid == other);
+      expect(otherRow().confirmations, 777 - 760 + 1);
+
+      history
+        ..clear()
+        ..add({'txid': txid, 'height': 0, 'confirmed': false});
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(rows().single.confirmations, 0,
+          reason: 'the indexer lists it in the mempool again');
+      expect(otherRow().confirmations, 777 - 760 + 1,
+          reason: 'the indexer no longer lists it; nothing says its count '
+              'changed');
+    });
+
+    test('4l. a send a sync lists while the builder finishes is listed once',
+        () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final sendId = 'ef' * 32;
+      final recipient = (kat['vectors'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((v) =>
+              v['network'] == 'mainnet' && v['accountIndex'] == 1)['address']
+          as String;
+      // One coin whose parent the node serves, for the builder's check of
+      // the value each input spends.
+      final parents = TestParents();
+      final coinTxid = parents.pay(5 * 100000000, '5120${'bb' * 32}');
+      final utxos = <Map<String, dynamic>>[
+        {
+          'txid': coinTxid,
+          'vout': 0,
+          'value_soq': 5.0,
+          'value': 5 * 100000000,
+          'height': 100,
+        }
+      ];
+      final history = <Map<String, dynamic>>[];
+      final decoding = Completer<void>();
+      final holdDecode = Completer<void>();
+      http.Response result(Object? r) =>
+          http.Response(jsonEncode({'result': r, 'error': null}), 200);
+      await bootWith(client(
+        mainnetUtxos: utxos,
+        mainnetHistory: history,
+        rpc: (body) async {
+          switch (body['method']) {
+            case 'estimatesmartfee':
+              return result({'feerate': 0.001});
+            case 'getrawtransaction':
+              return http.Response(
+                  jsonEncode(parents.answer(body['params'] as List)), 200);
+            case 'sendrawtransaction':
+              return result(sendId);
+            case 'decoderawtransaction':
+              // After the broadcast: the builder's own bookkeeping.
+              if (!decoding.isCompleted) decoding.complete();
+              await holdDecode.future;
+              return result(null);
+            default:
+              return result(null);
+          }
+        },
+      ));
+      Iterable<WalletTransaction> sendRows() => container
+          .read(walletProvider)
+          .recentTransactions
+          .where((t) => t.txid == sendId);
+
+      final n = container.read(walletProvider.notifier);
+      final sending = n.sendTransaction(toAddress: recipient, amount: 1.0);
+      await decoding.future.timeout(const Duration(seconds: 10));
+
+      // Broadcast, and the builder still awaits. The indexer lists the send
+      // and its change; a sync runs.
+      utxos.add(_remoteUtxo('ef', 1, 3.99));
+      history.add({'txid': sendId, 'height': 0, 'confirmed': false});
+      await n.refreshBalance();
+      expect(sendRows(), hasLength(1), reason: 'the sync listed the send');
+
+      holdDecode.complete();
+      expect(await sending, sendId);
+
+      expect(sendRows(), hasLength(1));
+      expect(sendRows().single.type, TxType.sent);
+      expect(sendRows().single.amount, 1.0);
+      final prefs = await SharedPreferences.getInstance();
+      final saved =
+          jsonDecode(prefs.getString('soqshield_tx_history_mainnet')!) as List;
+      expect(saved.where((e) => e['txid'] == sendId), hasLength(1));
+    });
+
+    test('4d. rows an earlier build saved twice load once', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final row = {
+        'txid': txid,
+        'type': TxType.received.index,
+        'amount': 5.0,
+        'timestamp': 1764756000000,
+        'confirmations': 3,
+      };
+      SharedPreferences.setMockInitialValues({
+        'soqshield_tx_history_mainnet': jsonEncode([row, row]),
+      });
+      await bootWith(client(mainnetUtxos: [deposit], mainnetHistory: [listed]));
+
+      expect(rows(), hasLength(1));
+    });
   });
 
   test('3. a wipe deletes the default-instance keys of earlier builds by name',

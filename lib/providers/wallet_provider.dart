@@ -1346,9 +1346,27 @@ class WalletNotifier extends Notifier<WalletState> {
       );
 
       // A send settled from an earlier broadcast may already be in the
-      // history (the refresh found it at the indexer and listed it): then
-      // nothing is added or deducted twice.
-      if (state.recentTransactions.any((t) => t.txid == txid)) {
+      // history (the refresh found it at the indexer and listed it), and so
+      // may a send a history sync listed while the builder finished its
+      // bookkeeping, since the sync runs outside this queue: then nothing is
+      // added or deducted twice. The one row is the send's own, at the time
+      // and count it was listed with; a sync that could not read the raw
+      // transaction lists it as a receipt of its change.
+      final at = state.recentTransactions.indexWhere((t) => t.txid == txid);
+      if (at >= 0) {
+        final listed = state.recentTransactions[at];
+        if (listed.type != TxType.sent || listed.amount != amount) {
+          final updatedHistory = [...state.recentTransactions]
+            ..[at] = WalletTransaction(
+              txid: txid,
+              type: TxType.sent,
+              amount: amount,
+              timestamp: listed.timestamp,
+              confirmations: listed.confirmations,
+            );
+          state = state.copyWith(recentTransactions: updatedHistory);
+          await TxHistoryService.save(updatedHistory);
+        }
         state = state.copyWith(isLoading: false);
         _startFastRefresh();
         return txid;
@@ -1710,12 +1728,69 @@ class WalletNotifier extends Notifier<WalletState> {
     return false;
   }
 
+  /// ⛔ One history sync at a time. The 30-second poll, the 5-second burst
+  /// after a send and a pull to refresh all come through here, and the sync
+  /// awaits the indexer for every unknown transaction. Two syncs in flight
+  /// each decided what was new at their start, each found the same deposit
+  /// unknown, and each listed it: every receive showed twice. A caller that
+  /// finds one running waits for it and then for one more pass, on the tip
+  /// and coins of the last caller to join: the running one may have read the
+  /// history before a deposit the caller's balance already counts. Every
+  /// caller that joins before that pass starts shares it, so at most one
+  /// pass waits, and a refresh awaited for a spinner ends when it does. A
+  /// sync retired by a wallet or network switch is no longer the running
+  /// one: it writes nothing past its generation, and the replacement
+  /// wallet's history does not wait on its fetches.
+  Future<void>? _historySync;
+  int _historySyncGeneration = -1;
+
+  /// The one pass waiting behind [_historySync], and the view it runs on.
+  Future<void>? _historyFollowUp;
+  int _historyFollowUpGeneration = -1;
+  int _followUpTip = 0;
+  List<Utxo> _followUpUtxos = const [];
+
   /// Sync transaction history from ElectrumX into the Activity feed.
   ///
   /// Compares chain-reported txids against locally-tracked transactions
   /// and discovers new incoming TXs (pool payouts, external deposits) that
   /// weren't initiated from SoquShield.
   Future<void> _syncTransactionHistory(
+    int tipHeight,
+    List<Utxo> currentUtxos,
+    int generation,
+  ) {
+    final running = _historySync;
+    if (running != null && _historySyncGeneration == generation) {
+      _followUpTip = tipHeight;
+      _followUpUtxos = currentUtxos;
+      final waiting = _historyFollowUp;
+      if (waiting != null && _historyFollowUpGeneration == generation) {
+        return waiting;
+      }
+      late final Future<void> followUp;
+      followUp = running.then((_) async {
+        if (identical(_historyFollowUp, followUp)) _historyFollowUp = null;
+        if (generation != _refreshGeneration) return;
+        // Through the slot again, so the pass is serialised like any other.
+        await _syncTransactionHistory(
+            _followUpTip, _followUpUtxos, generation);
+      });
+      _historyFollowUp = followUp;
+      _historyFollowUpGeneration = generation;
+      return followUp;
+    }
+    late final Future<void> sync;
+    sync = _runHistorySync(tipHeight, currentUtxos, generation)
+        .whenComplete(() {
+      if (identical(_historySync, sync)) _historySync = null;
+    });
+    _historySync = sync;
+    _historySyncGeneration = generation;
+    return sync;
+  }
+
+  Future<void> _runHistorySync(
     int tipHeight,
     List<Utxo> currentUtxos,
     int generation,
@@ -1776,10 +1851,23 @@ class WalletNotifier extends Notifier<WalletState> {
       DateTime estimateBlockTime(int confs) => DateTime.now()
           .subtract(Duration(minutes: confs > 0 ? confs : 0));
 
-      final newTxs = <WalletTransaction>[];
+      // A transaction the indexer lists twice (its mempool entry beside its
+      // confirmed one, as it confirms) is one transaction, at the height
+      // that confirms it.
+      final listed = <String, TxHistoryEntry>{};
       for (final entry in chainHistory) {
+        final before = listed[entry.txid];
+        if (before == null || entry.height > before.height) {
+          listed[entry.txid] = entry;
+        }
+      }
+      int confirmationsOf(TxHistoryEntry entry) =>
+          entry.height > 0 ? tipHeight - entry.height + 1 : 0;
+
+      final newTxs = <WalletTransaction>[];
+      for (final entry in listed.values) {
         if (knownTxids.contains(entry.txid)) continue;
-        final confs = entry.height > 0 ? tipHeight - entry.height + 1 : 0;
+        final confs = confirmationsOf(entry);
 
         final tx = await parsedTx(entry.txid);
         if (tx == null) {
@@ -1845,9 +1933,36 @@ class WalletNotifier extends Notifier<WalletState> {
       // belong to the old network and must not reach the new partition.
       if (generation != _refreshGeneration) return;
 
-      if (newTxs.isNotEmpty) {
-        debugPrint('HISTORY: Discovered ${newTxs.length} new incoming TX(s)');
-        final merged = [...newTxs, ...state.recentTransactions]
+      // A row the indexer lists takes its confirmations from the height it
+      // lists it at: 0 at height 0 or below (in the mempool, or back in it
+      // after a reorganisation), the count from the tip above that. A row
+      // the indexer does not list keeps its count. Nothing else of a row
+      // changes.
+      var recounted = 0;
+      final current = state.recentTransactions.map((t) {
+        final entry = listed[t.txid];
+        if (entry == null) return t;
+        final confs = confirmationsOf(entry);
+        if (confs == t.confirmations) return t;
+        recounted++;
+        return WalletTransaction(
+          txid: t.txid,
+          type: t.type,
+          amount: t.amount,
+          timestamp: t.timestamp,
+          confirmations: confs,
+        );
+      }).toList();
+
+      // Idempotent by id, against the state as it is NOW: a row that landed
+      // while the fetches above awaited (a send recorded at broadcast, an
+      // earlier sync) is not listed again.
+      final present = current.map((t) => t.txid).toSet();
+      final fresh = newTxs.where((t) => present.add(t.txid)).toList();
+      if (fresh.isNotEmpty || recounted > 0) {
+        debugPrint('HISTORY: Discovered ${fresh.length} new TX(s), '
+            '$recounted recounted');
+        final merged = [...fresh, ...current]
           ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
         // Cap at 100 entries
         final capped = merged.length > 100 ? merged.sublist(0, 100) : merged;
