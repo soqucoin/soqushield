@@ -419,6 +419,52 @@ void main() {
     expect(stored(_mainnetKey)?['found'], isNot(true));
   });
 
+  group('a record the indexer does not have, whose input another '
+      'transaction spends', () {
+    // The record spends a coin of the wallet; another transaction, from a
+    // second device, spent that coin first and is in the address history.
+    late _Gateway gw;
+    late ({String hex, String txid}) record;
+
+    Future<void> bootWithConflict(int conflictConfirmations) async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      gw = _Gateway(mainnetAddress)..tip = 1000;
+      final coin = gw.coins.keys.first;
+      final coinTxid = coin.split(':').first;
+      gw.spent.add(coin);
+      record = _spending(coinTxid, 0, 50 * _koinu);
+      final other = _spending(coinTxid, 0, 99 * _koinu);
+      gw.byTxid[other.txid] = other.hex;
+      gw.history.add({
+        'txid': other.txid,
+        'height': gw.tip - conflictConfirmations + 1,
+        'confirmed': true,
+      });
+      secureStore[_mainnetKey] = jsonEncode({
+        'hex': record.hex,
+        'txid': record.txid,
+        'toAddress': recipient,
+        'amountSat': 50 * _koinu,
+        'createdAt': '2026-12-03T10:00:00.000Z',
+        'settled': false,
+      });
+      await bootWith(gw.client);
+      await _settle();
+    }
+
+    test('goes once that transaction is 288 blocks deep', () async {
+      await bootWithConflict(288);
+      expect(secureStore[_mainnetKey], isNull,
+          reason: 'its transaction can no longer confirm');
+    });
+
+    test('stays while that transaction is less than 288 blocks deep',
+        () async {
+      await bootWithConflict(287);
+      expect(stored(_mainnetKey)?['txid'], record.txid);
+    });
+  });
+
   test('a record whose transaction is at the indexer, unconfirmed, stays',
       () async {
     storeWallet(SoqNetwork.mainnet, mainnetAddress);

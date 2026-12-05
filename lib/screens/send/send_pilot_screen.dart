@@ -325,8 +325,20 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
       } else if (raw.contains('BroadcastUnsettled')) {
-        msg = 'The send you tried before is not confirmed or ruled out yet. '
-            'Check Activity and try again later.';
+        // The refresh rules the earlier send out at this depth
+        // (WalletNotifier.ruledOutDepth).
+        msg = 'The send you tried before is neither confirmed nor ruled out '
+            'yet, and no new send goes out until it is. It is ruled out once '
+            'another transaction spending its coins is '
+            '${WalletNotifier.ruledOutDepth} blocks deep, about five hours. '
+            'Check Activity.';
+      } else if (raw.contains('SendJournal') && raw.contains('decoded')) {
+        // Only a restore, which deletes the record, clears one that does
+        // not decode; trying again meets the same record.
+        msg = 'The record of your last send could not be read, so the '
+            'wallet cannot tell whether it went through, and no send goes '
+            'out. Check Activity. Restoring the wallet from its recovery '
+            'phrase clears the record.';
       } else if (raw.contains('SendJournal')) {
         msg = 'The record of your sends could not be read or kept. '
             'Try again.';
