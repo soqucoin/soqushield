@@ -199,6 +199,10 @@ class WalletNotifier extends Notifier<WalletState> {
   Uint8List? _cachedPk;
   Uint8List? _cachedSk;
 
+  /// The phrase [createWallet] holds for the display that follows it, until
+  /// the phrase screen takes it ([takeCreatedPhrase]) or the app locks.
+  SeedPhrase? _createdDisplay;
+
   @override
   WalletState build() {
     _keyService = KeyService();
@@ -214,6 +218,12 @@ class WalletNotifier extends Notifier<WalletState> {
     ref.onDispose(() {
       _stopAutoRefresh();
       _refreshGeneration++;
+    });
+
+    // A lock ends the display that follows creation: the phrase screen
+    // opened after it reads the stored phrase behind the credential.
+    ref.listen(authProvider, (_, next) {
+      if (next.value == AuthStatus.locked) _createdDisplay = null;
     });
 
     // Check for existing wallet on startup
@@ -451,6 +461,7 @@ class WalletNotifier extends Notifier<WalletState> {
         isInitialized: true,
         isLoading: false,
       );
+      _createdDisplay = seed;
 
       // Fetch the balance and start polling, as restore does
       _refreshBalance();
@@ -810,6 +821,21 @@ class WalletNotifier extends Notifier<WalletState> {
       // happened before the stop costs nothing here.
       if (state.isInitialized) _startAutoRefresh();
     }
+  }
+
+  /// The new wallet's phrase for the display that follows its creation, or
+  /// null. It is handed out once: the first call after [createWallet] takes
+  /// it, and a lock in between revokes it. Null too once the phrase in
+  /// [state] is no longer that wallet's unconfirmed one.
+  SeedPhrase? takeCreatedPhrase() {
+    final seed = _createdDisplay;
+    _createdDisplay = null;
+    if (seed == null ||
+        !identical(seed, state.seedPhrase) ||
+        state.backupConfirmed) {
+      return null;
+    }
+    return seed;
   }
 
   /// Mark seed phrase backup as confirmed.

@@ -39,6 +39,10 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   bool _saving = false;
   List<String> _loadedWords = [];
 
+  /// True while this is the display that follows the wallet's creation: the
+  /// words came from [WalletNotifier.takeCreatedPhrase]. A lock ends it.
+  bool _createdDisplay = false;
+
   @override
   void initState() {
     super.initState();
@@ -65,15 +69,16 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   /// screen is held until it leaves.
   final CaptureShield _shield = ScreenCapture.shield();
 
-  /// Load seed phrase from state or re-read from secure storage.
+  /// The new wallet's phrase on the display that follows its creation;
+  /// otherwise the stored phrase of the open wallet.
   Future<void> _loadSeedPhrase() async {
-    final walletState = ref.read(walletProvider);
-    if (walletState.seedPhrase != null) {
-      setState(() => _loadedWords = walletState.seedPhrase!.words);
+    final created = ref.read(walletProvider.notifier).takeCreatedPhrase();
+    if (created != null) {
+      _createdDisplay = true;
+      setState(() => _loadedWords = created.words);
       return;
     }
 
-    // Seed was cleared from memory after backup — reload from storage
     try {
       final storage = ref.read(walletProvider.notifier).openWalletStorage();
       final mnemonic = await storage.readMnemonic();
@@ -94,6 +99,16 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A lock ends the display that follows creation and hides the words: the
+    // reveal after the unlock asks for the credential.
+    ref.listen(authProvider, (_, next) {
+      if (next.value == AuthStatus.locked && (_createdDisplay || _revealed)) {
+        setState(() {
+          _createdDisplay = false;
+          _revealed = false;
+        });
+      }
+    });
     final words = _loadedWords;
 
     return Scaffold(
@@ -228,9 +243,7 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   /// alone used to decide this, and it is false for a stored wallet whose
   /// backup was never confirmed and for every wallet still loading.
   Future<void> _onRevealTapped() async {
-    final wallet = ref.read(walletProvider);
-    final onboarding = wallet.seedPhrase != null && !wallet.backupConfirmed;
-    if (!onboarding && !kIsWeb) {
+    if (!_createdDisplay && !kIsWeb) {
       final service = ref.read(authServiceProvider);
       final ok = await ref
           .read(sessionProvider.notifier)
