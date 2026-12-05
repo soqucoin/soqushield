@@ -926,7 +926,12 @@ class WalletNotifier extends Notifier<WalletState> {
   }
 
   /// Mark seed phrase backup as confirmed.
+  ///
+  /// Not while the launch holds: the phrase screen then shows no words, and
+  /// on Android the flag would go to the plugin's older file, which the
+  /// next launch that opens the store copies over the held wallet's.
   Future<void> confirmBackup() async {
+    if (state.storeHeld) return;
     await _storageService.confirmBackup();
     state = state.copyWith(
       backupConfirmed: true,
