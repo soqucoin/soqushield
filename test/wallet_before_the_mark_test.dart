@@ -11,7 +11,8 @@
 //
 // The other cases hold the edges of that rule: a history with no wallet
 // behind it holds the launch until the wipe in Settings removes it; a new
-// install with no history reaches onboarding; iOS does not read the history.
+// install with no history reaches onboarding; an added wallet's history counts
+// and the network flag a wipe keeps does not; iOS does not read the history.
 //
 // The store double follows the Android side of flutter_secure_storage 9.2.4,
 // as in test/encrypted_store_fallback_test.dart.
@@ -271,6 +272,18 @@ void main() {
     addTearDown(c.dispose);
     expect(await c.read(authProvider.future), AuthStatus.noAccount);
     expect(c.read(walletProvider).storeHeld, isFalse);
+  });
+
+  test('an added wallet\'s history counts, and a key the wipe keeps does '
+      'not', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+    await prefs.setBool('soqshield_mainnet_seen_live', true);
+    expect(await WalletPresence.indicated(), isFalse,
+        reason: 'the network flag survives a wipe by design');
+    await prefs.setString(
+        'soq_w_abc123_soqshield_tx_history_stagenet', _historyRow);
+    expect(await WalletPresence.indicated(), isTrue);
   });
 
   test('on iOS a history with no wallet in the keychain is not read as a '
