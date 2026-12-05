@@ -13,7 +13,7 @@ import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/providers/weather_provider.dart';
 import 'package:soqushield/router.dart';
 import 'package:soqushield/screens/auth/welcome_pilot_screen.dart';
-import 'package:soqushield/screens/home/home_pilot_screen.dart';
+import 'package:soqushield/screens/auth/store_hold_screen.dart';
 import 'package:soqushield/services/wallet_presence.dart';
 import 'package:soqushield/services/weather_service.dart';
 
@@ -27,8 +27,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('the home holds on an unreadable store and never opens the '
-      'welcome screen', (t) async {
+  testWidgets('the home sends an unreadable store to the hold, outside the '
+      'shell, and never opens the welcome screen', (t) async {
     router.go('/');
     await t.pumpWidget(ProviderScope(
       overrides: [
@@ -52,7 +52,8 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 600));
 
-    final home = find.byType(HomePilotScreen).evaluate().isNotEmpty;
+    final hold = find.byType(StoreHoldScreen).evaluate().isNotEmpty;
+    final tabBar = find.text('More').evaluate().isNotEmpty;
     final welcome = find.byType(WelcomePilotScreen).evaluate().isNotEmpty;
     final message = find.text(kWalletStoreUnreadable).evaluate().isNotEmpty;
     await t.pumpWidget(const SizedBox.shrink());
@@ -60,7 +61,8 @@ void main() {
 
     expect(welcome, isFalse,
         reason: 'the welcome screen offers to create a wallet');
-    expect(home && message, isTrue);
+    expect(hold && message, isTrue);
+    expect(tabBar, isFalse, reason: 'the hold is drawn inside the shell');
   });
 
   test('the mark reads true, false, and is written before it is relied on',

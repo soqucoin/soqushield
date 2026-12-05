@@ -458,8 +458,28 @@ class WalletNotifier extends Notifier<WalletState> {
     }
   }
 
+  /// ⛔ Whether this device may hold a wallet its store does not show now:
+  /// the launch holds, or the mark says a wallet is here (or cannot be read)
+  /// and the store reads none or cannot be read. On Android a phrase or a
+  /// wallet list written then goes to the plugin's older file, which the
+  /// next launch that opens the encrypted store copies over the wallet the
+  /// device holds. Create, restore and import write nothing then.
+  Future<bool> _walletMayBeHidden() async {
+    if (state.storeHeld) return true;
+    if (await WalletPresence.marked() == false) return false;
+    try {
+      return !await _storageService.hasWallet();
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Create a new wallet with a fresh mnemonic on the current network.
   Future<void> createWallet(String accountName) async {
+    if (await _walletMayBeHidden()) {
+      state = state.copyWith(isLoading: false, error: kWalletStoreUnreadable);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
@@ -529,6 +549,10 @@ class WalletNotifier extends Notifier<WalletState> {
   /// from another, so losing one set of words loses one wallet and tells an
   /// attacker nothing about the rest.
   Future<WalletRecord?> createAdditionalWallet({required String name}) async {
+    if (await _walletMayBeHidden()) {
+      state = state.copyWith(error: kWalletStoreUnreadable);
+      return null;
+    }
     try {
       final seed = _keyService.generateMnemonic();
       final keys = await _keyService.deriveFromMnemonic(
@@ -559,6 +583,10 @@ class WalletNotifier extends Notifier<WalletState> {
     required String name,
     required String mnemonic,
   }) async {
+    if (await _walletMayBeHidden()) {
+      state = state.copyWith(error: kWalletStoreUnreadable);
+      return null;
+    }
     try {
       final words = mnemonic.trim().toLowerCase();
       if (!_keyService.validateMnemonic(words)) {
@@ -778,6 +806,11 @@ class WalletNotifier extends Notifier<WalletState> {
 
   /// Restore wallet from existing mnemonic on the current network.
   Future<void> restoreFromMnemonic(String mnemonic) async {
+    // Before the caches of the wallet being replaced are cleared.
+    if (await _walletMayBeHidden()) {
+      state = state.copyWith(isLoading: false, error: kWalletStoreUnreadable);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {

@@ -88,8 +88,10 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   void _back() {
     // During onboarding (backup not yet confirmed), back = abort to welcome.
     // If already confirmed (viewing from settings), back = return to app.
+    // While the launch holds (reached from the hold's Settings), back
+    // returns to the hold: the welcome screen is never offered then.
     final wallet = ref.read(walletProvider);
-    context.go(wallet.backupConfirmed ? '/' : '/welcome');
+    context.go(wallet.backupConfirmed || wallet.storeHeld ? '/' : '/welcome');
   }
 
   @override

@@ -68,15 +68,15 @@ void main() {
     expect(find.text(kWalletStoreUnreadable), findsOneWidget,
         reason: 'the hold is on screen');
 
-    // The tab bar and its drawer are still under the hold.
-    await t.tap(find.text('More'));
-    await t.pump();
-    await t.pump(const Duration(seconds: 1));
-    await t.tap(find.text('Settings').last);
+    // The hold is drawn outside the shell: no tab bar, no drawer. Its one
+    // way on is Settings.
+    expect(find.text('More'), findsNothing,
+        reason: 'the tab bar is drawn under the hold');
+    await t.tap(find.text('SETTINGS'));
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     expect(find.byType(SettingsPilotScreen), findsOneWidget,
-        reason: 'Settings opened from the drawer under the hold');
+        reason: 'Settings opened from the hold');
     await t.scrollUntilVisible(find.text('Recovery phrase'), 200,
         scrollable: find.byType(Scrollable).last);
     await t.tap(find.text('Recovery phrase'));

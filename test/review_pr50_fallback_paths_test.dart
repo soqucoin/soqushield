@@ -151,7 +151,7 @@ void main() {
     final added = await held
         .read(walletProvider.notifier)
         .importAdditionalWallet(name: 'Imported', mnemonic: other);
-    expect(added, isNotNull);
+    expect(added, isNull, reason: 'the import was not refused in the hold');
     held.dispose();
 
     store.launch(encryptedStoreOpens: true);

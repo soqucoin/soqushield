@@ -1,6 +1,9 @@
 // The hold: a launch that cannot open the wallet on a device that may hold
 // one shows no onboarding, and nothing is written in its place.
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,5 +59,42 @@ void main() {
         .read(walletProvider.notifier)
         .importAdditionalWallet(name: 'x', mnemonic: 'not a phrase');
     expect(c.read(walletProvider).storeHeld, isTrue);
+  });
+
+  group('from the hold (mark set, store reads no wallet)', () {
+    late ProviderContainer held;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({WalletPresence.key: true});
+      held = await _launch();
+      expect(held.read(walletProvider).storeHeld, isTrue);
+      secureStorageCalls.clear();
+    });
+    tearDown(() => held.dispose());
+
+    List<String> writes() => secureStorageCalls
+        .where((c) => !c.startsWith('read') && !c.startsWith('containsKey'))
+        .toList();
+
+    test('Restore writes nothing and the hold stays', () async {
+      final kat = jsonDecode(File('test/derivation.kat.json').readAsStringSync())
+          as Map<String, dynamic>;
+      await held
+          .read(walletProvider.notifier)
+          .restoreFromMnemonic(kat['mnemonic'] as String);
+      expect(writes(), isEmpty, reason: 'a restore from the hold wrote');
+      expect(secureStore, isEmpty);
+      expect(held.read(walletProvider).storeHeld, isTrue);
+      expect(held.read(walletProvider).error, kWalletStoreUnreadable);
+    });
+
+    test('Add a wallet writes nothing', () async {
+      final added = await held
+          .read(walletProvider.notifier)
+          .createAdditionalWallet(name: 'Second');
+      expect(added, isNull);
+      expect(writes(), isEmpty, reason: 'an add from the hold wrote');
+      expect(held.read(walletProvider).storeHeld, isTrue);
+    });
   });
 }
