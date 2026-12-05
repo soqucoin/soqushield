@@ -65,21 +65,21 @@ void main() {
       () async {
     final kat = jsonDecode(File('test/derivation.kat.json').readAsStringSync())
         as Map<String, dynamic>;
-    // The wallet's adoption and the presence check read the phrase; the
-    // load's own read of it then answers nothing.
+    // The launch's auth check, the wallet's adoption and the load's presence
+    // check read the phrase; the load's own read of it then answers nothing.
     var phraseReads = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) async {
       final key = (call.arguments as Map?)?['key'];
       if (call.method == 'read' && key == 'soq_mnemonic_v2') {
-        return ++phraseReads <= 2 ? kat['mnemonic'] : null;
+        return ++phraseReads <= 3 ? kat['mnemonic'] : null;
       }
       return null;
     });
 
     final c = await _launch();
     addTearDown(c.dispose);
-    expect(phraseReads, 3);
+    expect(phraseReads, 4);
     expect(c.read(walletProvider).storeHeld, isTrue,
         reason: 'the launch sent a wallet-holder to onboarding');
   });
