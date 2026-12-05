@@ -105,8 +105,8 @@ void main() {
     await _leave(tester);
   });
 
-  testWidgets('an earlier send not yet settled says when it is ruled out',
-      (tester) async {
+  testWidgets('an earlier send not yet settled says when it is ruled out, '
+      'and what clears it when its coins stay unspent', (tester) async {
     await _tapSend(
         tester,
         _ThrowingWallet(BroadcastUnsettledException(
@@ -121,9 +121,12 @@ void main() {
 
     expect(
         find.text('The send you tried before is neither confirmed nor ruled '
-            'out yet, and no new send goes out until it is. It is ruled out '
-            'once another transaction spending its coins is 288 blocks deep, '
-            'about five hours. Check Activity.'),
+            'out yet, and no new send goes out until it is. Check Activity. '
+            'If another transaction spends its coins, the earlier send is '
+            'ruled out once that one is 288 blocks deep, about five hours. '
+            'If the network refused the send and its coins stay unspent, the '
+            'wallet cannot rule it out. Wiping the wallet in Settings and '
+            'restoring it from its recovery phrase clears it.'),
         findsOneWidget);
     await _leave(tester);
   });

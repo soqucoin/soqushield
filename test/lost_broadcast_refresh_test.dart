@@ -116,6 +116,10 @@ class _Gateway {
   /// When set, an indexer lookup of a transaction waits on it.
   Completer<void>? holdTxLookup;
 
+  /// Bytes the node refuses for policy, with the code and message it
+  /// answers. They are never relayed.
+  final Map<String, (int, String)> refused = {};
+
   http.Response _ok(Object m) => http.Response(jsonEncode(m), 200);
 
   MockClient get client => MockClient((req) async {
@@ -180,6 +184,8 @@ class _Gateway {
             case 'sendrawtransaction':
               broadcasts++;
               final raw = (body['params'] as List).first as String;
+              final refusal = refused[raw];
+              if (refusal != null) return _refusal(refusal.$1, refusal.$2);
               if (relayedHex.contains(raw)) {
                 return _refusal(-27, 'transaction already in mempool');
               }
@@ -581,6 +587,37 @@ void main() {
     await bootWith(gw.client);
     await _settle();
 
+    expect(stored(_mainnetKey)?['txid'], record.txid);
+  });
+
+  test('a record the node refuses for policy, whose coins stay unspent, '
+      'stays after a refresh and holds back the next send', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final gw = _Gateway(mainnetAddress);
+    final coin = gw.coins.keys.first;
+    final record = _spending(coin.split(':').first, 0, 50 * _koinu);
+    gw.refused[record.hex] = (-26, 'min relay fee not met');
+    secureStore[_mainnetKey] = jsonEncode({
+      'hex': record.hex,
+      'txid': record.txid,
+      'toAddress': recipient,
+      'amountSat': 50 * _koinu,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+
+    await bootWith(gw.client);
+    final notifier = container.read(walletProvider.notifier);
+    await notifier.refreshBalance();
+    await _settle();
+    expect(stored(_mainnetKey)?['txid'], record.txid,
+        reason: 'no transaction spends its coins, so nothing rules it out');
+
+    await expectLater(
+        notifier.sendTransaction(toAddress: recipient, amount: 10),
+        throwsA(isA<BroadcastUnsettledException>()
+            .having((e) => e.reason, 'reason', 'min relay fee not met')));
+    expect(gw.relayed, isEmpty);
     expect(stored(_mainnetKey)?['txid'], record.txid);
   });
 }

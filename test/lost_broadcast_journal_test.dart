@@ -271,4 +271,46 @@ void main() {
     final fresh = UtxoService(rpc, network: SoqNetwork.mainnet);
     expect(await fresh.pendingBroadcast(), isNull);
   });
+
+  // A clear whose delete and tombstone both failed is remembered by key and
+  // txid. The same send rebuilt (same coins and outputs, a new witness) has
+  // the same txid, and its record must not be taken for that clear.
+  test('a record written after a clear of the same txid that could not be '
+      'written is read back as unanswered', () async {
+    final rpc = RpcService(
+        client: _Gateway(relayFirst: true, then: _Then.noAnswer).client,
+        network: SoqNetwork.mainnet);
+    final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
+    final txid = 'b' * 64;
+    PendingBroadcast record(String hex) => PendingBroadcast(
+          hex: hex,
+          txid: txid,
+          toAddress: _address,
+          amountSat: 50 * _koinu,
+          createdAt: DateTime(2026, 12, 4),
+        );
+
+    // The clear fails on the delete and on the tombstone, and so does the
+    // next read's attempt to finish it.
+    await utxos.setPendingBroadcast(record('aa'));
+    secureStorageDeleteFailures.add(_journalKey);
+    secureStorageWriteFailures.add(_journalKey);
+    await utxos.clearPendingBroadcast(txid, utxos.pendingScope);
+    secureStorageDeleteFailures.add(_journalKey);
+    secureStorageWriteFailures.add(_journalKey);
+    expect(await utxos.pendingBroadcast(), isNull);
+
+    // Storage recovers; the rebuilt send is recorded and its reply is lost.
+    await utxos.setPendingBroadcast(record('cc'));
+    expect((json.decode(secureStore[_journalKey]!) as Map)['hex'], 'cc');
+
+    // A network switch and back drops the copy in memory.
+    await utxos.setNetwork(SoqNetwork.stagenet);
+    await utxos.setNetwork(SoqNetwork.mainnet);
+
+    final read = await utxos.pendingBroadcast();
+    expect(read?.hex, 'cc',
+        reason: 'an unanswered broadcast must be settled, not dropped');
+    expect(secureStore[_journalKey], isNotNull);
+  });
 }
