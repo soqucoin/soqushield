@@ -2,9 +2,9 @@
 //
 // The first screen a new holder meets after key generation, and the one
 // Settings reopens. The grid is the instrument: all 24 words on one screen,
-// numbered, nothing decorative. The logic (the reveal gate, the copy with the
-// clipboard clear, the confirmation, the continue) is the 2.1.0 screen's,
-// unchanged.
+// numbered, nothing decorative. The copy with the clipboard clear, the
+// confirmation and the continue are the 2.1.0 screen's; when the reveal asks
+// for the device credential is stated at _onRevealTapped.
 //
 // Copyright 2026 Soqucoin Labs Inc.
 
@@ -39,6 +39,10 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   bool _saving = false;
   List<String> _loadedWords = [];
 
+  /// True while this is the display that follows the wallet's creation: the
+  /// words came from [WalletNotifier.takeCreatedPhrase]. A lock ends it.
+  bool _createdDisplay = false;
+
   @override
   void initState() {
     super.initState();
@@ -65,15 +69,16 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   /// screen is held until it leaves.
   final CaptureShield _shield = ScreenCapture.shield();
 
-  /// Load seed phrase from state or re-read from secure storage.
+  /// The new wallet's phrase on the display that follows its creation;
+  /// otherwise the stored phrase of the open wallet.
   Future<void> _loadSeedPhrase() async {
-    final walletState = ref.read(walletProvider);
-    if (walletState.seedPhrase != null) {
-      setState(() => _loadedWords = walletState.seedPhrase!.words);
+    final created = ref.read(walletProvider.notifier).takeCreatedPhrase();
+    if (created != null) {
+      _createdDisplay = true;
+      setState(() => _loadedWords = created.words);
       return;
     }
 
-    // Seed was cleared from memory after backup — reload from storage
     try {
       final storage = ref.read(walletProvider.notifier).openWalletStorage();
       final mnemonic = await storage.readMnemonic();
@@ -102,6 +107,16 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A lock ends the display that follows creation and hides the words: the
+    // reveal after the unlock asks for the credential.
+    ref.listen(authProvider, (_, next) {
+      if (next.value == AuthStatus.locked && (_createdDisplay || _revealed)) {
+        setState(() {
+          _createdDisplay = false;
+          _revealed = false;
+        });
+      }
+    });
     final words = _loadedWords;
 
     return Scaffold(
@@ -225,14 +240,19 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
 
   /// SB-5: gate the reveal behind a fresh device-credential check.
   ///
-  /// The one-time onboarding display happens inside a just-created, already
-  /// authenticated session, so it reveals directly. But re-viewing the phrase
-  /// from Settings (wallet already backed up) is a seed-export action and must
-  /// demand biometric/passcode re-auth *every time* — otherwise anyone holding
-  /// an unlocked phone can lift the recovery phrase.
+  /// ⛔ The one reveal without the credential is on the display that
+  /// follows the wallet's creation: this screen took the new phrase from
+  /// [WalletNotifier.takeCreatedPhrase], which hands it out once. Leaving
+  /// that display ends it, and a lock before or during it ends it too.
+  /// Every other reveal is of the STORED phrase and is a seed export: a
+  /// wallet backed up long ago, one whose backup was never confirmed (one
+  /// created earlier on this run of the app included), one still loading
+  /// when the screen opened, or one the platform routed here. Each demands
+  /// the device credential every time, so that anyone holding an unlocked
+  /// phone cannot lift the recovery phrase. On web there is no device
+  /// credential to ask for, and the reveal does not ask.
   Future<void> _onRevealTapped() async {
-    final wallet = ref.read(walletProvider);
-    if (wallet.backupConfirmed && !kIsWeb) {
+    if (!_createdDisplay && !kIsWeb) {
       final service = ref.read(authServiceProvider);
       final ok = await ref
           .read(sessionProvider.notifier)
