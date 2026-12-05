@@ -168,7 +168,7 @@ void main() {
     });
   }
 
-  testWidgets('a typed 1,250.5 is held as written and refused with a '
+  testWidgets('a typed 1,250.5 is held as 1.250.5 and refused with a '
       'message', (tester) async {
     final sent = await _send(tester, typed: '1,250.5');
     expect(sent, isEmpty);

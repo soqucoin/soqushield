@@ -103,8 +103,9 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
   }
 }
 
-/// Why the amount field's [text] is not sent, or null when it is sent as
-/// written. A character other than an ASCII digit or separator is refused: a
+/// Why the amount field's [text] is not sent, or null when the send takes it;
+/// the builder sends it rounded to the koinu. A character other than an ASCII
+/// digit or separator is refused: a
 /// separator or digit outside ASCII, a letter or a sign. Two separators are
 /// refused: in 1,250.5 or 1.250,5 one of them
 /// groups thousands, and reading either as the decimal point sends another
@@ -136,8 +137,9 @@ String? amountRefusal(String text) {
   return null;
 }
 
-/// The amount the field's [text] is sent for; null when [amountRefusal]
-/// refuses it or it holds no number.
+/// The amount the field's [text] is handed to the builder as, before the
+/// builder rounds it to the koinu; null when [amountRefusal] refuses it or it
+/// holds no number.
 double? parseAmount(String text) =>
     amountRefusal(text) == null ? double.tryParse(text) : null;
 
