@@ -98,7 +98,7 @@ class _CreateAccountPilotScreenState
       if (error != null) {
         if (mounted) {
           setState(() => _creating = false);
-          _showError(error == kWalletAlreadyOnDevice
+          _showError(_refusals.contains(error)
               ? error
               : 'Wallet creation failed. Please try again.');
         }
@@ -132,11 +132,20 @@ class _CreateAccountPilotScreenState
     }
   }
 
+  /// The texts of a refused create, shown as written: each says what to do.
+  static const _refusals = {
+    kWalletAlreadyOnDevice,
+    kWalletStoreUnreadable,
+    kWalletSettingsUnreadable,
+    kWalletNotMarked,
+  };
+
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(message, style: const TextStyle(fontSize: 13)),
       backgroundColor: Instrument.void2,
       behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 8),
     ));
   }
 

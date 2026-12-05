@@ -15,6 +15,7 @@ import '../services/utxo_service.dart';
 import '../services/tx_builder.dart';
 import '../services/tx_parser.dart';
 import '../services/tx_history_service.dart';
+import '../services/wallet_presence.dart';
 import 'auth_provider.dart';
 import 'session_provider.dart';
 
@@ -43,6 +44,32 @@ class WalletTransaction {
     this.confirmations = 0,
   });
 }
+
+/// What the hold shows, and what [WalletState.error] carries, when the
+/// launch could not open a wallet this device may hold
+/// ([WalletState.storeHeld]). A later launch may open the store; a store
+/// that never opens again ends only with a wipe, and a wipe keeps the
+/// wallet only for a user who has its recovery phrase.
+const String kWalletStoreUnreadable =
+    'The wallet on this device could not be opened. Close the app and open '
+    'it again. If it still does not open, use Settings > Wipe wallet. Then '
+    'restore the wallet from its recovery phrase. Without the recovery '
+    'phrase, a wipe loses the wallet.';
+
+/// What the hold shows, and what a refused create, restore or import
+/// carries, when the preferences that hold the mark cannot be read and the
+/// store reads no wallet: the device may never have held one, and the app
+/// cannot tell.
+const String kWalletSettingsUnreadable =
+    "This app's settings on this device could not be read. Close the app "
+    'and open it again. If that does not help, clear the app\'s storage in '
+    'the system settings. Without the recovery phrase, that loses any '
+    'wallet on this device.';
+
+/// What [WalletState.error] carries when the mark that a wallet is on this
+/// device could not be written: no phrase is stored behind a missing mark.
+const String kWalletNotMarked =
+    'This device could not record the wallet. Restart the app and try again.';
 
 /// What [WalletNotifier.createWallet] and [WalletNotifier.restoreFromMnemonic]
 /// report in [WalletState.error] on a device that already holds a wallet:
@@ -87,6 +114,14 @@ class WalletState {
   /// Error message
   final String? error;
 
+  /// True when the launch found no wallet it could open on a device that
+  /// may hold one: the mark says a wallet is here (or cannot be read) and
+  /// the store reads none, or the store read failed. Set only by the load.
+  /// Cleared by a load that opens a wallet, an open that succeeds, a create
+  /// or restore that succeeds, or a wipe; a failed open keeps it. While it
+  /// is true nothing creates, restores or imports a wallet.
+  final bool storeHeld;
+
   /// Block height from node
   final int blockHeight;
 
@@ -104,6 +139,7 @@ class WalletState {
     this.isInitialized = false,
     this.isLoading = false,
     this.error,
+    this.storeHeld = false,
     this.blockHeight = 0,
     this.recentTransactions = const [],
   });
@@ -126,6 +162,7 @@ class WalletState {
     bool? isInitialized,
     bool? isLoading,
     String? error,
+    bool? storeHeld,
     int? blockHeight,
     bool clearSeedPhrase = false,
     bool clearError = false,
@@ -142,6 +179,7 @@ class WalletState {
       isInitialized: isInitialized ?? this.isInitialized,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
+      storeHeld: storeHeld ?? this.storeHeld,
       blockHeight: blockHeight ?? this.blockHeight,
       recentTransactions: recentTransactions ?? this.recentTransactions,
     );
@@ -329,15 +367,41 @@ class WalletNotifier extends Notifier<WalletState> {
 
       final hasWallet = await _storageService.hasWallet();
       if (!hasWallet) {
+        // ⛔ "No wallet" from the store is not the last word: when the
+        // encrypted store does not open, the Android plugin answers from an
+        // empty plain file and throws nothing. The mark outside the store
+        // says whether a wallet is here; if so this launch holds, with no
+        // onboarding. A later launch may open the store again.
+        final marked = await WalletPresence.marked();
+        if (marked != false) {
+          debugPrint('BOOT[1/5] A wallet is on this device (or the mark '
+              'cannot be read) and the store did not open');
+          state = WalletState(
+            isLoading: false,
+            storeHeld: true,
+            error: marked == null
+                ? kWalletSettingsUnreadable
+                : kWalletStoreUnreadable,
+          );
+          return;
+        }
         debugPrint('BOOT[1/5] No wallet found — showing onboarding');
         state = const WalletState(isLoading: false);
         return;
       }
+      // A wallet found in the store carries the mark from here on, so an
+      // install from before the mark is covered at its next launch.
+      await WalletPresence.mark();
 
       // Read stored mnemonic and re-derive keys
       final mnemonic = await _storageService.readMnemonic();
       if (mnemonic == null) {
-        state = const WalletState(isLoading: false);
+        // The store showed a wallet a moment ago: hold, as above.
+        state = const WalletState(
+          isLoading: false,
+          storeHeld: true,
+          error: kWalletStoreUnreadable,
+        );
         return;
       }
 
@@ -426,10 +490,49 @@ class WalletNotifier extends Notifier<WalletState> {
       _startAutoRefresh();
     } catch (e) {
       debugPrint('Load wallet error: $e');
+      // A load that fails is not "no wallet" either: the device holds,
+      // as it does when the store reads none behind the mark.
       state = WalletState(
         isLoading: false,
+        storeHeld: true,
         error: 'Failed to load wallet: $e',
       );
+    }
+  }
+
+  /// ⛔ Whether this device may hold a wallet its store does not show now:
+  /// the launch holds, or the mark says a wallet is here (or cannot be read)
+  /// and the store reads none or cannot be read. On Android a phrase or a
+  /// wallet list written then goes to the plugin's older file, which the
+  /// next launch that opens the encrypted store copies over the wallet the
+  /// device holds. Create, restore and import write nothing then.
+  ///
+  /// The refusal's text, or null when nothing may be hidden. A mark that
+  /// cannot be read with a store that reads none gets
+  /// [kWalletSettingsUnreadable]; every other refusal [kWalletStoreUnreadable].
+  Future<String?> _hiddenWalletRefusal() async {
+    final marked = await WalletPresence.marked();
+    if (!state.storeHeld && marked == false) return null;
+    final bool storeReadsNone;
+    try {
+      storeReadsNone = !await _storageService.hasWallet();
+    } catch (_) {
+      return kWalletStoreUnreadable;
+    }
+    if (marked == null && storeReadsNone) return kWalletSettingsUnreadable;
+    if (state.storeHeld || storeReadsNone) return kWalletStoreUnreadable;
+    return null;
+  }
+
+  /// After a create or restore that failed: a mark written for a phrase
+  /// that never landed would hold this device at every launch, so it is
+  /// cleared when the store reads no wallet. A store that cannot be read
+  /// keeps the mark.
+  Future<void> _unmarkIfNoWallet() async {
+    try {
+      if (!await _storageService.hasWallet()) await WalletPresence.clear();
+    } catch (e) {
+      debugPrint('WalletPresence: mark kept, store unreadable: $e');
     }
   }
 
@@ -446,7 +549,9 @@ class WalletNotifier extends Notifier<WalletState> {
 
   /// Create a new wallet with a fresh mnemonic on the current network.
   ///
-  /// For a device with no wallet: on one that holds a wallet nothing is
+  /// For a device with no wallet: on one that may hold a wallet its store
+  /// does not show, nothing is written and the state reports the text of
+  /// [_hiddenWalletRefusal]; on one that holds a wallet, nothing is
   /// written and the state reports [kWalletAlreadyOnDevice].
   Future<void> createWallet(String accountName) =>
       // One at a time with every other wallet operation, and with a restore:
@@ -455,6 +560,11 @@ class WalletNotifier extends Notifier<WalletState> {
       _walletOp(() => _createLocked(accountName));
 
   Future<void> _createLocked(String accountName) async {
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(isLoading: false, error: refusal);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
@@ -472,6 +582,12 @@ class WalletNotifier extends Notifier<WalletState> {
         network: state.network,
       );
 
+      // The mark first: a phrase stored without it is a phrase the next
+      // store fallback would offer to replace.
+      if (!await WalletPresence.mark()) {
+        state = state.copyWith(isLoading: false, error: kWalletNotMarked);
+        return;
+      }
       // Store securely
       await _storageService.storeWallet(
         mnemonic: seed.mnemonic,
@@ -504,6 +620,7 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('Wallet created successfully');
     } catch (e) {
       debugPrint('Create wallet error: $e');
+      await _unmarkIfNoWallet();
       state = state.copyWith(
         isLoading: false,
         error: 'Failed to create wallet: $e',
@@ -524,6 +641,11 @@ class WalletNotifier extends Notifier<WalletState> {
   /// from another, so losing one set of words loses one wallet and tells an
   /// attacker nothing about the rest.
   Future<WalletRecord?> createAdditionalWallet({required String name}) async {
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(error: refusal);
+      return null;
+    }
     try {
       final seed = _keyService.generateMnemonic();
       final keys = await _keyService.deriveFromMnemonic(
@@ -554,6 +676,11 @@ class WalletNotifier extends Notifier<WalletState> {
     required String name,
     required String mnemonic,
   }) async {
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(error: refusal);
+      return null;
+    }
     try {
       final words = mnemonic.trim().toLowerCase();
       if (!_keyService.validateMnemonic(words)) {
@@ -728,6 +855,7 @@ class WalletNotifier extends Notifier<WalletState> {
         _walletMoving = false;
         state = WalletState(
             isLoading: false,
+            storeHeld: state.storeHeld,
             error: 'Could not open that wallet. Restart the app.');
         return false;
       }
@@ -773,13 +901,21 @@ class WalletNotifier extends Notifier<WalletState> {
 
   /// Restore wallet from existing mnemonic on the current network.
   ///
-  /// For a device with no wallet: on one that holds a wallet nothing is
+  /// For a device with no wallet: on one that may hold a wallet its store
+  /// does not show, nothing is written and the state reports the text of
+  /// [_hiddenWalletRefusal]; on one that holds a wallet, nothing is
   /// written and the state reports [kWalletAlreadyOnDevice].
   Future<void> restoreFromMnemonic(String mnemonic) =>
       // Queued with every other wallet operation, as createWallet is.
       _walletOp(() => _restoreLocked(mnemonic));
 
   Future<void> _restoreLocked(String mnemonic) async {
+    // Before the caches of the wallet being replaced are cleared.
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(isLoading: false, error: refusal);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
@@ -825,6 +961,11 @@ class WalletNotifier extends Notifier<WalletState> {
       await _utxoService.clearAll();
       await TxHistoryService.clearAllNetworks();
 
+      // The mark first, as createWallet does.
+      if (!await WalletPresence.mark()) {
+        state = state.copyWith(isLoading: false, error: kWalletNotMarked);
+        return;
+      }
       // Store
       await _storageService.storeWallet(
         mnemonic: mnemonic,
@@ -854,6 +995,7 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('Wallet restored successfully');
     } catch (e) {
       debugPrint('Restore error: $e');
+      await _unmarkIfNoWallet();
       state = state.copyWith(
         isLoading: false,
         error: 'Restore failed: $e',
@@ -885,7 +1027,12 @@ class WalletNotifier extends Notifier<WalletState> {
   }
 
   /// Mark seed phrase backup as confirmed.
+  ///
+  /// Not while the launch holds: the phrase screen then shows no words, and
+  /// on Android the flag would go to the plugin's older file, which the
+  /// next launch that opens the store copies over the held wallet's.
   Future<void> confirmBackup() async {
+    if (state.storeHeld) return;
     await _storageService.confirmBackup();
     state = state.copyWith(
       backupConfirmed: true,
@@ -1763,7 +1910,14 @@ class WalletNotifier extends Notifier<WalletState> {
     await _utxoService.clearAll();
     await _utxoService.clearWallets(await _registeredWalletIds());
     await _storageService.wipeWallet(); // SS-10: deleteAll() also clears the XMSS vault seed
-    await TxHistoryService.clear(); // F14
+    await WalletPresence.clear();
+    // A preferences file that cannot be read must not leave the state, and
+    // a hold, in place after the secrets are gone.
+    try {
+      await TxHistoryService.clear(); // F14
+    } catch (e) {
+      debugPrint('[wipeWallet] history not cleared: $e');
+    }
     await _wipeResidualPrefsData(); // SS-10: clear residual SharedPreferences data
     state = const WalletState();
   }

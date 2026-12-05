@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wallet-presence mark lives in the plain preferences file
+     (lib/services/wallet_presence.dart). It is true only on the device whose
+     secure store holds the wallet: a copy on another device would hold that
+     device at every launch with no wallet behind it. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    </device-transfer>
+</data-extraction-rules>

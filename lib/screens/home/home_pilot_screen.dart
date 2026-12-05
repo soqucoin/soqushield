@@ -184,8 +184,11 @@ class _HomePilotScreenState extends ConsumerState<HomePilotScreen>
     // Never bounce while loading from storage.
     if (wallet.isLoading) return _loading();
     if (!wallet.hasWallet) {
+      // ⛔ The launch could not open a wallet this device may hold: the
+      // hold screen, outside the shell, never the welcome screen.
+      final to = wallet.storeHeld ? '/hold' : '/welcome';
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) context.go('/welcome');
+        if (mounted) context.go(to);
       });
       return _loading();
     }

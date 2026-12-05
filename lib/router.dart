@@ -8,6 +8,7 @@ import 'screens/auth/create_account_pilot_screen.dart';
 import 'screens/auth/seed_backup_screen.dart';
 import 'screens/auth/seed_restore_screen.dart';
 import 'screens/auth/risk_disclosure_screen.dart';
+import 'screens/auth/store_hold_screen.dart';
 import 'screens/home/home_pilot_screen.dart';
 import 'screens/activity/activity_pilot_screen.dart';
 import 'screens/network/network_screen.dart';
@@ -82,6 +83,12 @@ final router = GoRouter(
     GoRoute(
       path: '/lock',
       builder: (context, state) => _mobileWrap(const LockPilotScreen()),
+    ),
+    // The launch could not open the wallet on this device
+    // (WalletState.storeHeld): no tab bar, no drawer.
+    GoRoute(
+      path: '/hold',
+      builder: (context, state) => _mobileWrap(const StoreHoldScreen()),
     ),
     GoRoute(
       path: '/create-account',
