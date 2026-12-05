@@ -1,6 +1,12 @@
 // A device that holds a wallet is not offered onboarding, and keeps its stored
 // phrase, when Android cannot open the encrypted store at one launch.
 //
+// The wallet in these cases was stored by this build and carries the presence
+// mark. A wallet stored by a build without the mark is held by its transaction
+// history until its mark is written (wallet_before_the_mark_test.dart); one
+// that never sent and never had a transaction found has no history, and is
+// not held.
+//
 // The store in these cases follows the Android side of flutter_secure_storage
 // 9.2.4, the locked version (FlutterSecureStorage.java, ensureInitialized and
 // checkAndMigrateToEncrypted). Every instance of the app asks for

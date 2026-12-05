@@ -390,8 +390,10 @@ class WalletNotifier extends Notifier<WalletState> {
         state = const WalletState(isLoading: false);
         return;
       }
-      // A wallet found in the store carries the mark from here on, so an
-      // install from before the mark is covered at its next launch.
+      // A wallet found in the store carries the mark from here on. Before
+      // this launch, a wallet stored by a build without the mark was held
+      // by its history alone (WalletPresence.indicated), and one that had
+      // no history was not held.
       await WalletPresence.mark();
 
       // Read stored mnemonic and re-derive keys
