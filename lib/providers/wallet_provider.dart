@@ -1229,13 +1229,22 @@ class WalletNotifier extends Notifier<WalletState> {
   /// awaits the indexer for every unknown transaction. Two syncs in flight
   /// each decided what was new at their start, each found the same deposit
   /// unknown, and each listed it: every receive showed twice. A caller that
-  /// finds one running joins it, so a refresh awaited for a spinner ends
-  /// when the sync does, not before. A sync retired by a wallet or network
-  /// switch is no longer the running one: it writes nothing past its
-  /// generation, and the replacement wallet's history does not wait on its
-  /// fetches.
+  /// finds one running waits for it and then for one more pass, on the tip
+  /// and coins of the last caller to join: the running one may have read the
+  /// history before a deposit the caller's balance already counts. Every
+  /// caller that joins before that pass starts shares it, so at most one
+  /// pass waits, and a refresh awaited for a spinner ends when it does. A
+  /// sync retired by a wallet or network switch is no longer the running
+  /// one: it writes nothing past its generation, and the replacement
+  /// wallet's history does not wait on its fetches.
   Future<void>? _historySync;
   int _historySyncGeneration = -1;
+
+  /// The one pass waiting behind [_historySync], and the view it runs on.
+  Future<void>? _historyFollowUp;
+  int _historyFollowUpGeneration = -1;
+  int _followUpTip = 0;
+  List<Utxo> _followUpUtxos = const [];
 
   /// Sync transaction history from ElectrumX into the Activity feed.
   ///
@@ -1249,7 +1258,23 @@ class WalletNotifier extends Notifier<WalletState> {
   ) {
     final running = _historySync;
     if (running != null && _historySyncGeneration == generation) {
-      return running;
+      _followUpTip = tipHeight;
+      _followUpUtxos = currentUtxos;
+      final waiting = _historyFollowUp;
+      if (waiting != null && _historyFollowUpGeneration == generation) {
+        return waiting;
+      }
+      late final Future<void> followUp;
+      followUp = running.then((_) async {
+        if (identical(_historyFollowUp, followUp)) _historyFollowUp = null;
+        if (generation != _refreshGeneration) return;
+        // Through the slot again, so the pass is serialised like any other.
+        await _syncTransactionHistory(
+            _followUpTip, _followUpUtxos, generation);
+      });
+      _historyFollowUp = followUp;
+      _historyFollowUpGeneration = generation;
+      return followUp;
     }
     late final Future<void> sync;
     sync = _runHistorySync(tipHeight, currentUtxos, generation)

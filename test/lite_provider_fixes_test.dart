@@ -143,16 +143,20 @@ void main() {
 
   /// The REST bridge for both networks: 42 SOQ confirmed on mainnet, 0 on
   /// stagenet, tip 777, [mainnetUtxos] for the mainnet address, nothing else.
-  /// The mainnet balance reply waits on [holdMainnetBalance] when given.
+  /// The mainnet balance reply waits on [holdMainnetBalance] when given, the
+  /// first history request on [holdMainnetHistory] and the first raw
+  /// transaction request on [holdRaw].
   MockClient client({
     Completer<void>? holdMainnetBalance,
     List<Map<String, dynamic>> mainnetUtxos = const [],
     List<Map<String, dynamic>> mainnetHistory = const [],
     Completer<void>? holdMainnetHistory,
+    Completer<void>? holdRaw,
     List<Uri>? requests,
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
     var historyHeldOnce = false;
+    var rawHeldOnce = false;
     Map<String, dynamic> soq(double v) => {
           'soq': {
             'confirmed': (v * 100000000).round(),
@@ -183,6 +187,11 @@ void main() {
         return ok({'transactions': mainnetHistory});
       }
       if (p.startsWith('/api/v2/history/')) return ok({'transactions': []});
+      if (p.startsWith('/api/v2/tx/') && holdRaw != null && !rawHeldOnce) {
+        // Only the FIRST raw request waits, as the history request above.
+        rawHeldOnce = true;
+        await holdRaw.future;
+      }
       return http.Response('not found', 404);
     });
   }
@@ -426,6 +435,46 @@ void main() {
           reason: 'the held sync of the old generation did not block it');
       expect(rows(), hasLength(1),
           reason: 'the held sync wrote nothing when it was released');
+    });
+
+    test('4i. a refresh that joins a running sync lists a deposit that '
+        'sync read the history too early to see', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final early = 'cd' * 32;
+      final utxos = [_remoteUtxo('cd', 0, 3.0)];
+      final history = <Map<String, dynamic>>[
+        {'txid': early, 'height': 700, 'confirmed': true},
+      ];
+      final hold = Completer<void>();
+      final requests = <Uri>[];
+      await bootWith(client(
+          mainnetUtxos: utxos,
+          mainnetHistory: history,
+          holdRaw: hold,
+          requests: requests));
+      // The boot's own sync has read the history and is held at the raw
+      // request for the earlier transaction.
+      final n = container.read(walletProvider.notifier);
+
+      // The deposit arrives; the poll, a pull to refresh and the burst all
+      // find the boot's sync running.
+      utxos.add(deposit);
+      history.add({'txid': txid, 'height': 0, 'confirmed': false});
+      final joined = Future.wait(
+          [n.refreshBalance(), n.refreshBalance(), n.refreshBalance()]);
+      await _settle(8);
+      hold.complete();
+      await joined;
+
+      expect(rows(), hasLength(1),
+          reason: 'the refresh the spinner awaited ended without the deposit '
+              'its own balance already counts');
+      expect(container.read(walletProvider).recentTransactions
+          .where((t) => t.txid == early), hasLength(1));
+      expect(
+          requests.where((u) => u.path == '/api/v2/history/$mainnetAddress'),
+          hasLength(2),
+          reason: "the boot's pass and one pass for the three that joined");
     });
 
     test('4d. rows an earlier build saved twice load once', () async {
