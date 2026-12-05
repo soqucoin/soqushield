@@ -253,6 +253,7 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
     try {
       picked = await FilePicker.pickFiles(withData: true);
     } catch (e) {
+      await _clearPickerCopy();
       if (mounted) setState(() => _error = 'Unable to open the file picker');
       return;
     }
