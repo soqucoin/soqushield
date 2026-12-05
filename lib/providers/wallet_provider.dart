@@ -98,8 +98,9 @@ class WalletState {
 
   /// True when the launch found no wallet it could open on a device that
   /// may hold one: the mark says a wallet is here (or cannot be read) and
-  /// the store reads none, or the store read failed. Set only by the load;
-  /// cleared only by a load that opens the wallet, or by a wipe. While it
+  /// the store reads none, or the store read failed. Set only by the load.
+  /// Cleared by a load that opens a wallet, an open that succeeds, a create
+  /// or restore that succeeds, or a wipe; a failed open keeps it. While it
   /// is true nothing creates, restores or imports a wallet.
   final bool storeHeld;
 
@@ -784,6 +785,7 @@ class WalletNotifier extends Notifier<WalletState> {
         _walletMoving = false;
         state = WalletState(
             isLoading: false,
+            storeHeld: state.storeHeld,
             error: 'Could not open that wallet. Restart the app.');
         return false;
       }
