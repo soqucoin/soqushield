@@ -43,6 +43,13 @@ class WalletTransaction {
   });
 }
 
+/// What [WalletNotifier.createWallet] and [WalletNotifier.restoreFromMnemonic]
+/// report in [WalletState.error] on a device that already holds a wallet:
+/// nothing may store a phrase over the one the device has.
+const String kWalletAlreadyOnDevice =
+    'This device already holds a wallet. Unlock it, or wipe it from '
+    'Settings before you create or restore another.';
+
 /// Full wallet state — real keys, real balance, real address.
 class WalletState {
   /// SOQ confirmed balance from UTXO set
@@ -415,11 +422,36 @@ class WalletNotifier extends Notifier<WalletState> {
     }
   }
 
+  /// ⛔ The onboarding writes, [createWallet] and [restoreFromMnemonic],
+  /// store a phrase in the wallet slot that is open. On a device that holds
+  /// a wallet they would store it OVER the phrase of that wallet, the only
+  /// copy of its funds the device has. So they write nothing unless the
+  /// device holds none, neither in this notifier's state nor in storage,
+  /// and report [kWalletAlreadyOnDevice] instead. A second wallet goes
+  /// through [createAdditionalWallet] or [importAdditionalWallet], which
+  /// take a slot of their own.
+  Future<bool> _deviceHoldsWallet() async =>
+      state.hasWallet || await _storageService.hasWallet();
+
   /// Create a new wallet with a fresh mnemonic on the current network.
-  Future<void> createWallet(String accountName) async {
+  ///
+  /// For a device with no wallet: on one that holds a wallet nothing is
+  /// written and the state reports [kWalletAlreadyOnDevice].
+  Future<void> createWallet(String accountName) =>
+      // One at a time with every other wallet operation, and with a restore:
+      // two onboarding writes in flight at once could each find no wallet
+      // and then store over each other. The check runs inside the queue.
+      _walletOp(() => _createLocked(accountName));
+
+  Future<void> _createLocked(String accountName) async {
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
+      if (await _deviceHoldsWallet()) {
+        state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+        return;
+      }
+
       // Generate mnemonic
       final seed = _keyService.generateMnemonic();
 
@@ -728,10 +760,22 @@ class WalletNotifier extends Notifier<WalletState> {
       SecureStorageService()..setWallet(_storageService.walletId);
 
   /// Restore wallet from existing mnemonic on the current network.
-  Future<void> restoreFromMnemonic(String mnemonic) async {
+  ///
+  /// For a device with no wallet: on one that holds a wallet nothing is
+  /// written and the state reports [kWalletAlreadyOnDevice].
+  Future<void> restoreFromMnemonic(String mnemonic) =>
+      // Queued with every other wallet operation, as createWallet is.
+      _walletOp(() => _restoreLocked(mnemonic));
+
+  Future<void> _restoreLocked(String mnemonic) async {
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
+      if (await _deviceHoldsWallet()) {
+        state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+        return;
+      }
+
       final seed = SeedPhrase(
         words: mnemonic.split(' '),
         backupConfirmed: true, // User already has the phrase
@@ -749,24 +793,23 @@ class WalletNotifier extends Notifier<WalletState> {
       );
 
       // ⛔ Hold both polls and retire every refresh already in flight, BEFORE
-      // the clear. Cancelling a timer does not cancel a reply already
-      // awaited: a getUtxos answer fetched for the wallet being replaced
-      // would still pass its staleness check and write that wallet's coins
-      // straight back in after the clear. wipeWallet does this, and for the
-      // same reason.
+      // the clear, as wipeWallet does. Cancelling a timer does not cancel a
+      // reply already awaited, and a reply that passes its staleness check
+      // writes its coins straight back in after the clear. A restore runs
+      // only on a device with no wallet, so none is expected here; this keeps
+      // the clear below final whatever ran before it.
       _stopAutoRefresh();
       _refreshGeneration++;
 
-      // ⛔ The coins, and the history, of the wallet being REPLACED.
-      // Both caches are keyed by network and not by wallet, so without this
-      // the restored wallet opens holding a balance it does not own: the
-      // cached set survives into the next boot, and it is what coin selection
-      // spends from. wipeWallet has always done this; a restore replaces one
-      // wallet with another just as completely.
+      // ⛔ Any coins, and any history, left in the caches by an earlier
+      // wallet on this device. Both caches are keyed by network and not by
+      // wallet, so without this the restored wallet could open holding a
+      // balance it does not own: the cached set survives into the next boot,
+      // and it is what coin selection spends from. wipeWallet clears them
+      // too; this does not depend on it.
       //
-      // Every network, on both. The replaced wallet's rows on the network
-      // that is not open are still its rows, and switching the restored
-      // wallet over would read them into its Activity feed.
+      // Every network, on both. Rows on the network that is not open would be
+      // read into the restored wallet's Activity feed when it switches over.
       await _utxoService.clearAll();
       await TxHistoryService.clearAllNetworks();
 
@@ -803,11 +846,13 @@ class WalletNotifier extends Notifier<WalletState> {
         isLoading: false,
         error: 'Restore failed: $e',
       );
-      // The polls were stopped before the clear. Whichever wallet the device
-      // is left holding — the previous one when the failure came early, the
-      // restored one when it came after the store — must not be left with no
-      // refresh at all. _startAutoRefresh cancels first, so a failure that
-      // happened before the stop costs nothing here.
+      // The polls were stopped before the clear. A restore runs only on a
+      // device with no wallet, so the state holds none after a failure, and
+      // the timer re-armed here refreshes nothing until one is loaded (a tick
+      // runs only with a wallet). A failure after the store leaves the
+      // restored phrase stored, and the next launch loads it.
+      // _startAutoRefresh cancels first, so a failure that happened before
+      // the stop costs nothing here.
       if (state.isInitialized) _startAutoRefresh();
     }
   }
@@ -1000,22 +1045,73 @@ class WalletNotifier extends Notifier<WalletState> {
     });
   }
 
+  /// The fee rate, in SOQ/kB, the send screen last fetched through
+  /// [refreshFeeRate]: the rate every quote and the send itself are priced
+  /// at, so the figure shown and the fee paid come from one answer.
+  double? _feePerKb;
+
+  /// Ask the network for the fee rate the next send is priced at, and keep
+  /// it. On no answer the rate is the relay floor, the least a transaction
+  /// can pay, so a gateway outage never raises a fee. Returns the rate.
+  Future<double> refreshFeeRate() async {
+    double rate;
+    try {
+      rate = await _rpcService.estimateSmartFee(6);
+    } catch (e) {
+      debugPrint('FEE: estimateSmartFee failed, pricing at the floor: $e');
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    if (!rate.isFinite || rate <= 0) {
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    return _feePerKb = rate;
+  }
+
+  /// The fee a send of [amount] SOQ pays right now, from the coins this
+  /// wallet holds at the rate [refreshFeeRate] fetched: the figure the send
+  /// screen shows, and the bound [sendTransaction] holds the send to. Null
+  /// before a rate is fetched, or when the coins do not cover the send.
+  FeeQuote? quoteFee(double amount) {
+    final rate = _feePerKb;
+    if (rate == null) return null;
+    return _txBuilder.quoteSoqFee(
+      amountSat: (amount * 100000000).round(),
+      feePerKb: rate,
+    );
+  }
+
   /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
   ///
+  /// Sends [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
+  /// [feePerKb]: the figure and the rate the screen showed, taken before
+  /// the credential and handed through unchanged. A caller that shows no
+  /// figure is held to [TxBuilder.defaultMaxFeeSat].
+  ///
   /// Returns the transaction ID on success.
-  /// Throws [InsufficientFundsException] or [RpcException] on failure.
+  /// Throws [FeeAboveQuoteException], before anything is signed, when the
+  /// fee would exceed that bound; [InsufficientFundsException] or
+  /// [RpcException] on other failures.
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
   }) =>
       // One at a time with opening a wallet and switching the network: the
       // key derived below must belong to the wallet whose coins are spent,
       // and must not land in the cache after a switch has cleared it.
-      _walletOp(() => _sendLocked(toAddress: toAddress, amount: amount));
+      _walletOp(() => _sendLocked(
+            toAddress: toAddress,
+            amount: amount,
+            feePerKb: feePerKb,
+            maxFeeSat: maxFeeSat,
+          ));
 
   Future<String> _sendLocked({
     required String toAddress,
     required double amount,
+    required double? feePerKb,
+    required int? maxFeeSat,
   }) async {
     if (!state.hasWallet) throw Exception('No wallet');
     // The send screen refuses before the credential on no chain tip; this is
@@ -1061,6 +1157,13 @@ class WalletNotifier extends Notifier<WalletState> {
         secretKey: secretKey,
         publicKey: publicKey,
         myAddress: state.address,
+        // ⛔ The approval, unchanged: the rate the screen priced at, so the
+        // gateway is not asked again, and the figure it showed, which the
+        // fee may not exceed. Nothing here recomputes it: a coin pruned by
+        // the sync above, or a rate that landed since, can only make the
+        // builder refuse and the screen quote again.
+        feePerKb: feePerKb,
+        maxFeeSat: maxFeeSat,
         assetType: AssetType.soq,
         confidential: false,
       );
@@ -1075,15 +1178,19 @@ class WalletNotifier extends Notifier<WalletState> {
         confirmations: 0,
       );
 
-      // Optimistic balance: immediately deduct the sent amount + fee
-      // so the user sees the balance change before on-chain confirmation.
-      // Dilithium TXs are ~4kB, so fee ≈ 0.005 SOQ at minrelaytxfee
-      final estFee = 0.005;
-      final optimisticBalance = state.balance - amount - estFee;
+      // Optimistic balance: take off the amount and the fee the send was
+      // bound to, so the balance changes before on-chain confirmation. The
+      // builder refused any send that would pay more. With the screen's
+      // figure, the send pays less only when the coins changed since the
+      // quote. With no figure, the builder's default bound is taken off,
+      // and the send can pay less with no coin changed. The next refresh
+      // replaces both figures with the chain's.
+      final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
+      final optimisticBalance = state.balance - amount - feeSoq;
       final updatedHistory = [sentTx, ...state.recentTransactions];
       state = state.copyWith(
         balance: optimisticBalance > 0 ? optimisticBalance : 0,
-        pendingBalance: -(amount + estFee),
+        pendingBalance: -(amount + feeSoq),
         isLoading: false,
         recentTransactions: updatedHistory,
       );

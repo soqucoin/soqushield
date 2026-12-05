@@ -86,10 +86,18 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   }
 
   void _back() {
-    // During onboarding (backup not yet confirmed), back = abort to welcome.
-    // If already confirmed (viewing from settings), back = return to app.
-    final wallet = ref.read(walletProvider);
-    context.go(wallet.backupConfirmed ? '/' : '/welcome');
+    // ⛔ Never the welcome screen. The wallet whose phrase this is already
+    // exists on the device, and the welcome screen offers to create or
+    // restore one. Back returns to where the phrase was opened from
+    // (Settings and the home push it). The create screen opens it with go,
+    // so nothing is under it: Back then goes to the risk disclosure, as
+    // Continue does, and from there to the wallet, where the home keeps
+    // asking for the backup until it is confirmed.
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/risk-disclosure');
+    }
   }
 
   @override
