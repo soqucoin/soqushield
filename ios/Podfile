@@ -4,6 +4,12 @@ platform :ios, '15.0'
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
+# file_picker: the app picks documents only. Without these the plugin compiles
+# its Photos and MediaPlayer pickers, which need usage keys the app does not
+# declare.
+Pod::PICKER_MEDIA = false
+Pod::PICKER_AUDIO = false
+
 project 'Runner', {
   'Debug' => :debug,
   'Profile' => :release,
