@@ -41,6 +41,23 @@ class _StoredAccount extends FakeAuthService {
   }
 }
 
+/// An account record that cannot be read, or cannot be written.
+class _FailingAccount extends _StoredAccount {
+  _FailingAccount({required this.readFails});
+  final bool readFails;
+  @override
+  Future<bool> hasAccount() async {
+    if (readFails) throw StateError('keystore read failed');
+    return super.hasAccount();
+  }
+
+  @override
+  Future<void> createAccount(String name) async {
+    created++;
+    throw StateError('keystore write failed');
+  }
+}
+
 /// The restore screen on a device with no wallet, the words pasted, and the
 /// keystore write of the phrase held open once Restore is tapped.
 Future<({ProviderContainer container, Completer<void> write})>
@@ -164,4 +181,28 @@ void main() {
           afterIdle: AuthStatus.locked
         ));
   });
+
+  for (final readFails in [true, false]) {
+    final what = readFails ? 'cannot be read' : 'cannot be written';
+    testWidgets('a restore whose account record $what still sets the status, '
+        'and with its screen gone the wallet locks when idle', (t) async {
+      final run = await _restoreInFlight(t, _FailingAccount(readFails: readFails));
+
+      router.go('/welcome');
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      expect(find.byType(SeedRestoreScreen), findsNothing);
+
+      await _finish(t, run.write);
+      final loaded = run.container.read(walletProvider).hasWallet;
+      final status = run.container.read(authProvider).value;
+      await t.pump(const Duration(minutes: 6));
+      final afterIdle = run.container.read(authProvider).value;
+      await _drop(t);
+
+      expect(loaded, isTrue, reason: 'control: the wallet is loaded');
+      expect((status: status, afterIdle: afterIdle),
+          (status: AuthStatus.authenticated, afterIdle: AuthStatus.locked));
+    });
+  }
 }
