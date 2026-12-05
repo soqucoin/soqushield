@@ -232,16 +232,17 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
 
   /// SB-5: gate the reveal behind a fresh device-credential check.
   ///
-  /// ⛔ The one reveal without the credential is the onboarding display: a
-  /// wallet created in this session, whose phrase is still in memory and
-  /// not yet confirmed, shown to the person who is creating it. Every other
-  /// reveal is of the STORED phrase and is a seed export: a wallet backed
-  /// up long ago, one whose backup was never confirmed, one still loading
-  /// when the screen opened, or one the platform routed here while locked.
-  /// Each demands the device credential every time, so that anyone holding
-  /// an unlocked phone cannot lift the recovery phrase. `backupConfirmed`
-  /// alone used to decide this, and it is false for a stored wallet whose
-  /// backup was never confirmed and for every wallet still loading.
+  /// ⛔ The one reveal without the credential is on the display that
+  /// follows the wallet's creation: this screen took the new phrase from
+  /// [WalletNotifier.takeCreatedPhrase], which hands it out once. Leaving
+  /// that display ends it, and a lock before or during it ends it too.
+  /// Every other reveal is of the STORED phrase and is a seed export: a
+  /// wallet backed up long ago, one whose backup was never confirmed (one
+  /// created earlier on this run of the app included), one still loading
+  /// when the screen opened, or one the platform routed here. Each demands
+  /// the device credential every time, so that anyone holding an unlocked
+  /// phone cannot lift the recovery phrase. On web there is no device
+  /// credential to ask for, and the reveal does not ask.
   Future<void> _onRevealTapped() async {
     if (!_createdDisplay && !kIsWeb) {
       final service = ref.read(authServiceProvider);
