@@ -56,6 +56,7 @@ dependencies:
   pointycastle: ^3.9.1         # HKDF-SHA256, PBKDF2 (cryptographic primitives)
   hashlib: ^1.19.2             # BLAKE2b-160 public key hashing
   convert: ^3.1.1              # Hex encoding utilities
+  file_picker: ^11.0.3
 
 dev_dependencies:
   flutter_test:

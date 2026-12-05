@@ -129,19 +129,42 @@ class _SoquShieldAppState extends ConsumerState<SoquShieldApp>
     WidgetsBinding.instance.addObserver(this);
     // A lock is a state; the lock screen is routed here, so a lock from the
     // background rule or the inactivity timeout reaches the user wherever
-    // the app is. Only a lock of an unlocked wallet navigates: at launch the
-    // splash routes the first state itself.
+    // the app is. This listener navigates only on a lock of an unlocked
+    // wallet: at launch the splash routes the first state itself. The router
+    // also re-reads the status it reads from here on each change
+    // (`refreshListenable` in router.dart); `routeAuth` says what that
+    // re-read redirects.
     ref.listenManual<AsyncValue<AuthStatus>>(authProvider, (previous, next) {
+      // The router guards every route by this: a locked wallet opens nothing
+      // but the lock screen, whatever route the platform names. An auth
+      // check that failed is a locked wallet, as the splash treats it.
+      routeAuth.value = next.hasError ? AuthStatus.locked : next.asData?.value;
       if (next.asData?.value == AuthStatus.locked &&
           previous?.asData?.value == AuthStatus.authenticated) {
         router.go('/lock');
       }
+    }, fireImmediately: true);
+    // An auth check that has not answered within [authGrace] of the app's
+    // start is a locked wallet to the router, so a route the platform pushes
+    // afterwards lands on the lock screen, not on the screen it names. The
+    // grace ends before the splash's own fallback to the lock screen, which
+    // comes about 5.5 s after the splash starts.
+    _authGrace = Timer(authGrace, () {
+      if (routeAuth.value == null) routeAuth.value = AuthStatus.locked;
     });
   }
+
+  /// How long the router waits for the auth check before it treats the
+  /// wallet as locked, counted from the app's start. It ends before the
+  /// splash's own fallback (2.5 s to its routing, then 3 s more).
+  static const authGrace = Duration(seconds: 3);
+  Timer? _authGrace;
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _authGrace?.cancel();
+    routeAuth.value = null;
     super.dispose();
   }
 

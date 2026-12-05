@@ -217,13 +217,15 @@ void main() {
         isEmpty);
   });
 
-  test('2b. a restore retires the refresh in flight; the replaced wallet\'s '
-      'coins do not come back', () async {
+  test('2b. a wipe and a restore retire the refresh in flight; the replaced '
+      'wallet\'s coins do not come back', () async {
     // ⛔ Stopping the timers does not cancel a reply already awaited. The
-    // balance for wallet A is held across the restore; when it lands, the
-    // rest of that refresh runs — getUtxos for A's address, then a write of
-    // A's outputs into the partition the restored wallet now reads. Restore
-    // did not advance the generation, so the staleness check let it through.
+    // balance for wallet A is held across the change of wallet; when it
+    // lands, the rest of that refresh runs — getUtxos for A's address, then
+    // a write of A's outputs into the partition the restored wallet now
+    // reads, unless the generation advanced. The change of wallet is a wipe
+    // and then a restore: a restore on a device that holds a wallet writes
+    // nothing (onboarding_overwrite_test.dart).
     final hold = Completer<void>();
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     await bootWith(client(
@@ -232,11 +234,12 @@ void main() {
     ));
 
     // A different wallet takes A's place while A's reply is still held.
+    await container.read(walletProvider.notifier).wipeWallet();
     await container.read(walletProvider.notifier).restoreFromMnemonic(
         'legal winner thank year wave sausage worth useful legal winner '
         'thank year wave sausage worth useful legal will');
     expect(secureStore['soq_utxo_set_mainnet'], anyOf(isNull, '[]'),
-        reason: 'the restore cleared the replaced wallet\'s coins');
+        reason: 'the wipe cleared the replaced wallet\'s coins');
 
     hold.complete();
     await _settle();
@@ -248,11 +251,13 @@ void main() {
         reason: 'nor may its 42 SOQ reach the restored wallet');
   });
 
-  test('2c. a restore clears the replaced wallet\'s history on EVERY network',
-      () async {
+  test('2c. a wipe and a restore clear the replaced wallet\'s history on '
+      'EVERY network', () async {
     // clear() removes only the partition that is open. The replaced wallet's
     // rows on the other network survived, and switching the restored wallet
-    // over read them into its Activity feed.
+    // over read them into its Activity feed. The change of wallet is a wipe
+    // and then a restore: a restore on a device that holds a wallet writes
+    // nothing (onboarding_overwrite_test.dart).
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     SharedPreferences.setMockInitialValues({
       'soqshield_tx_history_mainnet': jsonEncode([
@@ -264,6 +269,7 @@ void main() {
     });
     await bootWith(client());
 
+    await container.read(walletProvider.notifier).wipeWallet();
     await container.read(walletProvider.notifier).restoreFromMnemonic(
         'legal winner thank year wave sausage worth useful legal winner '
         'thank year wave sausage worth useful legal will');

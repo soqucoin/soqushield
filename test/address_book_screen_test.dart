@@ -53,8 +53,12 @@ class _SendingNotifier extends MockWalletNotifier {
   _SendingNotifier(super.state);
   final sent = <(String, double)>[];
   @override
-  Future<String> sendTransaction(
-      {required String toAddress, required double amount}) async {
+  Future<String> sendTransaction({
+    required String toAddress,
+    required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
+  }) async {
     sent.add((toAddress, amount));
     return 'ab' * 32;
   }
