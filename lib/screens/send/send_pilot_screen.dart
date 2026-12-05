@@ -39,12 +39,28 @@ class SendPilotScreen extends ConsumerStatefulWidget {
   ConsumerState<SendPilotScreen> createState() => _SendPilotScreenState();
 }
 
-/// The amount field's formatter: digits and one decimal separator, with a
-/// comma taken as the decimal point. Anything else typed or pasted is
-/// dropped, and a second separator is refused, so the field never holds a
-/// figure that reads as a different amount from the one written.
+/// The amount field's formatter: ASCII digits and one decimal separator,
+/// with a comma taken as the decimal point. Whitespace is dropped. An edit
+/// holding any other character (a letter, a separator or digit outside
+/// ASCII) is refused and the field keeps its text, so no character of the
+/// figure written is lost. A second separator is refused.
 class DecimalSeparatorFormatter extends TextInputFormatter {
   const DecimalSeparatorFormatter();
+
+  /// The characters [String.trim] removes.
+  static bool _isWhitespace(int c) =>
+      (c >= 0x09 && c <= 0x0D) ||
+      c == 0x20 ||
+      c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
 
   @override
   TextEditingValue formatEditUpdate(
@@ -67,6 +83,8 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
       } else if (c >= 0x30 && c <= 0x39) {
         buf.writeCharCode(c);
         n++;
+      } else if (!_isWhitespace(c)) {
+        return oldValue;
       }
     }
     kept[text.length] = n;

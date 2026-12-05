@@ -50,16 +50,43 @@ void main() {
   });
 
   test('a pasted figure keeps its digits and the caret at its end', () {
-    final out = f.formatEditUpdate(_v('', 0), _v('1a,2b5 SOQ', 10));
+    final out = f.formatEditUpdate(_v('', 0), _v('1 ,2\u00A05 ', 7));
     expect(out.text, '1.25');
     expect(out.selection.extentOffset, 4);
   });
 
   test('a selection follows the characters around it', () {
-    final out = f.formatEditUpdate(_v('', 0), _v('x12,5x', 1, 5));
+    final out = f.formatEditUpdate(_v('', 0), _v(' 12,5 ', 1, 5));
     expect(out.text, '12.5');
     expect(out.selection.baseOffset, 0);
     expect(out.selection.extentOffset, 4);
+  });
+
+  test('an edit holding anything but ASCII digits, separators and '
+      'whitespace is refused and the field keeps its text', () {
+    final old = _v('7', 1);
+    for (final pasted in [
+      '12\u066B5', // arabic decimal separator
+      '12\uFF0C5', // fullwidth comma
+      '12\uFF0E5', // fullwidth full stop
+      '\uFF11\uFF12.5', // fullwidth digits
+      '\u0661\u0662.5', // arabic-indic digits
+      '12\u200B5', // zero-width space
+      '12.5 SOQ',
+      '1a5',
+      '-5',
+    ]) {
+      expect(f.formatEditUpdate(old, _v(pasted, pasted.length)), old,
+          reason: pasted.codeUnits.map((c) => c.toRadixString(16)).join(' '));
+    }
+  });
+
+  test('whitespace is dropped', () {
+    for (final space in [' ', '\u00A0', '\u202F', '\t']) {
+      final out = f.formatEditUpdate(_v('', 0), _v('1${space}250,5', 7));
+      expect(out.text, '1250.5');
+      expect(out.selection.extentOffset, 6);
+    }
   });
 
   testWidgets('the readout shows the amount with a point, as the send reads '
