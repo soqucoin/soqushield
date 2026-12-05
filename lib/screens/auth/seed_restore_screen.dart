@@ -256,7 +256,8 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
       setState(() => _error = 'Unable to open the file picker');
       return;
     }
-    final bytes = picked?.files.single.bytes;
+    final files = picked?.files ?? const <PlatformFile>[];
+    final bytes = files.isEmpty ? null : files.first.bytes;
     if (bytes == null) return; // nothing picked
     await _fillFromBackup(bytes);
   }
