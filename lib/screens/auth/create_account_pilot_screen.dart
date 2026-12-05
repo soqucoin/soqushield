@@ -97,7 +97,8 @@ class _CreateAccountPilotScreenState
       // Generate PQ wallet with ML-DSA-44 keys
       await ref.read(walletProvider.notifier).createWallet(name);
       // createWallet reports a refusal or a failure in the wallet state, not
-      // by throwing. Nothing was stored, so the screen does not go on.
+      // by throwing. The wallet state then carries an error, and the screen
+      // does not go on.
       final notStored = ref.read(walletProvider).error;
       if (notStored != null) {
         if (mounted) {

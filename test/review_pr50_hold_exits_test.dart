@@ -139,7 +139,7 @@ void main() {
             'with no wallet anywhere');
   });
 
-  test('an error set while holding replaces the hold error', () async {
+  test('an error set while holding leaves the hold on', () async {
     SharedPreferences.setMockInitialValues({WalletPresence.key: true});
     final c = await _launch();
     addTearDown(c.dispose);
@@ -149,8 +149,7 @@ void main() {
         .read(walletProvider.notifier)
         .importAdditionalWallet(name: 'x', mnemonic: 'not a phrase');
     expect(c.read(walletProvider).storeHeld, isTrue,
-        reason: 'the home screen checks this exact string and goes to '
-            '/welcome on any other');
+        reason: 'an error set while holding ended the hold');
   });
 
   tearDown(() {
