@@ -1351,8 +1351,9 @@ class WalletNotifier extends Notifier<WalletState> {
     if (pending == null || stale()) return;
     final record = pending;
     if (!record.found) {
+      final String raw;
       try {
-        await _balanceService.getRawTransaction(record.txid);
+        raw = await _balanceService.getRawTransaction(record.txid);
       } catch (_) {
         // Not there, or no answer: the record stays, unless another
         // transaction has spent one of its coins too deep to be undone.
@@ -1364,6 +1365,8 @@ class WalletNotifier extends Notifier<WalletState> {
         return;
       }
       if (stale()) return;
+      // Bytes that are not this transaction say nothing of it.
+      if (_parseAs(raw, record.txid) == null) return;
       await _utxoService.markPendingFound(record.txid, scope);
       if (stale()) return;
     }
@@ -1396,11 +1399,28 @@ class WalletNotifier extends Notifier<WalletState> {
   /// wait for the next.
   static const _ruledOutFetches = 10;
 
+  /// Where [_ruledOut]'s fetches resume for the record it last scanned, so
+  /// entries the indexer cannot serve do not hold back the ones after them.
+  ({String txid, int next})? _ruledOutScan;
+
+  /// [raw] parsed, when its bytes are the transaction [txid]; else null.
+  static ParsedTx? _parseAs(String raw, String txid) {
+    try {
+      final tx = TxParser.parse(raw);
+      return tx.txid == txid ? tx : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Whether [record] can no longer confirm: a coin it spends is gone from
   /// the indexer's unspent list [unspent], and another transaction in the
   /// address history spends that coin at [ruledOutDepth] confirmations or
-  /// more. A record whose bytes do not parse, or a history that cannot be
-  /// read, is never ruled out.
+  /// more. A history entry counts only when its bytes hash to its id. A
+  /// record whose bytes do not parse, or a history that cannot be read, is
+  /// never ruled out. Entries already parsed are all checked; up to
+  /// [_ruledOutFetches] others are fetched, from where the last refresh
+  /// left off.
   Future<bool> _ruledOut(
       PendingBroadcast record, int tip, List<Utxo> unspent) async {
     final ParsedTx tx;
@@ -1438,23 +1458,37 @@ class WalletNotifier extends Notifier<WalletState> {
         .toList()
       ..sort((a, b) => a.height.compareTo(b.height));
 
-    var fetches = 0;
+    bool spendsGone(ParsedTx other) =>
+        other.inputs.any((i) => gone.contains('${i.prevTxid}:${i.prevVout}'));
+
+    final unread = <TxHistoryEntry>[];
     for (final entry in candidates) {
-      var other = _parsedTxCache[entry.txid];
+      final other = _parsedTxCache[entry.txid];
       if (other == null) {
-        if (fetches++ >= _ruledOutFetches) return false;
-        try {
-          other = _parsedTxCache[entry.txid] = TxParser.parse(
-              await _balanceService.getRawTransaction(entry.txid));
-        } catch (_) {
-          continue;
-        }
-      }
-      if (other.inputs
-          .any((i) => gone.contains('${i.prevTxid}:${i.prevVout}'))) {
+        unread.add(entry);
+      } else if (other.txid == entry.txid && spendsGone(other)) {
         return true;
       }
     }
+    if (unread.isEmpty) return false;
+
+    final scan = _ruledOutScan;
+    var next = scan != null && scan.txid == record.txid ? scan.next : 0;
+    for (var n = 0; n < _ruledOutFetches && n < unread.length; n++) {
+      final entry = unread[next % unread.length];
+      next++;
+      final String raw;
+      try {
+        raw = await _balanceService.getRawTransaction(entry.txid);
+      } catch (_) {
+        continue;
+      }
+      final other = _parseAs(raw, entry.txid);
+      if (other == null) continue;
+      _parsedTxCache[entry.txid] = other;
+      if (spendsGone(other)) return true;
+    }
+    _ruledOutScan = (txid: record.txid, next: next);
     return false;
   }
 

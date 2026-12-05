@@ -526,13 +526,15 @@ class TxBuilder {
   }
 
   /// Whether the node can hand back the transaction [txid]: true when it
-  /// does (its mempool, or a block with a transaction index), false when it
-  /// answers that it has no such transaction (-5), null on any other answer
-  /// or none.
+  /// returns bytes that hash to [txid] (its mempool, or a block with a
+  /// transaction index), false when it answers that it has no such
+  /// transaction (-5), null on any other answer or none.
   Future<bool?> _knownToNode(String txid) async {
     try {
       final tx = await _rpc.getRawTransaction(txid);
-      return tx['txid'] == txid || tx['hex'] != null;
+      final bytes = tx['hex'];
+      if (bytes is! String) return null;
+      return TxParser.parse(bytes).txid == txid ? true : null;
     } on RpcException catch (e) {
       return e.code == -5 ? false : null;
     } catch (_) {

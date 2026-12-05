@@ -221,6 +221,32 @@ void main() {
     expect(secureStore[_journalKey], isNull);
   });
 
+  test('a record whose delete and tombstone both failed is not read back as '
+      'unanswered', () async {
+    final rpc = RpcService(
+        client: _Gateway(relayFirst: true, then: _Then.noAnswer).client,
+        network: SoqNetwork.mainnet);
+    final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
+    final record = PendingBroadcast(
+      hex: 'aa',
+      txid: 'b' * 64,
+      toAddress: _address,
+      amountSat: _koinu,
+      createdAt: DateTime(2026, 12, 3),
+    );
+    await utxos.setPendingBroadcast(record);
+    secureStorageDeleteFailures.add(_journalKey);
+    secureStorageWriteFailures.add(_journalKey);
+
+    await utxos.clearPendingBroadcast(record.txid, utxos.pendingScope);
+    secureStorageDeleteFailures.clear();
+    secureStorageWriteFailures.clear();
+
+    expect(await utxos.pendingBroadcast(), isNull);
+    expect(secureStore[_journalKey], isNull,
+        reason: 'the next read finishes the delete');
+  });
+
   test('a settled record whose delete failed is a tombstone, never an '
       'unanswered broadcast', () async {
     final rpc = RpcService(

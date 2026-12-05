@@ -323,10 +323,11 @@ void main() {
       'leaves the stagenet record and the stagenet history alone', () async {
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     final gw = _Gateway(mainnetAddress);
-    final mainTxid = 'c' * 64;
-    gw.byTxid[mainTxid] = 'aa';
+    final mainTx = _spending('c' * 64, 0, 80 * _koinu);
+    final mainTxid = mainTx.txid;
+    gw.byTxid[mainTxid] = mainTx.hex;
     secureStore[_mainnetKey] = jsonEncode({
-      'hex': 'aa',
+      'hex': mainTx.hex,
       'txid': mainTxid,
       'toAddress': mainnetAddress,
       'amountSat': 8000000000,
@@ -374,11 +375,12 @@ void main() {
     final gw = _Gateway(mainnetAddress);
     // An earlier send whose reply was lost, on the network: the node knows
     // its bytes, and the indexer serves it once the held lookup is let go.
-    final oldTxid = 'c' * 64;
-    gw.relayedHex.add('aa');
-    gw.byTxid[oldTxid] = 'aa';
+    final oldTx = _spending('c' * 64, 0, 80 * _koinu);
+    final oldTxid = oldTx.txid;
+    gw.relayedHex.add(oldTx.hex);
+    gw.byTxid[oldTxid] = oldTx.hex;
     secureStore[_mainnetKey] = jsonEncode({
-      'hex': 'aa',
+      'hex': oldTx.hex,
       'txid': oldTxid,
       'toAddress': mainnetAddress,
       'amountSat': 8000000000,
@@ -458,11 +460,104 @@ void main() {
           reason: 'its transaction can no longer confirm');
     });
 
+    test('stays when the history id serves bytes of another transaction',
+        () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      gw = _Gateway(mainnetAddress)..tip = 1000;
+      final coin = gw.coins.keys.first;
+      gw.spent.add(coin);
+      record = _spending(coin.split(':').first, 0, 50 * _koinu);
+      // A deep history entry whose bytes are the record's own transaction.
+      final id = 'e' * 64;
+      gw.byTxid[id] = record.hex;
+      gw.history.add({'txid': id, 'height': 1, 'confirmed': true});
+      secureStore[_mainnetKey] = jsonEncode({
+        'hex': record.hex,
+        'txid': record.txid,
+        'toAddress': recipient,
+        'amountSat': 50 * _koinu,
+        'createdAt': '2026-12-03T10:00:00.000Z',
+        'settled': false,
+      });
+      await bootWith(gw.client);
+      await _settle();
+
+      expect(stored(_mainnetKey)?['txid'], record.txid);
+    });
+
+    test('goes past ten entries the indexer cannot serve, on a later refresh',
+        () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      gw = _Gateway(mainnetAddress)..tip = 1000;
+      final coin = gw.coins.keys.first;
+      final coinTxid = coin.split(':').first;
+      gw.spent.add(coin);
+      record = _spending(coinTxid, 0, 50 * _koinu);
+      for (var i = 0; i < 10; i++) {
+        gw.history.add({
+          'txid': (i + 1).toRadixString(16).padLeft(64, 'f'),
+          'height': 600 + i,
+          'confirmed': true,
+        });
+      }
+      final other = _spending(coinTxid, 0, 99 * _koinu);
+      gw.byTxid[other.txid] = other.hex;
+      gw.history.add({'txid': other.txid, 'height': 700, 'confirmed': true});
+      // Already listed in Activity, so the history sync does not fetch it.
+      SharedPreferences.setMockInitialValues({
+        'soqshield_tx_history_mainnet': jsonEncode([
+          {
+            'txid': other.txid,
+            'type': 1,
+            'amount': 99.0,
+            'timestamp': 0,
+            'confirmations': 301,
+          }
+        ]),
+      });
+      secureStore[_mainnetKey] = jsonEncode({
+        'hex': record.hex,
+        'txid': record.txid,
+        'toAddress': recipient,
+        'amountSat': 50 * _koinu,
+        'createdAt': '2026-12-03T10:00:00.000Z',
+        'settled': false,
+      });
+      await bootWith(gw.client);
+      await _settle();
+      await container.read(walletProvider.notifier).refreshBalance();
+      await _settle();
+
+      expect(secureStore[_mainnetKey], isNull);
+    });
+
     test('stays while that transaction is less than 288 blocks deep',
         () async {
       await bootWithConflict(287);
       expect(stored(_mainnetKey)?['txid'], record.txid);
     });
+  });
+
+  test('bytes the indexer serves under the record\'s txid that are another '
+      'transaction leave the record unfound', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final gw = _Gateway(mainnetAddress);
+    final record = _spending('c' * 64, 0, 80 * _koinu);
+    gw.byTxid[record.txid] = _spending('d' * 64, 0, 80 * _koinu).hex;
+    secureStore[_mainnetKey] = jsonEncode({
+      'hex': record.hex,
+      'txid': record.txid,
+      'toAddress': recipient,
+      'amountSat': 80 * _koinu,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+
+    await bootWith(gw.client);
+    await _settle();
+
+    expect(stored(_mainnetKey)?['txid'], record.txid);
+    expect(stored(_mainnetKey)?['found'], isNot(true));
   });
 
   test('a record whose transaction is at the indexer, unconfirmed, stays',

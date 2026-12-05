@@ -289,16 +289,18 @@ void main() {
     // transaction at the indexer, marks the record found, and lists the send
     // once. The record stays for a retry, which returns this txid.
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
-    final txid = 'c' * 64;
+    final parents = TestParents();
+    final txid = parents.pay(80 * 100000000, '5120${'cc' * 32}');
+    final raw = parents.answer([txid])['result'] as String;
     secureStore['soq_pending_broadcast_mainnet'] = jsonEncode({
-      'hex': 'aa',
+      'hex': raw,
       'txid': txid,
       'toAddress': mainnetAddress,
       'amountSat': 8000000000,
       'createdAt': '2026-12-03T10:00:00.000Z',
       'settled': false,
     });
-    await bootWith(client(rawTxs: {txid: 'aa'}));
+    await bootWith(client(rawTxs: {txid: raw}));
     await _settle();
     await container.read(walletProvider.notifier).refreshBalance();
     await _settle();

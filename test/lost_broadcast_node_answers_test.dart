@@ -58,6 +58,12 @@ class _Gateway {
   /// result and no error.
   bool emptyReply = false;
 
+  /// When set, a broadcast of bytes the gateway has not relayed is refused
+  /// with this code, and a lookup of any transaction the node does not
+  /// serve is answered with [lookupResult].
+  int? refuseWith;
+  Map<String, dynamic>? lookupResult;
+
   http.Client get client => MockClient((req) async {
         if (req.method == 'GET') {
           if (!req.url.path.contains('/utxos/')) {
@@ -99,6 +105,7 @@ class _Gateway {
               if (_relayedHex.contains(raw)) {
                 return _refusal(-27, 'transaction already in mempool');
               }
+              if (refuseWith != null) return _refusal(refuseWith!, 'refused');
               final tx = TxParser.parse(raw);
               final spends = [
                 for (final i in tx.inputs) '${i.prevTxid}:${i.prevVout}'
@@ -128,6 +135,10 @@ class _Gateway {
                   json.encode({'result': 'f' * 64, 'error': null}), 200);
             case 'getrawtransaction':
               final answer = parents.answer(body['params'] as List);
+              if (answer['error'] != null && lookupResult != null) {
+                return http.Response(
+                    json.encode({'result': lookupResult, 'error': null}), 200);
+              }
               return http.Response(
                   json.encode(answer), answer['error'] == null ? 200 : 500);
             default:
@@ -232,6 +243,34 @@ void main() {
     expect(second, isA<BroadcastReplyLostException>());
     expect(secureStore[_journalKey], record);
   });
+
+  // The node refuses the earlier bytes; its lookup by id answers with
+  // something other than this transaction or its own -5.
+  for (final (name, code, lookup) in [
+    ('an empty answer', -22, <String, dynamic>{}),
+    ('another transaction', -25, <String, dynamic>{
+      'txid': 'ab' * 32,
+      'hex': '0200000001${'ab' * 32}00000000'
+          '00ffffffff0100e1f50500000000225120${'cc' * 32}00000000',
+    }),
+  ]) {
+    test('a lookup answered with $name neither settles the earlier send nor '
+        'drops its record', () async {
+      final wallet = _Wallet(_Gateway(relayFirst: false));
+      await wallet.send(wallet.recipient, 50);
+      final record = secureStore[_journalKey];
+      expect(record, isNotNull);
+
+      wallet.gateway
+        ..refuseWith = code
+        ..lookupResult = lookup;
+      final second = await wallet.send(wallet.recipient, 50);
+
+      expect(second, isA<BroadcastUnsettledException>());
+      expect(secureStore[_journalKey], record);
+      expect(wallet.gateway.relayed, isEmpty);
+    });
+  }
 
   test('a first broadcast the node answers with -27 is a send that went '
       'through, and the recipient is paid once', () async {

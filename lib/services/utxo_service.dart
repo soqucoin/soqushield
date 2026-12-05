@@ -133,6 +133,11 @@ class UtxoService {
 
   Future<void> _journalTail = Future.value();
 
+  /// Records (key and txid) the network answered for whose delete and
+  /// tombstone both failed: the next read finishes the clear and hands back
+  /// nothing, in place of an unanswered broadcast.
+  final Set<String> _clearsUnwritten = {};
+
   Future<T> _journal<T>(Future<T> Function() op) {
     final result = _journalTail.then((_) => op());
     _journalTail = result.then((_) {}, onError: (_) {});
@@ -177,9 +182,10 @@ class UtxoService {
           throw SendJournalException('the record of the last send could not '
               'be decoded: $e');
         }
-        if (stored.settled) {
-          // A tombstone: the network answered for it and the delete failed
-          // then. Try the delete again, and hand back nothing.
+        if (stored.settled ||
+            _clearsUnwritten.contains('${_pendingKeyOf(scope)} ${stored.txid}')) {
+          // A tombstone, or a clear that could not be written: the network
+          // answered for it. Try the delete again, and hand back nothing.
           await _clearLocked(stored.txid, scope);
           return null;
         }
@@ -225,17 +231,24 @@ class UtxoService {
       if (!held) return;
     }
     if (stored != null && stored.txid != txid) return;
+    final unwritten = '$key $txid';
     try {
       await _storage.delete(key: key);
+      _clearsUnwritten.remove(unwritten);
       return;
     } catch (e) {
       debugPrint('UtxoService: pending broadcast not deleted: $e');
     }
-    if (stored == null) return;
+    if (stored == null) {
+      _clearsUnwritten.add(unwritten);
+      return;
+    }
     try {
       await _storage.write(
           key: key, value: json.encode(stored.asSettled().toJson()));
+      _clearsUnwritten.remove(unwritten);
     } catch (e) {
+      _clearsUnwritten.add(unwritten);
       debugPrint('UtxoService: pending broadcast not marked settled: $e');
     }
   }
