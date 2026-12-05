@@ -33,11 +33,33 @@ void main() {
     expect(out.selection.extentOffset, 3);
   });
 
-  test('a second separator is refused and the field keeps its text', () {
-    final old = _v('12.5', 4);
-    expect(f.formatEditUpdate(old, _v('12.5.', 5)), old);
-    expect(f.formatEditUpdate(old, _v('12.5,', 5)), old);
-    expect(f.formatEditUpdate(old, _v('1,2.5', 2)), old);
+  test('a second separator is kept as written, with the caret after it', () {
+    for (final (old, typed, held) in [
+      (_v('12.5', 4), _v('12.5.', 5), '12.5.'),
+      (_v('12.5', 4), _v('12.5,', 5), '12.5,'),
+      (_v('12.5', 1), _v('1,2.5', 2), '1,2.5'),
+      (_v('', 0), _v('1,250.5', 7), '1,250.5'),
+    ]) {
+      final out = f.formatEditUpdate(old, typed);
+      expect(out.text, held);
+      expect(out.selection.extentOffset, typed.selection.extentOffset);
+    }
+  });
+
+  test('deleting one of two separators leaves the other as the point', () {
+    final out = f.formatEditUpdate(_v('1,250.5', 5), _v('1,2505', 5));
+    expect(out.text, '1.2505');
+  });
+
+  test('two separators refuse the send; one does not', () {
+    for (final held in ['1.250.5', '1,250.5', '1.250,5', '12.5,', '1..5']) {
+      expect(amountRefusal(held),
+          'Write the amount with one decimal separator and no grouping');
+      expect(parseAmount(held), isNull);
+    }
+    expect(amountRefusal('12.5'), isNull);
+    expect(parseAmount('12.5'), 12.5);
+    expect(parseAmount(''), isNull);
   });
 
   test('a character dropped before the caret leaves the caret before the '

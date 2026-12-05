@@ -72,11 +72,6 @@ Finder get _recipientField => find.byType(TextField).at(1);
 String _fieldText(WidgetTester tester) =>
     tester.widget<TextField>(_amountField).controller!.text;
 
-/// The amount the field holds, read with either separator; null when the
-/// field holds no number.
-double? _amount(WidgetTester tester) =>
-    double.tryParse(_fieldText(tester).replaceAll(',', '.'));
-
 /// One key at a time: each key lands after what the field kept of the last.
 Future<void> _type(WidgetTester tester, String keys) async {
   for (final key in keys.split('')) {
@@ -155,6 +150,18 @@ void main() {
       await _tearDownTree(tester);
     });
   }
+
+  testWidgets('a typed 1,250.5 is held as written and refused with a '
+      'message', (tester) async {
+    final sent = await _send(tester, typed: '1,250.5');
+    expect(sent, isEmpty);
+    expect(_held, '1.250.5');
+    expect(
+        find.text('Write the amount with one decimal separator and no '
+            'grouping'),
+        findsOneWidget);
+    await _tearDownTree(tester);
+  });
 
   testWidgets('control: a pasted 1 250,5 is sent as 1250.5', (tester) async {
     final sent = await _send(tester, pasted: '1 250,5');

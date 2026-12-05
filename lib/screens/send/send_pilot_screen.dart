@@ -43,7 +43,9 @@ class SendPilotScreen extends ConsumerStatefulWidget {
 /// with a comma taken as the decimal point. Whitespace is dropped. An edit
 /// holding any other character (a letter, a separator or digit outside
 /// ASCII) is refused and the field keeps its text, so no character of the
-/// figure written is lost. A second separator is refused.
+/// figure written is lost. A second separator is kept as written, so the
+/// field shows a figure with two separators, which [amountRefusal] refuses
+/// at the send.
 class DecimalSeparatorFormatter extends TextInputFormatter {
   const DecimalSeparatorFormatter();
 
@@ -77,8 +79,8 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
       kept[i] = n;
       final c = text.codeUnitAt(i);
       if (c == 0x2E || c == 0x2C) {
-        if (separators++ > 0) return oldValue;
-        buf.write('.');
+        separators++;
+        buf.writeCharCode(c);
         n++;
       } else if (c >= 0x30 && c <= 0x39) {
         buf.writeCharCode(c);
@@ -88,7 +90,8 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
       }
     }
     kept[text.length] = n;
-    final out = buf.toString();
+    var out = buf.toString();
+    if (separators == 1) out = out.replaceFirst(',', '.');
     if (out == text) return newValue;
     int at(int offset) => kept[offset.clamp(0, text.length)];
     return TextEditingValue(
@@ -101,6 +104,22 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
     );
   }
 }
+
+/// Why the amount field's [text] is not sent, or null when it is sent as
+/// written. Two separators are refused: in 1,250.5 or 1.250,5 one of them
+/// groups thousands, and reading either as the decimal point sends another
+/// amount.
+String? amountRefusal(String text) {
+  if (RegExp('[.,]').allMatches(text).length > 1) {
+    return 'Write the amount with one decimal separator and no grouping';
+  }
+  return null;
+}
+
+/// The amount the field's [text] is sent for; null when [amountRefusal]
+/// refuses it or it holds no number.
+double? parseAmount(String text) =>
+    amountRefusal(text) == null ? double.tryParse(text) : null;
 
 /// A SOQ figure in koinu, rounded to the nearest koinu as the transaction
 /// builder rounds the amount it is handed.
@@ -219,7 +238,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // SB-8: reject a second tap while a send is already in flight.
     if (_inFlight) return;
 
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final refusal = amountRefusal(_amountCtrl.text);
+    if (refusal != null) {
+      _showError(refusal);
+      return;
+    }
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final wallet = ref.read(walletProvider);
     final recipient = _recipientCtrl.text.trim();
 
@@ -390,7 +414,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final balance = wallet.balance;
 
     // ── the transaction, live, for the anatomy figure ──
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final fee = _estimatedFee;
     final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
@@ -866,7 +890,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final show = ref.watch(displayPrefsProvider.select((p) => p.showFiat));
     if (network != SoqNetwork.mainnet || !show) return const SizedBox.shrink();
 
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final currency = ref.watch(fiatCurrencyProvider);
     final price = ref.watch(livePriceProvider);
     final value = price?.valueOf(amount);
