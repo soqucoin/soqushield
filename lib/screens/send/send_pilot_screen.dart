@@ -38,6 +38,110 @@ class SendPilotScreen extends ConsumerStatefulWidget {
   ConsumerState<SendPilotScreen> createState() => _SendPilotScreenState();
 }
 
+/// The amount field's formatter. Whitespace is dropped; every other
+/// character is kept as written, so no key or pasted character is lost and
+/// the figure is never changed by the keys after it. A lone separator, point
+/// or comma, is written as the decimal point. A figure the send cannot read
+/// as one amount (a character other than an ASCII digit or separator, or two
+/// separators) stays in the field as written, and [amountRefusal] refuses it
+/// at the send.
+class DecimalSeparatorFormatter extends TextInputFormatter {
+  const DecimalSeparatorFormatter();
+
+  /// The characters [String.trim] removes.
+  static bool _isWhitespace(int c) =>
+      (c >= 0x09 && c <= 0x0D) ||
+      c == 0x20 ||
+      c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = newValue.text;
+    final buf = StringBuffer();
+    // Where each offset of the text as typed lands in the text as kept, so
+    // the selection follows the characters around it, whatever was dropped
+    // before it.
+    final kept = List<int>.filled(text.length + 1, 0);
+    var separators = 0;
+    var n = 0;
+    for (var i = 0; i < text.length; i++) {
+      kept[i] = n;
+      final c = text.codeUnitAt(i);
+      if (c == 0x2E || c == 0x2C) {
+        separators++;
+        buf.writeCharCode(c);
+        n++;
+      } else if (!_isWhitespace(c)) {
+        buf.writeCharCode(c);
+        n++;
+      }
+    }
+    kept[text.length] = n;
+    var out = buf.toString();
+    if (separators == 1) out = out.replaceFirst(',', '.');
+    if (out == text) return newValue;
+    int at(int offset) => kept[offset.clamp(0, text.length)];
+    return TextEditingValue(
+      text: out,
+      selection: TextSelection(
+        baseOffset: at(newValue.selection.baseOffset),
+        extentOffset: at(newValue.selection.extentOffset),
+      ),
+      composing: TextRange.empty,
+    );
+  }
+}
+
+/// Why the amount field's [text] is not sent, or null when the send takes it;
+/// the builder sends it rounded to the koinu. A character other than an ASCII
+/// digit or separator is refused: a
+/// separator or digit outside ASCII, a letter or a sign. Two separators are
+/// refused: in 1,250.5 or 1.250,5 one of them
+/// groups thousands, and reading either as the decimal point sends another
+/// amount. One separator after one to three digits not starting with 0, with
+/// exactly three digits after it, is refused too: 1,250 is 1.25 to a writer
+/// who uses a decimal comma and 1250 to one who groups thousands with it.
+String? amountRefusal(String text) {
+  if (RegExp('[^0-9.,]').hasMatch(text)) {
+    return 'Write the amount with the digits 0 to 9 and one point or comma';
+  }
+  if (RegExp('[.,]').allMatches(text).length > 1) {
+    return 'Write the amount with one decimal separator and no grouping';
+  }
+  final grouped =
+      RegExp(r'^([1-9][0-9]{0,2})[.,]([0-9]{3})$').firstMatch(text);
+  if (grouped != null) {
+    final whole = grouped[1]!;
+    final frac = grouped[2]!.replaceFirst(RegExp(r'0+$'), '');
+    // 999.999 has no trailing zero to drop; a fourth digit makes it a
+    // figure this rule passes.
+    final decimal = frac.isEmpty
+        ? whole
+        : frac.length == 3
+            ? '$whole.${frac}0'
+            : '$whole.$frac';
+    return 'Write the amount as $whole${grouped[2]} or as $decimal, '
+        'without grouping';
+  }
+  return null;
+}
+
+/// The amount the field's [text] is handed to the builder as, before the
+/// builder rounds it to the koinu; null when [amountRefusal] refuses it or it
+/// holds no number.
+double? parseAmount(String text) =>
+    amountRefusal(text) == null ? double.tryParse(text) : null;
+
 /// A SOQ figure in koinu, rounded to the nearest koinu as the transaction
 /// builder rounds the amount it is handed.
 int toKoinu(double soq) => (soq * 100000000).round();
@@ -181,7 +285,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // SB-8: reject a second tap while a send is already in flight.
     if (_inFlight) return;
 
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final refusal = amountRefusal(_amountCtrl.text);
+    if (refusal != null) {
+      _showError(refusal);
+      return;
+    }
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final wallet = ref.read(walletProvider);
     final recipient = _recipientCtrl.text.trim();
 
@@ -412,7 +521,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final balance = wallet.balance;
 
     // ── the transaction, live, for the anatomy figure ──
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final fee = _feeFor(amount);
     final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
@@ -511,7 +620,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             hint: 'Enter amount',
             suffix: ticker,
             keyboard: const TextInputType.numberWithOptions(decimal: true),
-            formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            // ⛔ The decimal keyboard's separator key is a comma in the
+            // regions that write decimals with one, and a pasted figure may
+            // carry either. A comma IS the decimal point here: dropping it,
+            // as the old digits-and-point filter did, turned "12,5" into 125
+            // and sent ten times the amount typed.
+            formatters: const [DecimalSeparatorFormatter()],
             onChanged: (value) {
               if (value.length > 1 &&
                   value.startsWith('0') &&
@@ -883,7 +997,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final show = ref.watch(displayPrefsProvider.select((p) => p.showFiat));
     if (network != SoqNetwork.mainnet || !show) return const SizedBox.shrink();
 
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final currency = ref.watch(fiatCurrencyProvider);
     final price = ref.watch(livePriceProvider);
     final value = price?.valueOf(amount);
