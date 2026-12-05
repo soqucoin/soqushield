@@ -133,6 +133,23 @@ void main() {
     });
   });
 
+  separators.forEach((name, sep) {
+    testWidgets('a typed 12${sep}5 ($name) is sent as 12.5 or not sent',
+        (tester) async {
+      final sent = await _send(tester, typed: '12${sep}5');
+      expect(sent, anyOf(isEmpty, [12.5]),
+          reason: 'the field held "$_held"');
+      await _tearDownTree(tester);
+    });
+  });
+
+  testWidgets('a typed １２.5 (fullwidth digits) is sent as 12.5 or not sent',
+      (tester) async {
+    final sent = await _send(tester, typed: '１２.5');
+    expect(sent, anyOf(isEmpty, [12.5]), reason: 'the field held "$_held"');
+    await _tearDownTree(tester);
+  });
+
   testWidgets('a pasted １２.5 (fullwidth digits) is sent as 12.5 or '
       'not sent', (tester) async {
     final sent = await _send(tester, pasted: '１２.5');

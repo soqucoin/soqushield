@@ -111,9 +111,8 @@ void main() {
     expect(out.selection.extentOffset, 4);
   });
 
-  test('an edit holding anything but ASCII digits, separators and '
-      'whitespace is refused and the field keeps its text', () {
-    final old = _v('7', 1);
+  test('a character other than an ASCII digit, separator or whitespace is '
+      'kept as written, and the send refuses the figure', () {
     for (final pasted in [
       '12\u066B5', // arabic decimal separator
       '12\uFF0C5', // fullwidth comma
@@ -121,13 +120,30 @@ void main() {
       '\uFF11\uFF12.5', // fullwidth digits
       '\u0661\u0662.5', // arabic-indic digits
       '12\u200B5', // zero-width space
-      '12.5 SOQ',
+      '12.5SOQ',
       '1a5',
       '-5',
+      '1e5',
     ]) {
-      expect(f.formatEditUpdate(old, _v(pasted, pasted.length)), old,
-          reason: pasted.codeUnits.map((c) => c.toRadixString(16)).join(' '));
+      final reason = pasted.codeUnits.map((c) => c.toRadixString(16)).join(' ');
+      final out = f.formatEditUpdate(_v('', 0), _v(pasted, pasted.length));
+      expect(out.text, pasted, reason: reason);
+      expect(amountRefusal(out.text),
+          'Write the amount with the digits 0 to 9 and one point or comma',
+          reason: reason);
+      expect(parseAmount(out.text), isNull, reason: reason);
     }
+  });
+
+  test('a character typed after a figure is kept, so the figure is not '
+      'changed by the keys after it', () {
+    var held = _v('12', 2);
+    for (final key in ['\u066B', '5']) {
+      held = f.formatEditUpdate(
+          held, _v(held.text + key, held.text.length + key.length));
+    }
+    expect(held.text, '12\u066B5');
+    expect(parseAmount(held.text), isNull);
   });
 
   test('whitespace is dropped', () {

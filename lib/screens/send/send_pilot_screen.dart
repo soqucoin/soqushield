@@ -39,12 +39,12 @@ class SendPilotScreen extends ConsumerStatefulWidget {
   ConsumerState<SendPilotScreen> createState() => _SendPilotScreenState();
 }
 
-/// The amount field's formatter: ASCII digits and one decimal separator,
-/// with a comma taken as the decimal point. Whitespace is dropped. An edit
-/// holding any other character (a letter, a separator or digit outside
-/// ASCII) is refused and the field keeps its text, so no character of the
-/// figure written is lost. A second separator is kept as written, so the
-/// field shows a figure with two separators, which [amountRefusal] refuses
+/// The amount field's formatter. Whitespace is dropped; every other
+/// character is kept as written, so no key or pasted character is lost and
+/// the figure is never changed by the keys after it. A lone separator, point
+/// or comma, is written as the decimal point. A figure the send cannot read
+/// as one amount (a character other than an ASCII digit or separator, or two
+/// separators) stays in the field as written, and [amountRefusal] refuses it
 /// at the send.
 class DecimalSeparatorFormatter extends TextInputFormatter {
   const DecimalSeparatorFormatter();
@@ -82,11 +82,9 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
         separators++;
         buf.writeCharCode(c);
         n++;
-      } else if (c >= 0x30 && c <= 0x39) {
+      } else if (!_isWhitespace(c)) {
         buf.writeCharCode(c);
         n++;
-      } else if (!_isWhitespace(c)) {
-        return oldValue;
       }
     }
     kept[text.length] = n;
@@ -106,12 +104,17 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
 }
 
 /// Why the amount field's [text] is not sent, or null when it is sent as
-/// written. Two separators are refused: in 1,250.5 or 1.250,5 one of them
+/// written. A character other than an ASCII digit or separator is refused: a
+/// separator or digit outside ASCII, a letter or a sign. Two separators are
+/// refused: in 1,250.5 or 1.250,5 one of them
 /// groups thousands, and reading either as the decimal point sends another
 /// amount. One separator after one to three digits not starting with 0, with
 /// exactly three digits after it, is refused too: 1,250 is 1.25 to a writer
 /// who uses a decimal comma and 1250 to one who groups thousands with it.
 String? amountRefusal(String text) {
+  if (RegExp('[^0-9.,]').hasMatch(text)) {
+    return 'Write the amount with the digits 0 to 9 and one point or comma';
+  }
   if (RegExp('[.,]').allMatches(text).length > 1) {
     return 'Write the amount with one decimal separator and no grouping';
   }
