@@ -1,0 +1,60 @@
+// The hold: a launch that cannot open the wallet on a device that may hold
+// one shows no onboarding, and nothing is written in its place.
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/services/wallet_presence.dart';
+
+import 'lite_test_support.dart';
+
+const _channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+
+Future<ProviderContainer> _launch() async {
+  final c = ProviderContainer();
+  c.read(walletProvider);
+  for (var i = 0; i < 400; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    if (!c.read(walletProvider).isLoading) break;
+  }
+  return c;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installSecureStorageMock();
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, null);
+  });
+
+  test('a launch whose store read fails holds, and an error set later does '
+      'not end the hold', () async {
+    SharedPreferences.setMockInitialValues({WalletPresence.key: true});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+      if (call.method == 'read' || call.method == 'readAll') {
+        throw PlatformException(code: 'test', message: 'store did not open');
+      }
+      return null;
+    });
+
+    final c = await _launch();
+    addTearDown(c.dispose);
+    expect(c.read(walletProvider).storeHeld, isTrue,
+        reason: 'a failed load sent the wallet-holder to onboarding');
+
+    await c
+        .read(walletProvider.notifier)
+        .importAdditionalWallet(name: 'x', mnemonic: 'not a phrase');
+    expect(c.read(walletProvider).storeHeld, isTrue);
+  });
+}

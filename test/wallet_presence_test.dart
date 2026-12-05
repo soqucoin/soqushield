@@ -36,7 +36,10 @@ void main() {
             .overrideWith(() => MockAuthNotifier(AuthStatus.authenticated)),
         authServiceProvider.overrideWithValue(FakeAuthService()),
         walletProvider.overrideWith(() => MockWalletNotifier(
-            const WalletState(isLoading: false, error: kWalletStoreUnreadable))),
+            const WalletState(
+                isLoading: false,
+                storeHeld: true,
+                error: kWalletStoreUnreadable))),
         networkStatsProvider.overrideWith((ref) => const AsyncData(
             NetworkStats(blocks: 1234, peers: 8, reachable: true))),
         chainWeatherProvider.overrideWith((ref) =>

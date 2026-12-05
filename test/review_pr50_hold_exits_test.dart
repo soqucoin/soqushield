@@ -50,7 +50,10 @@ void main() {
         authServiceProvider.overrideWithValue(FakeAuthService()),
         sessionProvider.overrideWith(MockSessionNotifier.new),
         walletProvider.overrideWith(() => MockWalletNotifier(
-            const WalletState(isLoading: false, error: kWalletStoreUnreadable))),
+            const WalletState(
+                isLoading: false,
+                storeHeld: true,
+                error: kWalletStoreUnreadable))),
         networkStatsProvider.overrideWith((ref) => const AsyncData(
             NetworkStats(blocks: 1234, peers: 8, reachable: true))),
         chainWeatherProvider.overrideWith((ref) =>
@@ -131,7 +134,7 @@ void main() {
     await c
         .read(walletProvider.notifier)
         .importAdditionalWallet(name: 'x', mnemonic: 'not a phrase');
-    expect(c.read(walletProvider).error, kWalletStoreUnreadable,
+    expect(c.read(walletProvider).storeHeld, isTrue,
         reason: 'the home screen checks this exact string and goes to '
             '/welcome on any other');
   });

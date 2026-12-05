@@ -91,6 +91,13 @@ class WalletState {
   /// Error message
   final String? error;
 
+  /// True when the launch found no wallet it could open on a device that
+  /// may hold one: the mark says a wallet is here (or cannot be read) and
+  /// the store reads none, or the store read failed. Set only by the load;
+  /// cleared only by a load that opens the wallet, or by a wipe. While it
+  /// is true nothing creates, restores or imports a wallet.
+  final bool storeHeld;
+
   /// Block height from node
   final int blockHeight;
 
@@ -108,6 +115,7 @@ class WalletState {
     this.isInitialized = false,
     this.isLoading = false,
     this.error,
+    this.storeHeld = false,
     this.blockHeight = 0,
     this.recentTransactions = const [],
   });
@@ -130,6 +138,7 @@ class WalletState {
     bool? isInitialized,
     bool? isLoading,
     String? error,
+    bool? storeHeld,
     int? blockHeight,
     bool clearSeedPhrase = false,
     bool clearError = false,
@@ -146,6 +155,7 @@ class WalletState {
       isInitialized: isInitialized ?? this.isInitialized,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
+      storeHeld: storeHeld ?? this.storeHeld,
       blockHeight: blockHeight ?? this.blockHeight,
       recentTransactions: recentTransactions ?? this.recentTransactions,
     );
@@ -333,6 +343,7 @@ class WalletNotifier extends Notifier<WalletState> {
               'cannot be read) and the store did not open');
           state = const WalletState(
             isLoading: false,
+            storeHeld: true,
             error: kWalletStoreUnreadable,
           );
           return;
@@ -437,8 +448,11 @@ class WalletNotifier extends Notifier<WalletState> {
       _startAutoRefresh();
     } catch (e) {
       debugPrint('Load wallet error: $e');
+      // A load that fails is not "no wallet" either: the device holds,
+      // as it does when the store reads none behind the mark.
       state = WalletState(
         isLoading: false,
+        storeHeld: true,
         error: 'Failed to load wallet: $e',
       );
     }

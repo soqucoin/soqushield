@@ -215,7 +215,7 @@ class _HomePilotScreenState extends ConsumerState<HomePilotScreen>
       // launch: nothing is offered in its place, least of all the welcome
       // screen, whose Create would store a phrase over it at the next
       // launch. The next launch opens the store again.
-      if (wallet.error == kWalletStoreUnreadable) return _storeUnreadable();
+      if (wallet.storeHeld) return _storeUnreadable();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) context.go('/welcome');
       });
