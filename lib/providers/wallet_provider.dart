@@ -1224,11 +1224,6 @@ class WalletNotifier extends Notifier<WalletState> {
     }
   }
 
-  /// Sync transaction history from ElectrumX into the Activity feed.
-  ///
-  /// Compares chain-reported txids against locally-tracked transactions
-  /// and discovers new incoming TXs (pool payouts, external deposits) that
-  /// weren't initiated from SoquShield.
   /// ⛔ One history sync at a time. The 30-second poll, the 5-second burst
   /// after a send and a pull to refresh all come through here, and the sync
   /// awaits the indexer for every unknown transaction. Two syncs in flight
@@ -1242,6 +1237,11 @@ class WalletNotifier extends Notifier<WalletState> {
   Future<void>? _historySync;
   int _historySyncGeneration = -1;
 
+  /// Sync transaction history from ElectrumX into the Activity feed.
+  ///
+  /// Compares chain-reported txids against locally-tracked transactions
+  /// and discovers new incoming TXs (pool payouts, external deposits) that
+  /// weren't initiated from SoquShield.
   Future<void> _syncTransactionHistory(
     int tipHeight,
     List<Utxo> currentUtxos,
