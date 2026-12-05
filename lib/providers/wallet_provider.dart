@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/pending_broadcast.dart';
 import '../models/wallet_keys.dart';
 import '../models/utxo.dart';
 import '../models/wallet_record.dart';
@@ -14,6 +15,7 @@ import '../services/utxo_service.dart';
 import '../services/tx_builder.dart';
 import '../services/tx_parser.dart';
 import '../services/tx_history_service.dart';
+import '../services/wallet_presence.dart';
 import 'auth_provider.dart';
 import 'session_provider.dart';
 
@@ -42,6 +44,39 @@ class WalletTransaction {
     this.confirmations = 0,
   });
 }
+
+/// What the hold shows, and what [WalletState.error] carries, when the
+/// launch could not open a wallet this device may hold
+/// ([WalletState.storeHeld]). A later launch may open the store; a store
+/// that never opens again ends only with a wipe, and a wipe keeps the
+/// wallet only for a user who has its recovery phrase.
+const String kWalletStoreUnreadable =
+    'The wallet on this device could not be opened. Close the app and open '
+    'it again. If it still does not open, use Settings > Wipe wallet. Then '
+    'restore the wallet from its recovery phrase. Without the recovery '
+    'phrase, a wipe loses the wallet.';
+
+/// What the hold shows, and what a refused create, restore or import
+/// carries, when the preferences that hold the mark cannot be read and the
+/// store reads no wallet: the device may never have held one, and the app
+/// cannot tell.
+const String kWalletSettingsUnreadable =
+    "This app's settings on this device could not be read. Close the app "
+    'and open it again. If that does not help, clear the app\'s storage in '
+    'the system settings. Without the recovery phrase, that loses any '
+    'wallet on this device.';
+
+/// What [WalletState.error] carries when the mark that a wallet is on this
+/// device could not be written: no phrase is stored behind a missing mark.
+const String kWalletNotMarked =
+    'This device could not record the wallet. Restart the app and try again.';
+
+/// What [WalletNotifier.createWallet] and [WalletNotifier.restoreFromMnemonic]
+/// report in [WalletState.error] on a device that already holds a wallet:
+/// nothing may store a phrase over the one the device has.
+const String kWalletAlreadyOnDevice =
+    'This device already holds a wallet. Unlock it, or wipe it from '
+    'Settings before you create or restore another.';
 
 /// Full wallet state — real keys, real balance, real address.
 class WalletState {
@@ -79,6 +114,14 @@ class WalletState {
   /// Error message
   final String? error;
 
+  /// True when the launch found no wallet it could open on a device that
+  /// may hold one: the mark says a wallet is here (or cannot be read) and
+  /// the store reads none, or the store read failed. Set only by the load.
+  /// Cleared by a load that opens a wallet, an open that succeeds, a create
+  /// or restore that succeeds, or a wipe; a failed open keeps it. While it
+  /// is true nothing creates, restores or imports a wallet.
+  final bool storeHeld;
+
   /// Block height from node
   final int blockHeight;
 
@@ -96,6 +139,7 @@ class WalletState {
     this.isInitialized = false,
     this.isLoading = false,
     this.error,
+    this.storeHeld = false,
     this.blockHeight = 0,
     this.recentTransactions = const [],
   });
@@ -118,6 +162,7 @@ class WalletState {
     bool? isInitialized,
     bool? isLoading,
     String? error,
+    bool? storeHeld,
     int? blockHeight,
     bool clearSeedPhrase = false,
     bool clearError = false,
@@ -134,6 +179,7 @@ class WalletState {
       isInitialized: isInitialized ?? this.isInitialized,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
+      storeHeld: storeHeld ?? this.storeHeld,
       blockHeight: blockHeight ?? this.blockHeight,
       recentTransactions: recentTransactions ?? this.recentTransactions,
     );
@@ -199,6 +245,10 @@ class WalletNotifier extends Notifier<WalletState> {
   Uint8List? _cachedPk;
   Uint8List? _cachedSk;
 
+  /// The phrase [createWallet] holds for the display that follows it, until
+  /// the phrase screen takes it ([takeCreatedPhrase]) or the app locks.
+  SeedPhrase? _createdDisplay;
+
   @override
   WalletState build() {
     _keyService = KeyService();
@@ -214,6 +264,12 @@ class WalletNotifier extends Notifier<WalletState> {
     ref.onDispose(() {
       _stopAutoRefresh();
       _refreshGeneration++;
+    });
+
+    // A lock ends the display that follows creation: the phrase screen
+    // opened after it reads the stored phrase behind the credential.
+    ref.listen(authProvider, (_, next) {
+      if (next.value == AuthStatus.locked) _createdDisplay = null;
     });
 
     // Check for existing wallet on startup
@@ -311,15 +367,41 @@ class WalletNotifier extends Notifier<WalletState> {
 
       final hasWallet = await _storageService.hasWallet();
       if (!hasWallet) {
+        // ⛔ "No wallet" from the store is not the last word: when the
+        // encrypted store does not open, the Android plugin answers from an
+        // empty plain file and throws nothing. The mark outside the store
+        // says whether a wallet is here; if so this launch holds, with no
+        // onboarding. A later launch may open the store again.
+        final marked = await WalletPresence.marked();
+        if (marked != false) {
+          debugPrint('BOOT[1/5] A wallet is on this device (or the mark '
+              'cannot be read) and the store did not open');
+          state = WalletState(
+            isLoading: false,
+            storeHeld: true,
+            error: marked == null
+                ? kWalletSettingsUnreadable
+                : kWalletStoreUnreadable,
+          );
+          return;
+        }
         debugPrint('BOOT[1/5] No wallet found — showing onboarding');
         state = const WalletState(isLoading: false);
         return;
       }
+      // A wallet found in the store carries the mark from here on, so an
+      // install from before the mark is covered at its next launch.
+      await WalletPresence.mark();
 
       // Read stored mnemonic and re-derive keys
       final mnemonic = await _storageService.readMnemonic();
       if (mnemonic == null) {
-        state = const WalletState(isLoading: false);
+        // The store showed a wallet a moment ago: hold, as above.
+        state = const WalletState(
+          isLoading: false,
+          storeHeld: true,
+          error: kWalletStoreUnreadable,
+        );
         return;
       }
 
@@ -408,18 +490,89 @@ class WalletNotifier extends Notifier<WalletState> {
       _startAutoRefresh();
     } catch (e) {
       debugPrint('Load wallet error: $e');
+      // A load that fails is not "no wallet" either: the device holds,
+      // as it does when the store reads none behind the mark.
       state = WalletState(
         isLoading: false,
+        storeHeld: true,
         error: 'Failed to load wallet: $e',
       );
     }
   }
 
+  /// ⛔ Whether this device may hold a wallet its store does not show now:
+  /// the launch holds, or the mark says a wallet is here (or cannot be read)
+  /// and the store reads none or cannot be read. On Android a phrase or a
+  /// wallet list written then goes to the plugin's older file, which the
+  /// next launch that opens the encrypted store copies over the wallet the
+  /// device holds. Create, restore and import write nothing then.
+  ///
+  /// The refusal's text, or null when nothing may be hidden. A mark that
+  /// cannot be read with a store that reads none gets
+  /// [kWalletSettingsUnreadable]; every other refusal [kWalletStoreUnreadable].
+  Future<String?> _hiddenWalletRefusal() async {
+    final marked = await WalletPresence.marked();
+    if (!state.storeHeld && marked == false) return null;
+    final bool storeReadsNone;
+    try {
+      storeReadsNone = !await _storageService.hasWallet();
+    } catch (_) {
+      return kWalletStoreUnreadable;
+    }
+    if (marked == null && storeReadsNone) return kWalletSettingsUnreadable;
+    if (state.storeHeld || storeReadsNone) return kWalletStoreUnreadable;
+    return null;
+  }
+
+  /// After a create or restore that failed: a mark written for a phrase
+  /// that never landed would hold this device at every launch, so it is
+  /// cleared when the store reads no wallet. A store that cannot be read
+  /// keeps the mark.
+  Future<void> _unmarkIfNoWallet() async {
+    try {
+      if (!await _storageService.hasWallet()) await WalletPresence.clear();
+    } catch (e) {
+      debugPrint('WalletPresence: mark kept, store unreadable: $e');
+    }
+  }
+
+  /// ⛔ The onboarding writes, [createWallet] and [restoreFromMnemonic],
+  /// store a phrase in the wallet slot that is open. On a device that holds
+  /// a wallet they would store it OVER the phrase of that wallet, the only
+  /// copy of its funds the device has. So they write nothing unless the
+  /// device holds none, neither in this notifier's state nor in storage,
+  /// and report [kWalletAlreadyOnDevice] instead. A second wallet goes
+  /// through [createAdditionalWallet] or [importAdditionalWallet], which
+  /// take a slot of their own.
+  Future<bool> _deviceHoldsWallet() async =>
+      state.hasWallet || await _storageService.hasWallet();
+
   /// Create a new wallet with a fresh mnemonic on the current network.
-  Future<void> createWallet(String accountName) async {
+  ///
+  /// For a device with no wallet: on one that may hold a wallet its store
+  /// does not show, nothing is written and the state reports the text of
+  /// [_hiddenWalletRefusal]; on one that holds a wallet, nothing is
+  /// written and the state reports [kWalletAlreadyOnDevice].
+  Future<void> createWallet(String accountName) =>
+      // One at a time with every other wallet operation, and with a restore:
+      // two onboarding writes in flight at once could each find no wallet
+      // and then store over each other. The check runs inside the queue.
+      _walletOp(() => _createLocked(accountName));
+
+  Future<void> _createLocked(String accountName) async {
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(isLoading: false, error: refusal);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
+      if (await _deviceHoldsWallet()) {
+        state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+        return;
+      }
+
       // Generate mnemonic
       final seed = _keyService.generateMnemonic();
 
@@ -429,6 +582,12 @@ class WalletNotifier extends Notifier<WalletState> {
         network: state.network,
       );
 
+      // The mark first: a phrase stored without it is a phrase the next
+      // store fallback would offer to replace.
+      if (!await WalletPresence.mark()) {
+        state = state.copyWith(isLoading: false, error: kWalletNotMarked);
+        return;
+      }
       // Store securely
       await _storageService.storeWallet(
         mnemonic: seed.mnemonic,
@@ -451,6 +610,7 @@ class WalletNotifier extends Notifier<WalletState> {
         isInitialized: true,
         isLoading: false,
       );
+      _createdDisplay = seed;
 
       // Fetch the balance and start polling, as restore does
       _refreshBalance();
@@ -460,6 +620,7 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('Wallet created successfully');
     } catch (e) {
       debugPrint('Create wallet error: $e');
+      await _unmarkIfNoWallet();
       state = state.copyWith(
         isLoading: false,
         error: 'Failed to create wallet: $e',
@@ -480,6 +641,11 @@ class WalletNotifier extends Notifier<WalletState> {
   /// from another, so losing one set of words loses one wallet and tells an
   /// attacker nothing about the rest.
   Future<WalletRecord?> createAdditionalWallet({required String name}) async {
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(error: refusal);
+      return null;
+    }
     try {
       final seed = _keyService.generateMnemonic();
       final keys = await _keyService.deriveFromMnemonic(
@@ -510,6 +676,11 @@ class WalletNotifier extends Notifier<WalletState> {
     required String name,
     required String mnemonic,
   }) async {
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(error: refusal);
+      return null;
+    }
     try {
       final words = mnemonic.trim().toLowerCase();
       if (!_keyService.validateMnemonic(words)) {
@@ -684,6 +855,7 @@ class WalletNotifier extends Notifier<WalletState> {
         _walletMoving = false;
         state = WalletState(
             isLoading: false,
+            storeHeld: state.storeHeld,
             error: 'Could not open that wallet. Restart the app.');
         return false;
       }
@@ -728,10 +900,30 @@ class WalletNotifier extends Notifier<WalletState> {
       SecureStorageService()..setWallet(_storageService.walletId);
 
   /// Restore wallet from existing mnemonic on the current network.
-  Future<void> restoreFromMnemonic(String mnemonic) async {
+  ///
+  /// For a device with no wallet: on one that may hold a wallet its store
+  /// does not show, nothing is written and the state reports the text of
+  /// [_hiddenWalletRefusal]; on one that holds a wallet, nothing is
+  /// written and the state reports [kWalletAlreadyOnDevice].
+  Future<void> restoreFromMnemonic(String mnemonic) =>
+      // Queued with every other wallet operation, as createWallet is.
+      _walletOp(() => _restoreLocked(mnemonic));
+
+  Future<void> _restoreLocked(String mnemonic) async {
+    // Before the caches of the wallet being replaced are cleared.
+    final refusal = await _hiddenWalletRefusal();
+    if (refusal != null) {
+      state = state.copyWith(isLoading: false, error: refusal);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
+      if (await _deviceHoldsWallet()) {
+        state = state.copyWith(isLoading: false, error: kWalletAlreadyOnDevice);
+        return;
+      }
+
       final seed = SeedPhrase(
         words: mnemonic.split(' '),
         backupConfirmed: true, // User already has the phrase
@@ -749,27 +941,31 @@ class WalletNotifier extends Notifier<WalletState> {
       );
 
       // ⛔ Hold both polls and retire every refresh already in flight, BEFORE
-      // the clear. Cancelling a timer does not cancel a reply already
-      // awaited: a getUtxos answer fetched for the wallet being replaced
-      // would still pass its staleness check and write that wallet's coins
-      // straight back in after the clear. wipeWallet does this, and for the
-      // same reason.
+      // the clear, as wipeWallet does. Cancelling a timer does not cancel a
+      // reply already awaited, and a reply that passes its staleness check
+      // writes its coins straight back in after the clear. A restore runs
+      // only on a device with no wallet, so none is expected here; this keeps
+      // the clear below final whatever ran before it.
       _stopAutoRefresh();
       _refreshGeneration++;
 
-      // ⛔ The coins, and the history, of the wallet being REPLACED.
-      // Both caches are keyed by network and not by wallet, so without this
-      // the restored wallet opens holding a balance it does not own: the
-      // cached set survives into the next boot, and it is what coin selection
-      // spends from. wipeWallet has always done this; a restore replaces one
-      // wallet with another just as completely.
+      // ⛔ Any coins, and any history, left in the caches by an earlier
+      // wallet on this device. Both caches are keyed by network and not by
+      // wallet, so without this the restored wallet could open holding a
+      // balance it does not own: the cached set survives into the next boot,
+      // and it is what coin selection spends from. wipeWallet clears them
+      // too; this does not depend on it.
       //
-      // Every network, on both. The replaced wallet's rows on the network
-      // that is not open are still its rows, and switching the restored
-      // wallet over would read them into its Activity feed.
+      // Every network, on both. Rows on the network that is not open would be
+      // read into the restored wallet's Activity feed when it switches over.
       await _utxoService.clearAll();
       await TxHistoryService.clearAllNetworks();
 
+      // The mark first, as createWallet does.
+      if (!await WalletPresence.mark()) {
+        state = state.copyWith(isLoading: false, error: kWalletNotMarked);
+        return;
+      }
       // Store
       await _storageService.storeWallet(
         mnemonic: mnemonic,
@@ -799,21 +995,44 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('Wallet restored successfully');
     } catch (e) {
       debugPrint('Restore error: $e');
+      await _unmarkIfNoWallet();
       state = state.copyWith(
         isLoading: false,
         error: 'Restore failed: $e',
       );
-      // The polls were stopped before the clear. Whichever wallet the device
-      // is left holding — the previous one when the failure came early, the
-      // restored one when it came after the store — must not be left with no
-      // refresh at all. _startAutoRefresh cancels first, so a failure that
-      // happened before the stop costs nothing here.
+      // The polls were stopped before the clear. A restore runs only on a
+      // device with no wallet, so the state holds none after a failure, and
+      // the timer re-armed here refreshes nothing until one is loaded (a tick
+      // runs only with a wallet). A failure after the store leaves the
+      // restored phrase stored, and the next launch loads it.
+      // _startAutoRefresh cancels first, so a failure that happened before
+      // the stop costs nothing here.
       if (state.isInitialized) _startAutoRefresh();
     }
   }
 
+  /// The new wallet's phrase for the display that follows its creation, or
+  /// null. It is handed out once: the first call after [createWallet] takes
+  /// it, and a lock in between revokes it. Null too once the phrase in
+  /// [state] is no longer that wallet's unconfirmed one.
+  SeedPhrase? takeCreatedPhrase() {
+    final seed = _createdDisplay;
+    _createdDisplay = null;
+    if (seed == null ||
+        !identical(seed, state.seedPhrase) ||
+        state.backupConfirmed) {
+      return null;
+    }
+    return seed;
+  }
+
   /// Mark seed phrase backup as confirmed.
+  ///
+  /// Not while the launch holds: the phrase screen then shows no words, and
+  /// on Android the flag would go to the plugin's older file, which the
+  /// next launch that opens the store copies over the held wallet's.
   Future<void> confirmBackup() async {
+    if (state.storeHeld) return;
     await _storageService.confirmBackup();
     state = state.copyWith(
       backupConfirmed: true,
@@ -887,6 +1106,9 @@ class WalletNotifier extends Notifier<WalletState> {
 
           // Sync transaction history from ElectrumX → Activity feed
           await _syncTransactionHistory(tip, electrumUtxos, generation);
+          if (stale()) return;
+
+          await _settlePendingWithIndexer(generation, tip, electrumUtxos);
           if (stale()) return;
 
           // ── F6 FIX: Auto-clear pending when confirmed balance already
@@ -1000,22 +1222,73 @@ class WalletNotifier extends Notifier<WalletState> {
     });
   }
 
+  /// The fee rate, in SOQ/kB, the send screen last fetched through
+  /// [refreshFeeRate]: the rate every quote and the send itself are priced
+  /// at, so the figure shown and the fee paid come from one answer.
+  double? _feePerKb;
+
+  /// Ask the network for the fee rate the next send is priced at, and keep
+  /// it. On no answer the rate is the relay floor, the least a transaction
+  /// can pay, so a gateway outage never raises a fee. Returns the rate.
+  Future<double> refreshFeeRate() async {
+    double rate;
+    try {
+      rate = await _rpcService.estimateSmartFee(6);
+    } catch (e) {
+      debugPrint('FEE: estimateSmartFee failed, pricing at the floor: $e');
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    if (!rate.isFinite || rate <= 0) {
+      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    }
+    return _feePerKb = rate;
+  }
+
+  /// The fee a send of [amount] SOQ pays right now, from the coins this
+  /// wallet holds at the rate [refreshFeeRate] fetched: the figure the send
+  /// screen shows, and the bound [sendTransaction] holds the send to. Null
+  /// before a rate is fetched, or when the coins do not cover the send.
+  FeeQuote? quoteFee(double amount) {
+    final rate = _feePerKb;
+    if (rate == null) return null;
+    return _txBuilder.quoteSoqFee(
+      amountSat: (amount * 100000000).round(),
+      feePerKb: rate,
+    );
+  }
+
   /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
   ///
+  /// Sends [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
+  /// [feePerKb]: the figure and the rate the screen showed, taken before
+  /// the credential and handed through unchanged. A caller that shows no
+  /// figure is held to [TxBuilder.defaultMaxFeeSat].
+  ///
   /// Returns the transaction ID on success.
-  /// Throws [InsufficientFundsException] or [RpcException] on failure.
+  /// Throws [FeeAboveQuoteException], before anything is signed, when the
+  /// fee would exceed that bound; [InsufficientFundsException] or
+  /// [RpcException] on other failures.
   Future<String> sendTransaction({
     required String toAddress,
     required double amount,
+    double? feePerKb,
+    int? maxFeeSat,
   }) =>
       // One at a time with opening a wallet and switching the network: the
       // key derived below must belong to the wallet whose coins are spent,
       // and must not land in the cache after a switch has cleared it.
-      _walletOp(() => _sendLocked(toAddress: toAddress, amount: amount));
+      _walletOp(() => _sendLocked(
+            toAddress: toAddress,
+            amount: amount,
+            feePerKb: feePerKb,
+            maxFeeSat: maxFeeSat,
+          ));
 
   Future<String> _sendLocked({
     required String toAddress,
     required double amount,
+    required double? feePerKb,
+    required int? maxFeeSat,
   }) async {
     if (!state.hasWallet) throw Exception('No wallet');
     // The send screen refuses before the credential on no chain tip; this is
@@ -1061,9 +1334,25 @@ class WalletNotifier extends Notifier<WalletState> {
         secretKey: secretKey,
         publicKey: publicKey,
         myAddress: state.address,
+        // ⛔ The approval, unchanged: the rate the screen priced at, so the
+        // gateway is not asked again, and the figure it showed, which the
+        // fee may not exceed. Nothing here recomputes it: a coin pruned by
+        // the sync above, or a rate that landed since, can only make the
+        // builder refuse and the screen quote again.
+        feePerKb: feePerKb,
+        maxFeeSat: maxFeeSat,
         assetType: AssetType.soq,
         confidential: false,
       );
+
+      // A send settled from an earlier broadcast may already be in the
+      // history (the refresh found it at the indexer and listed it): then
+      // nothing is added or deducted twice.
+      if (state.recentTransactions.any((t) => t.txid == txid)) {
+        state = state.copyWith(isLoading: false);
+        _startFastRefresh();
+        return txid;
+      }
 
       // SB-F2: record the outgoing tx in the Activity feed. Append + persist
       // on broadcast success so it shows immediately and survives restart.
@@ -1075,11 +1364,15 @@ class WalletNotifier extends Notifier<WalletState> {
         confirmations: 0,
       );
 
-      // Optimistic balance: immediately deduct the sent amount + fee
-      // so the user sees the balance change before on-chain confirmation.
-      // Dilithium TXs are ~4kB, so fee ≈ 0.005 SOQ at minrelaytxfee
-      final estFee = 0.005;
-      final optimisticBalance = state.balance - amount - estFee;
+      // Optimistic balance: take off the amount and the fee the send was
+      // bound to, so the balance changes before on-chain confirmation. The
+      // builder refused any send that would pay more. With the screen's
+      // figure, the send pays less only when the coins changed since the
+      // quote. With no figure, the builder's default bound is taken off,
+      // and the send can pay less with no coin changed. The next refresh
+      // replaces both figures with the chain's.
+      final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
+      final optimisticBalance = state.balance - amount - feeSoq;
       // A history sync runs outside this queue, so one that ran while the
       // builder finished its bookkeeping may have listed this id already:
       // the send's own row takes its place.
@@ -1089,7 +1382,7 @@ class WalletNotifier extends Notifier<WalletState> {
       ];
       state = state.copyWith(
         balance: optimisticBalance > 0 ? optimisticBalance : 0,
-        pendingBalance: -(amount + estFee),
+        pendingBalance: -(amount + feeSoq),
         isLoading: false,
         recentTransactions: updatedHistory,
       );
@@ -1103,6 +1396,31 @@ class WalletNotifier extends Notifier<WalletState> {
       _startFastRefresh();
 
       return txid;
+    } on EarlierSendSettledException catch (e) {
+      // The send tried before this one, whose reply was lost, is on the
+      // network, and it is not this send. It joins the history as the send
+      // it was; this one was not made, and the screen says so.
+      debugPrint('SEND[ERROR] $e');
+      final earlier = WalletTransaction(
+        txid: e.earlier.txid,
+        type: TxType.sent,
+        amount: e.earlier.amountSat / 100000000,
+        timestamp: e.earlier.createdAt,
+        confirmations: 0,
+      );
+      final updatedHistory = [
+        if (!state.recentTransactions.any((t) => t.txid == earlier.txid))
+          earlier,
+        ...state.recentTransactions,
+      ];
+      state = state.copyWith(
+        isLoading: false,
+        error: 'Transaction failed: $e',
+        recentTransactions: updatedHistory,
+      );
+      await TxHistoryService.save(updatedHistory);
+      _startFastRefresh();
+      rethrow;
     } catch (e) {
       debugPrint('SEND[ERROR] $e');
       state = state.copyWith(
@@ -1228,6 +1546,174 @@ class WalletNotifier extends Notifier<WalletState> {
       }
       rethrow;
     }
+  }
+
+  /// Settle a broadcast whose reply was lost against the indexer, without a
+  /// new send and without the send screen's balance gate. When the indexer
+  /// has the transaction, it went through: the record is marked found, never
+  /// deleted, so the retry the person may still make returns this txid in
+  /// place of a new transaction, and the send joins the history once. When
+  /// the indexer does not have it, the record goes only once its transaction
+  /// can no longer confirm ([_ruledOut]). A balance that already fell by its
+  /// amount is not touched; the refresh above read it from the chain.
+  ///
+  /// It runs beside sends and switches, not under [_walletOp]: it acts only
+  /// on the record it read, in the partition it read it from, and writes
+  /// nothing once a switch, an open, a wipe or a restore has retired
+  /// [generation].
+  Future<void> _settlePendingWithIndexer(
+      int generation, int tip, List<Utxo> unspent) async {
+    bool stale() => generation != _refreshGeneration;
+    final scope = _utxoService.pendingScope;
+    final PendingBroadcast? pending;
+    try {
+      pending = await _utxoService.pendingBroadcast();
+    } catch (e) {
+      debugPrint('REFRESH: pending broadcast not read: $e');
+      return;
+    }
+    if (pending == null || stale()) return;
+    final record = pending;
+    if (!record.found) {
+      final String raw;
+      try {
+        raw = await _balanceService.getRawTransaction(record.txid);
+      } catch (_) {
+        // Not there, or no answer: the record stays, unless another
+        // transaction has spent one of its coins too deep to be undone.
+        if (!stale() && await _ruledOut(record, tip, unspent) && !stale()) {
+          await _utxoService.clearPendingBroadcast(record.txid, scope);
+          debugPrint('REFRESH: the broadcast of ${record.txid} is ruled out: '
+              'another transaction spent its coins');
+        }
+        return;
+      }
+      if (stale()) return;
+      // Bytes that are not this transaction say nothing of it.
+      if (_parseAs(raw, record.txid) == null) return;
+      await _utxoService.markPendingFound(record.txid, scope);
+      if (stale()) return;
+    }
+    if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
+    final updatedHistory = [
+      WalletTransaction(
+        txid: record.txid,
+        type: TxType.sent,
+        amount: record.amountSat / 100000000,
+        timestamp: record.createdAt,
+        confirmations: 0,
+      ),
+      ...state.recentTransactions,
+    ];
+    state = state.copyWith(recentTransactions: updatedHistory);
+    await TxHistoryService.save(updatedHistory);
+    debugPrint('REFRESH: the broadcast of ${pending.txid} settled at the '
+        'indexer');
+  }
+
+  /// The depth at which a transaction that spends one of a record's coins
+  /// rules the record out. The node refuses to reorganise the chain 288
+  /// blocks deep or more (nMaxReorgDepth, on mainnet and stagenet), so a
+  /// conflict that deep is final and the record's transaction can never
+  /// confirm. A shallower depth would drop a record a reorganisation could
+  /// still confirm, and the send after it would pay twice.
+  static const ruledOutDepth = 288;
+
+  /// Raw transactions [_ruledOut] fetches in one refresh at most; the rest
+  /// wait for the next.
+  static const _ruledOutFetches = 10;
+
+  /// Where [_ruledOut]'s fetches resume for the record it last scanned, so
+  /// entries the indexer cannot serve do not hold back the ones after them.
+  ({String txid, int next})? _ruledOutScan;
+
+  /// [raw] parsed, when its bytes are the transaction [txid]; else null.
+  static ParsedTx? _parseAs(String raw, String txid) {
+    try {
+      final tx = TxParser.parse(raw);
+      return tx.txid == txid ? tx : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether [record] can no longer confirm: a coin it spends is gone from
+  /// the indexer's unspent list [unspent], and another transaction in the
+  /// address history spends that coin at [ruledOutDepth] confirmations or
+  /// more. A history entry counts only when its bytes hash to its id. A
+  /// record whose bytes do not parse, or a history that cannot be read, is
+  /// never ruled out. Entries already parsed are all checked; up to
+  /// [_ruledOutFetches] others are fetched, from where the last refresh
+  /// left off.
+  Future<bool> _ruledOut(
+      PendingBroadcast record, int tip, List<Utxo> unspent) async {
+    final ParsedTx tx;
+    try {
+      tx = TxParser.parse(record.hex);
+    } catch (_) {
+      return false;
+    }
+    final listed = {for (final u in unspent) '${u.txid}:${u.vout}'};
+    final gone = {
+      for (final i in tx.inputs) '${i.prevTxid}:${i.prevVout}',
+    }..removeAll(listed);
+    if (gone.isEmpty) return false;
+
+    final List<TxHistoryEntry> history;
+    try {
+      history = await _balanceService.getHistory(state.address);
+    } catch (_) {
+      return false;
+    }
+    // A spend of a coin is no lower in the chain than the coin's parent; a
+    // parent the history does not place sets no floor.
+    final heightOf = {for (final e in history) e.txid: e.height};
+    int? floor;
+    for (final coin in gone) {
+      final h = heightOf[coin.split(':').first] ?? 0;
+      floor = floor == null || h < floor ? h : floor;
+    }
+    final candidates = history
+        .where((e) =>
+            e.txid != record.txid &&
+            e.height > 0 &&
+            e.height >= floor! &&
+            tip - e.height + 1 >= ruledOutDepth)
+        .toList()
+      ..sort((a, b) => a.height.compareTo(b.height));
+
+    bool spendsGone(ParsedTx other) =>
+        other.inputs.any((i) => gone.contains('${i.prevTxid}:${i.prevVout}'));
+
+    final unread = <TxHistoryEntry>[];
+    for (final entry in candidates) {
+      final other = _parsedTxCache[entry.txid];
+      if (other == null) {
+        unread.add(entry);
+      } else if (other.txid == entry.txid && spendsGone(other)) {
+        return true;
+      }
+    }
+    if (unread.isEmpty) return false;
+
+    final scan = _ruledOutScan;
+    var next = scan != null && scan.txid == record.txid ? scan.next : 0;
+    for (var n = 0; n < _ruledOutFetches && n < unread.length; n++) {
+      final entry = unread[next % unread.length];
+      next++;
+      final String raw;
+      try {
+        raw = await _balanceService.getRawTransaction(entry.txid);
+      } catch (_) {
+        continue;
+      }
+      final other = _parseAs(raw, entry.txid);
+      if (other == null) continue;
+      _parsedTxCache[entry.txid] = other;
+      if (spendsGone(other)) return true;
+    }
+    _ruledOutScan = (txid: record.txid, next: next);
+    return false;
   }
 
   /// ⛔ One history sync at a time. The 30-second poll, the 5-second burst
@@ -1527,7 +2013,14 @@ class WalletNotifier extends Notifier<WalletState> {
     await _utxoService.clearAll();
     await _utxoService.clearWallets(await _registeredWalletIds());
     await _storageService.wipeWallet(); // SS-10: deleteAll() also clears the XMSS vault seed
-    await TxHistoryService.clear(); // F14
+    await WalletPresence.clear();
+    // A preferences file that cannot be read must not leave the state, and
+    // a hold, in place after the secrets are gone.
+    try {
+      await TxHistoryService.clear(); // F14
+    } catch (e) {
+      debugPrint('[wipeWallet] history not cleared: $e');
+    }
     await _wipeResidualPrefsData(); // SS-10: clear residual SharedPreferences data
     state = const WalletState();
   }

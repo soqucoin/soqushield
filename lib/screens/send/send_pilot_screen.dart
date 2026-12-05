@@ -30,7 +30,6 @@ import '../../providers/launch_state_provider.dart';
 import '../../providers/price_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../providers/session_provider.dart';
-import '../../services/rpc_service.dart';
 import '../../services/tx_builder.dart';
 
 class SendPilotScreen extends ConsumerStatefulWidget {
@@ -38,6 +37,110 @@ class SendPilotScreen extends ConsumerStatefulWidget {
   @override
   ConsumerState<SendPilotScreen> createState() => _SendPilotScreenState();
 }
+
+/// The amount field's formatter. Whitespace is dropped; every other
+/// character is kept as written, so no key or pasted character is lost and
+/// the figure is never changed by the keys after it. A lone separator, point
+/// or comma, is written as the decimal point. A figure the send cannot read
+/// as one amount (a character other than an ASCII digit or separator, or two
+/// separators) stays in the field as written, and [amountRefusal] refuses it
+/// at the send.
+class DecimalSeparatorFormatter extends TextInputFormatter {
+  const DecimalSeparatorFormatter();
+
+  /// The characters [String.trim] removes.
+  static bool _isWhitespace(int c) =>
+      (c >= 0x09 && c <= 0x0D) ||
+      c == 0x20 ||
+      c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = newValue.text;
+    final buf = StringBuffer();
+    // Where each offset of the text as typed lands in the text as kept, so
+    // the selection follows the characters around it, whatever was dropped
+    // before it.
+    final kept = List<int>.filled(text.length + 1, 0);
+    var separators = 0;
+    var n = 0;
+    for (var i = 0; i < text.length; i++) {
+      kept[i] = n;
+      final c = text.codeUnitAt(i);
+      if (c == 0x2E || c == 0x2C) {
+        separators++;
+        buf.writeCharCode(c);
+        n++;
+      } else if (!_isWhitespace(c)) {
+        buf.writeCharCode(c);
+        n++;
+      }
+    }
+    kept[text.length] = n;
+    var out = buf.toString();
+    if (separators == 1) out = out.replaceFirst(',', '.');
+    if (out == text) return newValue;
+    int at(int offset) => kept[offset.clamp(0, text.length)];
+    return TextEditingValue(
+      text: out,
+      selection: TextSelection(
+        baseOffset: at(newValue.selection.baseOffset),
+        extentOffset: at(newValue.selection.extentOffset),
+      ),
+      composing: TextRange.empty,
+    );
+  }
+}
+
+/// Why the amount field's [text] is not sent, or null when the send takes it;
+/// the builder sends it rounded to the koinu. A character other than an ASCII
+/// digit or separator is refused: a
+/// separator or digit outside ASCII, a letter or a sign. Two separators are
+/// refused: in 1,250.5 or 1.250,5 one of them
+/// groups thousands, and reading either as the decimal point sends another
+/// amount. One separator after one to three digits not starting with 0, with
+/// exactly three digits after it, is refused too: 1,250 is 1.25 to a writer
+/// who uses a decimal comma and 1250 to one who groups thousands with it.
+String? amountRefusal(String text) {
+  if (RegExp('[^0-9.,]').hasMatch(text)) {
+    return 'Write the amount with the digits 0 to 9 and one point or comma';
+  }
+  if (RegExp('[.,]').allMatches(text).length > 1) {
+    return 'Write the amount with one decimal separator and no grouping';
+  }
+  final grouped =
+      RegExp(r'^([1-9][0-9]{0,2})[.,]([0-9]{3})$').firstMatch(text);
+  if (grouped != null) {
+    final whole = grouped[1]!;
+    final frac = grouped[2]!.replaceFirst(RegExp(r'0+$'), '');
+    // 999.999 has no trailing zero to drop; a fourth digit makes it a
+    // figure this rule passes.
+    final decimal = frac.isEmpty
+        ? whole
+        : frac.length == 3
+            ? '$whole.${frac}0'
+            : '$whole.$frac';
+    return 'Write the amount as $whole${grouped[2]} or as $decimal, '
+        'without grouping';
+  }
+  return null;
+}
+
+/// The amount the field's [text] is handed to the builder as, before the
+/// builder rounds it to the koinu; null when [amountRefusal] refuses it or it
+/// holds no number.
+double? parseAmount(String text) =>
+    amountRefusal(text) == null ? double.tryParse(text) : null;
 
 /// A SOQ figure in koinu, rounded to the nearest koinu as the transaction
 /// builder rounds the amount it is handed.
@@ -60,6 +163,20 @@ String formatKoinu(int koinu) {
   return '$whole.$frac';
 }
 
+/// [koinu] as SOQ to [places] decimal places (at most eight), rounded up, so
+/// a fee shown is never below the fee it stands for.
+String formatKoinuUp(int koinu, int places) {
+  var unit = 1;
+  for (var i = places; i < 8; i++) {
+    unit *= 10;
+  }
+  final up = (koinu + unit - 1) ~/ unit * unit;
+  final whole = up ~/ 100000000;
+  if (places == 0) return '$whole';
+  final frac = (up % 100000000).toString().padLeft(8, '0');
+  return '$whole.${frac.substring(0, places)}';
+}
+
 class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     with TickerProviderStateMixin, InstrumentFigureMixin {
   final _amountCtrl = TextEditingController();
@@ -79,8 +196,9 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   /// offer to save it. Set beside the amount, from the same checked string.
   String _sentTo = '';
 
-  // Dynamic fee estimation from RPC
-  double _estimatedFee = 0.005; // Fallback: ~4kB Dilithium TX at minrelaytxfee
+  /// The fee rate the wallet fetched when this screen opened, in SOQ/kB.
+  /// Null until it answers; the screen shows its standing figure meanwhile.
+  double? _feePerKb;
   bool _feeLoading = true;
 
   @override
@@ -120,32 +238,43 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
 
   // ── send logic ───────────────────────────────────────────────────────────
 
-  /// Fetch a fee estimate from the wallet's network for a 6-block target.
+  /// Fetch the fee rate for a 6-block target, through the wallet, which
+  /// keeps it: the send is then priced at this same rate.
   Future<void> _fetchEstimatedFees() async {
-    final rpc = RpcService(network: ref.read(walletProvider).network);
+    double? rate;
     try {
-      final feePerKb = await rpc.estimateSmartFee(6);
-      // FN-12: size the estimate to the REAL TX tx_builder builds (~7.6 kB,
-      // 2-input Dilithium), not the old 4 kB.
-      final standardFee = feePerKb * 7.6;
-      if (mounted) {
-        setState(() {
-          _estimatedFee = standardFee > 0.0001 ? standardFee : 0.005;
-          _feeLoading = false;
-        });
-      }
+      rate = await ref.read(walletProvider.notifier).refreshFeeRate();
     } catch (e) {
-      debugPrint('FEE: estimateSmartFee failed, using fallback: $e');
-      if (mounted) setState(() => _feeLoading = false);
-    } finally {
-      rpc.dispose();
+      debugPrint('FEE: no rate, the screen shows its standing figure: $e');
+    }
+    if (mounted) {
+      setState(() {
+        _feePerKb = rate;
+        _feeLoading = false;
+      });
     }
   }
 
+  /// The fee this send pays, in SOQ: the wallet's quote for [amount] from
+  /// the coins it holds at the fetched rate, which is also the most the
+  /// transaction may pay. Before a rate answers, or when the coins do not
+  /// cover the send, the standing two-input figure, so the balance check
+  /// still has a fee to count.
+  double _feeFor(double amount) {
+    final rate = _feePerKb;
+    if (rate == null) return 0.005;
+    final quote = ref.read(walletProvider.notifier).quoteFee(amount);
+    if (quote != null) return quote.feeSoq;
+    // FN-12: size the standing figure to the REAL TX tx_builder builds
+    // (~7.6 kB, 2-input Dilithium), not the old 4 kB.
+    final standardFee = rate * 7.6;
+    return standardFee > 0.0001 ? standardFee : 0.005;
+  }
+
   String _formatFee(double fee, String ticker) {
-    if (fee >= 1.0) return '${fee.toStringAsFixed(2)} $ticker';
-    if (fee >= 0.01) return '${fee.toStringAsFixed(4)} $ticker';
-    return '${fee.toStringAsFixed(6)} $ticker';
+    final koinu = toKoinu(fee);
+    final places = koinu >= 100000000 ? 2 : (koinu >= 1000000 ? 4 : 6);
+    return '${formatKoinuUp(koinu, places)} $ticker';
   }
 
   /// Maximum sendable amount — the consensus MoneyRange cap (MAX_MONEY, a
@@ -156,7 +285,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // SB-8: reject a second tap while a send is already in flight.
     if (_inFlight) return;
 
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final refusal = amountRefusal(_amountCtrl.text);
+    if (refusal != null) {
+      _showError(refusal);
+      return;
+    }
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final wallet = ref.read(walletProvider);
     final recipient = _recipientCtrl.text.trim();
 
@@ -189,9 +323,20 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       _showError('Insufficient SOQ balance');
       return;
     }
-    if (exceedsBalance(amount, _estimatedFee, wallet.balance)) {
+    // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote on the
+    // screen at this moment, handed through unchanged. Nothing that lands
+    // during the prompt (a late rate, a coin pruned by a refresh) can change
+    // what the transaction may pay. No quote, no send.
+    if (_feeLoading) {
       setState(() => _inFlight = false);
-      final most = toKoinu(wallet.balance) - toKoinu(_estimatedFee);
+      _showError('Estimating the network fee. Try again in a moment.');
+      return;
+    }
+    final quote = ref.read(walletProvider.notifier).quoteFee(amount);
+    final fee = quote?.feeSoq ?? _feeFor(amount);
+    if (quote == null || exceedsBalance(amount, fee, wallet.balance)) {
+      setState(() => _inFlight = false);
+      final most = toKoinu(wallet.balance) - toKoinu(fee);
       _showError(most > 0
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(most)} '
@@ -235,10 +380,11 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     pulse.repeat();
 
     // CRITICAL: await so the build cycle runs between phase transitions.
-    await _broadcastTransaction(recipient, amount);
+    await _broadcastTransaction(recipient, amount, quote);
   }
 
-  Future<void> _broadcastTransaction(String recipient, double amount) async {
+  Future<void> _broadcastTransaction(
+      String recipient, double amount, FeeQuote quote) async {
     // Pause session timeout during signing (Halborn FIND-021).
     final session = ref.read(sessionProvider.notifier);
     session.pauseForTransaction();
@@ -247,6 +393,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       final txid = await ref.read(walletProvider.notifier).sendTransaction(
             toAddress: recipient,
             amount: amount,
+            feePerKb: quote.feePerKb,
+            maxFeeSat: quote.feeSat,
           );
 
       if (!mounted) return;
@@ -262,15 +410,61 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // A2-07: Sanitize error — never expose raw exception text.
       final raw = e.toString();
       final String msg;
-      if (raw.contains('RpcException(-22)')) {
+      if (e is BroadcastReplyLostException) {
+        // The bytes may be on the network, whatever the code (a 429 too):
+        // the record of them stays, and the next send, whatever it is,
+        // settles it first.
+        msg = 'The send may have gone through. The wallet checks it before '
+            'any other send, and a retry sends the same transaction.';
+      } else if (raw.contains('RpcException(-22)')) {
         msg = 'Transaction rejected — invalid format or inputs already spent';
       } else if (raw.contains('RpcException(-26)')) {
         msg = 'Transaction rejected by mempool — fee too low or policy violation';
-      } else if (raw.contains('RpcException(-25)')) {
+      } else if (raw.contains('RpcException(-25)') ||
+          raw.contains('RpcException(-5)')) {
+        // -5: a coin's parent transaction is not found, as for a coin
+        // already spent (the builder fetches each parent before signing).
         msg = 'Transaction missing inputs — UTXOs may have been spent';
+      } else if (raw.contains('RpcException(-429)') ||
+          raw.contains('RpcException(429)')) {
+        // The route refused the request past its limit, before the node
+        // saw it: -429 from its Worker, 429 from a refusal with no JSON.
+        msg = 'Too many requests to the server from this network address. '
+            'Nothing was sent. Wait a minute and try again.';
+      } else if (raw.contains('FeeAboveQuote')) {
+        msg = 'The network fee would be above the figure shown. '
+            'Check the fee and try again.';
+      } else if (raw.contains('InputValueMismatch')) {
+        msg = 'A coin\'s value from the server does not match the chain. '
+            'Nothing was sent.';
       } else if (raw.contains('InsufficientFunds')) {
         msg = raw.replaceFirst(RegExp(r'.*InsufficientFunds.*?: '), '');
-      } else if (raw.contains('Network error')) {
+      } else if (raw.contains('BroadcastUnsettled')) {
+        // The refresh rules the earlier send out at this depth
+        // (WalletNotifier.ruledOutDepth).
+        msg = 'The send you tried before is neither confirmed nor ruled out '
+            'yet, and no new send goes out until it is. Check Activity. '
+            'If another transaction spends its coins, the earlier send is '
+            'ruled out once that one is ${WalletNotifier.ruledOutDepth} '
+            'blocks deep, about five hours. If the network refused the send '
+            'and its coins stay unspent, the wallet cannot rule it out. '
+            'Wiping the wallet in Settings and restoring it from its '
+            'recovery phrase clears it.';
+      } else if (raw.contains('SendJournal') && raw.contains('decoded')) {
+        // Only a restore, which deletes the record, clears one that does
+        // not decode; trying again meets the same record.
+        msg = 'The record of your last send could not be read, so the '
+            'wallet cannot tell whether it went through, and no send goes '
+            'out. Check Activity. Restoring the wallet from its recovery '
+            'phrase clears the record.';
+      } else if (raw.contains('SendJournal')) {
+        msg = 'The record of your sends could not be read or kept. '
+            'Try again.';
+      } else if (raw.contains('EarlierSendSettled')) {
+        msg = 'The send you tried before went through. This one was not '
+            'made; check Activity.';
+      } else if (raw.contains('Network error') ||
+          raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';
       } else {
         msg = 'Transaction failed. Please try again.';
@@ -327,8 +521,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final balance = wallet.balance;
 
     // ── the transaction, live, for the anatomy figure ──
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
-    final fee = _estimatedFee;
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
+    final fee = _feeFor(amount);
     final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
     // Hidden balances stay hidden here too: the spendable rail is the
@@ -377,7 +571,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
                         ? (masked ? maskedAmount : change.toStringAsFixed(2))
                         : '—',
                     feeValue:
-                        _feeLoading ? '…' : '~${fee.toStringAsFixed(4)}',
+                        _feeLoading ? '…' : '~${formatKoinuUp(toKoinu(fee), 4)}',
                     feeSub: 'FEE',
                     sigLabel: 'ML-DSA-44 · 2,420 B',
                     overspend: overspend,
@@ -426,7 +620,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             hint: 'Enter amount',
             suffix: ticker,
             keyboard: const TextInputType.numberWithOptions(decimal: true),
-            formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            // ⛔ The decimal keyboard's separator key is a comma in the
+            // regions that write decimals with one, and a pasted figure may
+            // carry either. A comma IS the decimal point here: dropping it,
+            // as the old digits-and-point filter did, turned "12,5" into 125
+            // and sent ten times the amount typed.
+            formatters: const [DecimalSeparatorFormatter()],
             onChanged: (value) {
               if (value.length > 1 &&
                   value.startsWith('0') &&
@@ -458,7 +657,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
             ),
           ),
           const SizedBox(height: 12),
-          _feeLine(ticker),
+          _feeLine(ticker, fee),
           if (waitingForMainnet || reconnecting) ...[
             const SizedBox(height: 14),
             Text(
@@ -485,7 +684,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   }
 
   // Both halves scale down on a narrow phone or a large system text size.
-  Widget _feeLine(String ticker) => Row(
+  Widget _feeLine(String ticker, double fee) => Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Flexible(
@@ -495,7 +694,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
               child: Text(
                   _feeLoading
                       ? 'ESTIMATING FEE…'
-                      : 'FEE ~${_formatFee(_estimatedFee, ticker)}',
+                      : 'FEE ~${_formatFee(fee, ticker)}',
                   style: TextStyle(
                       color: Instrument.faint,
                       fontSize: 10.5,
@@ -798,7 +997,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final show = ref.watch(displayPrefsProvider.select((p) => p.showFiat));
     if (network != SoqNetwork.mainnet || !show) return const SizedBox.shrink();
 
-    final amount = double.tryParse(_amountCtrl.text) ?? 0;
+    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final currency = ref.watch(fiatCurrencyProvider);
     final price = ref.watch(livePriceProvider);
     final value = price?.valueOf(amount);

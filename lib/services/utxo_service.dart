@@ -1,12 +1,17 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../models/pending_broadcast.dart';
 import '../models/utxo.dart';
 import '../models/transaction.dart';
 import '../models/wallet_keys.dart';
 import '../models/wallet_record.dart';
 import 'rpc_service.dart';
 import 'secure_storage_service.dart' show kSharedSecureStorage;
+
+/// The partition a broadcast's record is kept under: one wallet on one
+/// network.
+typedef PendingScope = ({String walletId, SoqNetwork network});
 
 /// Manages UTXO tracking for the wallet.
 ///
@@ -67,6 +72,7 @@ class UtxoService {
     _network = network;
     _partition++;
     _utxos.clear();
+    _pendingBroadcast = null;
     await load();
     debugPrint('UtxoService: Switched to ${network.name} '
         '(${_utxos.length} UTXOs loaded)');
@@ -78,6 +84,7 @@ class UtxoService {
     if (network == _network) return;
     _network = network;
     _partition++;
+    _pendingBroadcast = null;
   }
 
   /// Open [walletId]'s partition, dropping the coins held for the previous
@@ -91,6 +98,7 @@ class UtxoService {
     _partition++;
     _utxos.clear();
     _reserved.clear();
+    _pendingBroadcast = null;
     await load();
     debugPrint('UtxoService: Opened wallet $walletId '
         '(${_utxos.length} UTXOs loaded)');
@@ -104,7 +112,180 @@ class UtxoService {
     _partition++;
     _utxos.clear();
     _reserved.clear();
+    _pendingBroadcast = null;
   }
+
+  // ── The broadcast whose reply was lost ──
+  //
+  // ⛔ A send whose broadcast request got no answer may be on the network
+  // all the same. Without a record of it, the next send built a NEW
+  // transaction from the coins the indexer still listed and paid the
+  // recipient a second time. The record is kept per wallet and network,
+  // beside the coin set, and the builder settles it before any new send.
+  //
+  // ⛔ The record is read by a send and by the refresh, which is not
+  // serialised with sends or switches and acts on what it read after
+  // awaiting the indexer. Every operation on a record therefore runs in one
+  // queue, so a read and the write or delete that depends on it are one
+  // step; and a caller that acts later names the record (its txid) and the
+  // partition it read it from ([pendingScope]), never "whatever is open".
+  PendingBroadcast? _pendingBroadcast;
+
+  Future<void> _journalTail = Future.value();
+
+  /// Records (key and txid) the network answered for whose delete and
+  /// tombstone both failed: the next read finishes the clear and hands back
+  /// nothing, in place of an unanswered broadcast.
+  final Set<String> _clearsUnwritten = {};
+
+  Future<T> _journal<T>(Future<T> Function() op) {
+    final result = _journalTail.then((_) => op());
+    _journalTail = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  String _pendingKeyFor(String walletId, SoqNetwork network) =>
+      WalletRecord.scopeKey(walletId, 'soq_pending_broadcast_${network.name}');
+
+  String _pendingKeyOf(PendingScope scope) =>
+      _pendingKeyFor(scope.walletId, scope.network);
+
+  /// The partition open now: what a caller that reads the record and acts
+  /// on it after an await passes back to [clearPendingBroadcast].
+  PendingScope get pendingScope => (walletId: _walletId, network: _network);
+
+  bool _isOpen(PendingScope scope) =>
+      scope.walletId == _walletId && scope.network == _network;
+
+  /// The broadcast of the open wallet on the open network whose reply was
+  /// lost, if any. Read from storage once per partition. A record that
+  /// cannot be read or decoded throws [SendJournalException]: "no record"
+  /// is not an answer the wallet may assume.
+  Future<PendingBroadcast?> pendingBroadcast() => _journal(() async {
+        if (_pendingBroadcast != null) return _pendingBroadcast;
+        final scope = pendingScope;
+        final partition = _partition;
+        final String? raw;
+        try {
+          raw = await _storage.read(key: _pendingKeyOf(scope));
+        } catch (e) {
+          throw SendJournalException('the record of the last send could not '
+              'be read: $e');
+        }
+        if (partition != _partition) return null;
+        if (raw == null || raw.isEmpty) return null;
+        final PendingBroadcast stored;
+        try {
+          stored = PendingBroadcast.fromJson(
+              json.decode(raw) as Map<String, dynamic>);
+        } catch (e) {
+          throw SendJournalException('the record of the last send could not '
+              'be decoded: $e');
+        }
+        if (stored.settled ||
+            _clearsUnwritten.contains('${_pendingKeyOf(scope)} ${stored.txid}')) {
+          // A tombstone, or a clear that could not be written: the network
+          // answered for it. Try the delete again, and hand back nothing.
+          await _clearLocked(stored.txid, scope);
+          return null;
+        }
+        return _pendingBroadcast = stored;
+      });
+
+  /// Record [pending] before its request goes out, so a reply that never
+  /// arrives leaves it for the next send to settle. The write comes first
+  /// and must land: a record held in memory alone is lost with the process,
+  /// and the send is refused rather than made without it.
+  Future<void> setPendingBroadcast(PendingBroadcast pending) =>
+      _journal(() async {
+        final scope = pendingScope;
+        try {
+          await _storage.write(
+              key: _pendingKeyOf(scope), value: json.encode(pending.toJson()));
+        } catch (e) {
+          throw SendJournalException('the record of this send could not be '
+              'written: $e');
+        }
+        _clearsUnwritten.remove('${_pendingKeyOf(scope)} ${pending.txid}');
+        if (_isOpen(scope)) _pendingBroadcast = pending;
+      });
+
+  /// Drop the record of [txid] kept under [scope]: the network answered for
+  /// it, one way or the other. A record of another transaction, written
+  /// since the caller read this one, is left alone. When the delete fails,
+  /// the record is marked settled in place, so a later read does not take
+  /// it for a broadcast still unanswered.
+  Future<void> clearPendingBroadcast(String txid, PendingScope scope) =>
+      _journal(() => _clearLocked(txid, scope));
+
+  Future<void> _clearLocked(String txid, PendingScope scope) async {
+    final key = _pendingKeyOf(scope);
+    final held = _isOpen(scope) && _pendingBroadcast?.txid == txid;
+    if (held) _pendingBroadcast = null;
+    PendingBroadcast? stored;
+    try {
+      stored = await _readStoredPending(key);
+    } catch (e) {
+      // Unreadable: only the copy in memory, which every write of this
+      // partition updates, can say the stored record is this one.
+      debugPrint('UtxoService: pending broadcast not read before its clear: $e');
+      if (!held) return;
+    }
+    if (stored != null && stored.txid != txid) return;
+    final unwritten = '$key $txid';
+    try {
+      await _storage.delete(key: key);
+      _clearsUnwritten.remove(unwritten);
+      return;
+    } catch (e) {
+      debugPrint('UtxoService: pending broadcast not deleted: $e');
+    }
+    if (stored == null) {
+      _clearsUnwritten.add(unwritten);
+      return;
+    }
+    try {
+      await _storage.write(
+          key: key, value: json.encode(stored.asSettled().toJson()));
+      _clearsUnwritten.remove(unwritten);
+    } catch (e) {
+      _clearsUnwritten.add(unwritten);
+      debugPrint('UtxoService: pending broadcast not marked settled: $e');
+    }
+  }
+
+  /// Mark the record of [txid] kept under [scope] found: the indexer has
+  /// listed its transaction. Nothing is written when the stored record is
+  /// another one, a tombstone, or already found. A failed write leaves the
+  /// record unfound, which the next send settles by sending its bytes again.
+  Future<void> markPendingFound(String txid, PendingScope scope) =>
+      _journal(() async {
+        final key = _pendingKeyOf(scope);
+        try {
+          final stored = await _readStoredPending(key);
+          if (stored == null ||
+              stored.txid != txid ||
+              stored.settled ||
+              stored.found) {
+            return;
+          }
+          final found = stored.asFound();
+          await _storage.write(key: key, value: json.encode(found.toJson()));
+          if (_isOpen(scope)) _pendingBroadcast = found;
+        } catch (e) {
+          debugPrint('UtxoService: pending broadcast not marked found: $e');
+        }
+      });
+
+  Future<PendingBroadcast?> _readStoredPending(String key) async {
+    final raw = await _storage.read(key: key);
+    if (raw == null || raw.isEmpty) return null;
+    return PendingBroadcast.fromJson(json.decode(raw) as Map<String, dynamic>);
+  }
+
+  /// Whether the tracker holds an output of [txid]: a change coin synced
+  /// from the indexer, which means the network has that transaction.
+  bool holdsOutputOf(String txid) => _utxos.any((u) => u.txid == txid);
 
   /// All tracked UTXOs for the current wallet.
   List<Utxo> get utxos => List.unmodifiable(_utxos);
@@ -495,7 +676,12 @@ class UtxoService {
   /// Wipe all tracked UTXOs.
   Future<void> clear() async {
     _utxos.clear();
+    final scope = pendingScope;
     await _storage.delete(key: _storageKey);
+    await _journal(() async {
+      if (_isOpen(scope)) _pendingBroadcast = null;
+      await _storage.delete(key: _pendingKeyOf(scope));
+    });
   }
 
   /// Wipe every network's partition FOR THE OPEN WALLET through this
@@ -508,11 +694,18 @@ class UtxoService {
   /// are not being replaced.
   Future<void> clearAll() async {
     _utxos.clear();
+    final walletId = _walletId;
     for (final n in SoqNetwork.values) {
       await _storage.delete(
-        key: WalletRecord.scopeKey(_walletId, 'soq_utxo_set_${n.name}'),
+        key: WalletRecord.scopeKey(walletId, 'soq_utxo_set_${n.name}'),
       );
     }
+    await _journal(() async {
+      _pendingBroadcast = null;
+      for (final n in SoqNetwork.values) {
+        await _storage.delete(key: _pendingKeyFor(walletId, n));
+      }
+    });
   }
 
   /// Wipe every network's partition for each of [walletIds], through this
@@ -524,13 +717,22 @@ class UtxoService {
   Future<void> clearWallets(Iterable<String> walletIds) async {
     _utxos.clear();
     _reserved.clear();
-    for (final id in walletIds) {
+    final ids = walletIds.toList();
+    for (final id in ids) {
       for (final n in SoqNetwork.values) {
         await _storage.delete(
           key: WalletRecord.scopeKey(id, 'soq_utxo_set_${n.name}'),
         );
       }
     }
+    await _journal(() async {
+      _pendingBroadcast = null;
+      for (final id in ids) {
+        for (final n in SoqNetwork.values) {
+          await _storage.delete(key: _pendingKeyFor(id, n));
+        }
+      }
+    });
   }
 }
 

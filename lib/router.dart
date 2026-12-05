@@ -8,6 +8,7 @@ import 'screens/auth/create_account_pilot_screen.dart';
 import 'screens/auth/seed_backup_screen.dart';
 import 'screens/auth/seed_restore_screen.dart';
 import 'screens/auth/risk_disclosure_screen.dart';
+import 'screens/auth/store_hold_screen.dart';
 import 'screens/home/home_pilot_screen.dart';
 import 'screens/activity/activity_pilot_screen.dart';
 import 'screens/network/network_screen.dart';
@@ -18,10 +19,40 @@ import 'screens/receive/receive_pilot_screen.dart';
 import 'screens/send/send_pilot_screen.dart';
 import 'screens/guide/guide_screen.dart';
 import 'screens/guide/guide_article_screen.dart';
+import 'providers/auth_provider.dart' show AuthStatus;
 import 'theme/instrument.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
+
+/// The auth status the router guards every route by. The app keeps it
+/// current from the auth provider, and the router re-reads it on each
+/// change. The re-read redirects the location at the bottom of the stack
+/// only: a route the platform pushes is replaced by the lock screen when
+/// the lock lands, and a screen pushed over the lock screen or the splash
+/// is not.
+final routeAuth = ValueNotifier<AuthStatus?>(null);
+
+/// Where a route may open under [status].
+///
+/// ⛔ A LOCKED WALLET OPENS NOTHING BUT THE LOCK SCREEN. The platform can
+/// name a route while the app runs: on Android the data of a new intent
+/// reaches the router as a pushed location, and without this guard it
+/// opened that screen over a wallet nobody had unlocked. The splash is the
+/// other place a locked wallet may be, since it is what sends it to the
+/// lock screen. A status not yet known (the storage check at a cold start)
+/// guards nothing for the moments it takes: the lock applies when it
+/// resolves, when the router re-reads it, and the app treats a check that
+/// has not answered within the router's grace (3 s from the app's start,
+/// before the splash's own fallback), or that failed, as locked.
+/// A cold start never opens a named route at all: see
+/// `overridePlatformDefaultLocation` below.
+@visibleForTesting
+String? guardedRedirect(AuthStatus? status, String location) {
+  if (status != AuthStatus.locked) return null;
+  if (location == '/lock' || location == '/splash') return null;
+  return '/lock';
+}
 
 /// The lite wallet's routes: onboarding and lock outside the shell, the seed
 /// screens full-screen, the wallet shell (Wallet, Send, Activity, Network
@@ -30,6 +61,15 @@ final _shellNavigatorKey = GlobalKey<NavigatorState>();
 final router = GoRouter(
   navigatorKey: _rootNavigatorKey,
   initialLocation: '/splash',
+  // ⛔ Every launch starts at the splash, which routes by the wallet's
+  // state. Without this the router takes its first location from the
+  // platform: on Android the `route` extra of the launching intent, which
+  // any app on the device can set, since the activity is exported. The app
+  // declares no deep links, so no launch has a route of its own to honour.
+  overridePlatformDefaultLocation: true,
+  refreshListenable: routeAuth,
+  redirect: (context, state) =>
+      guardedRedirect(routeAuth.value, state.matchedLocation),
   routes: [
     // ── Onboarding and lock (outside the shell) ──
     GoRoute(
@@ -43,6 +83,12 @@ final router = GoRouter(
     GoRoute(
       path: '/lock',
       builder: (context, state) => _mobileWrap(const LockPilotScreen()),
+    ),
+    // The launch could not open the wallet on this device
+    // (WalletState.storeHeld): no tab bar, no drawer.
+    GoRoute(
+      path: '/hold',
+      builder: (context, state) => _mobileWrap(const StoreHoldScreen()),
     ),
     GoRoute(
       path: '/create-account',

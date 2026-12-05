@@ -3,15 +3,24 @@
 // provider mocks that arm no timers.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:convert/convert.dart';
+import 'package:hashlib/hashlib.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
+import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/providers/auth_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/services/auth_service.dart';
+import 'package:soqushield/services/tx_builder.dart';
 import 'package:soqushield/models/fiat_currency.dart';
 import 'package:soqushield/providers/display_prefs_provider.dart';
 import 'package:soqushield/providers/price_provider.dart';
@@ -45,6 +54,10 @@ final Map<String, int> secureStorageReadFailuresAfter = {};
 /// write once, mid-operation.
 final Set<String> secureStorageWriteFailures = {};
 
+/// The next delete of one of these keys is refused with a platform error
+/// (the key is removed from the set as it fires).
+final Set<String> secureStorageDeleteFailures = {};
+
 /// Route the flutter_secure_storage channel to [secureStore].
 void installSecureStorageMock() {
   secureStore.clear();
@@ -54,6 +67,7 @@ void installSecureStorageMock() {
   secureStorageReadFailures.clear();
   secureStorageReadFailuresAfter.clear();
   secureStorageWriteFailures.clear();
+  secureStorageDeleteFailures.clear();
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
     const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
@@ -85,6 +99,9 @@ void installSecureStorageMock() {
           secureStore[args['key'] as String] = args['value'] as String;
           return null;
         case 'delete':
+          if (secureStorageDeleteFailures.remove(args['key'] as String)) {
+            throw PlatformException(code: 'test', message: 'delete refused');
+          }
           secureStore.remove(args['key'] as String);
           return null;
         case 'deleteAll':
@@ -195,8 +212,25 @@ class MockSessionNotifier extends Notifier<SessionConfig> implements SessionNoti
 class MockWalletNotifier extends Notifier<WalletState> implements WalletNotifier {
   final WalletState _state;
   MockWalletNotifier(this._state);
+
+  /// A state built with an unconfirmed phrase stands for a wallet just
+  /// created: the first phrase display takes the phrase, and a lock before
+  /// it revokes it, as [WalletNotifier.takeCreatedPhrase] does.
+  bool _createdTaken = false;
   @override
-  WalletState build() => _state;
+  SeedPhrase? takeCreatedPhrase() {
+    if (_createdTaken || state.backupConfirmed) return null;
+    _createdTaken = true;
+    return state.seedPhrase;
+  }
+
+  @override
+  WalletState build() {
+    ref.listen(authProvider, (_, next) {
+      if (next.value == AuthStatus.locked) _createdTaken = true;
+    });
+    return _state;
+  }
   @override
   Future<void> refreshBalance() async {}
   @override
@@ -207,6 +241,19 @@ class MockWalletNotifier extends Notifier<WalletState> implements WalletNotifier
   void clearKeyCache() {}
   @override
   Future<void> setNetwork(network) async => state = state.copyWith(network: network);
+  /// The rate and the quote the send screen takes before it sends: the
+  /// relay floor, and the 0.005 SOQ figure the screen has always shown in
+  /// these tests, so the gate tests keep their arithmetic.
+  @override
+  Future<double> refreshFeeRate() async =>
+      TxBuilder.minRelayFeeSatPerKb / 100000000;
+  @override
+  FeeQuote? quoteFee(double amount) => FeeQuote(
+        amountSat: (amount * 100000000).round(),
+        feePerKb: TxBuilder.minRelayFeeSatPerKb / 100000000,
+        inputCount: 2,
+        feeSat: 500000,
+      );
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -252,3 +299,77 @@ class FixedDisplayPrefs extends Notifier<DisplayPrefs>
 /// stray poll cannot leave a pending timer behind.
 final quietPrice = soqPriceProvider.overrideWith(
     (ref) => Stream.value(SoqPrice.unavailable(DateTime.now())));
+
+/// The parent transactions a test gateway serves to `getrawtransaction`.
+///
+/// The builder signs a coin only after reading its value from the coin's
+/// parent transaction, checked against the coin's txid. A test coin is
+/// therefore an output of a parent made here: [pay] serializes a version 2
+/// transaction paying the value to the script at output 0 and returns its
+/// txid, the hash of those bytes.
+class TestParents {
+  final Map<String, String> _raw = {};
+  int _seed = 0;
+
+  /// A new parent paying [valueSat] to [spkHex] at output 0; its txid.
+  String pay(int valueSat, String spkHex) {
+    final n = ++_seed;
+    final spk = hex.decode(spkHex);
+    Uint8List le(int v, int bytes) => Uint8List.sublistView(
+        ByteData(8)..setInt64(0, v, Endian.little), 0, bytes);
+    final b = BytesBuilder()
+      ..add(le(2, 4))
+      ..add([1])
+      ..add(le(n, 8))
+      ..add(Uint8List(24))
+      ..add(le(0, 4))
+      ..add([0])
+      ..add(le(0xFFFFFFFF, 4))
+      ..add([1])
+      ..add(le(valueSat, 8))
+      ..add([spk.length, ...spk])
+      ..add(le(0, 4));
+    final raw = b.toBytes();
+    final txid = hex.encode(
+        sha256.convert(sha256.convert(raw).bytes).bytes.reversed.toList());
+    _raw[txid] = hex.encode(raw);
+    return txid;
+  }
+
+  /// The JSON-RPC answer to `getrawtransaction` with [params].
+  Map<String, dynamic> answer(List<dynamic> params) {
+    final raw = _raw[params.first as String];
+    return raw == null
+        ? {
+            'result': null,
+            'error': {
+              'code': -5,
+              'message': 'No such mempool or blockchain transaction'
+            }
+          }
+        : {'result': raw, 'error': null};
+  }
+}
+
+/// A test gateway's answer to [req], a JSON-RPC call or a batch of calls, as
+/// the public routes serve them: [one] answers a call, given its body, and a
+/// batch is answered call by call, each answer carrying its call's id.
+Future<http.Response> answerRpc(http.Request req,
+    Future<http.Response> Function(Map<String, dynamic> call) one) async {
+  final body = json.decode(req.body);
+  if (body is! List) return one(body as Map<String, dynamic>);
+  return http.Response(
+      json.encode([
+        for (final call in body.cast<Map<String, dynamic>>())
+          {
+            ...json.decode((await one(call)).body) as Map<String, dynamic>,
+            'id': call['id'],
+          }
+      ]),
+      200);
+}
+
+/// A test gateway that answers JSON-RPC calls and batches with [one].
+http.Client rpcMock(
+        Future<http.Response> Function(Map<String, dynamic> call) one) =>
+    MockClient((req) => answerRpc(req, one));

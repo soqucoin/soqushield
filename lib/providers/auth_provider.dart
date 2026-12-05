@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/auth_service.dart';
 import '../services/secure_storage_service.dart';
+import '../services/wallet_presence.dart';
 
 /// Auth state — representing the user's authentication status.
 enum AuthStatus {
@@ -59,16 +60,26 @@ class AuthNotifier extends AsyncNotifier<AuthStatus> {
   /// after a hard process kill or a crash mid-write.
   Future<bool?> _walletExists() async {
     final storage = SecureStorageService();
+    bool present;
     try {
-      return await storage.hasWallet();
+      present = await storage.hasWallet();
     } catch (_) {
       try {
         await Future<void>.delayed(const Duration(milliseconds: 300));
-        return await storage.hasWallet();
+        present = await storage.hasWallet();
       } catch (_) {
         return null; // unknown — caller treats this as "protect the wallet"
       }
     }
+    if (present) return true;
+    // ⛔ A store that answers "no wallet" without throwing is not believed
+    // on its own. On Android the plugin answers from a plain, empty file
+    // when the encrypted store fails to open, and throws nothing
+    // (WalletPresence). The mark kept outside that store says a wallet is
+    // here: then the answer is unknown, and the wallet is protected.
+    // A mark that cannot be read is not "no mark" either.
+    if (await WalletPresence.marked() != false) return null;
+    return false;
   }
 
   /// Called after successful biometric auth.

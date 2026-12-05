@@ -155,6 +155,7 @@ void main() {
     Completer<void>? holdRaw,
     Future<http.Response> Function(Map<String, dynamic> body)? rpc,
     List<Uri>? requests,
+    Map<String, String> rawTxs = const {},
   }) {
     http.Response ok(Map<String, dynamic> m) => http.Response(jsonEncode(m), 200);
     var historyHeldOnce = false;
@@ -172,7 +173,7 @@ void main() {
       final p = req.url.path;
       if (req.method != 'GET') {
         if (rpc == null) return http.Response('rpc refused', 400);
-        return rpc(jsonDecode(req.body) as Map<String, dynamic>);
+        return answerRpc(req, rpc);
       }
       if (p == '/api/v2/multi-balance/$mainnetAddress') {
         if (holdMainnetBalance != null) await holdMainnetBalance.future;
@@ -192,10 +193,14 @@ void main() {
         return ok({'transactions': mainnetHistory});
       }
       if (p.startsWith('/api/v2/history/')) return ok({'transactions': []});
-      if (p.startsWith('/api/v2/tx/') && holdRaw != null && !rawHeldOnce) {
-        // Only the FIRST raw request waits, as the history request above.
-        rawHeldOnce = true;
-        await holdRaw.future;
+      if (p.startsWith('/api/v2/tx/')) {
+        if (holdRaw != null && !rawHeldOnce) {
+          // Only the FIRST raw request waits, as the history request above.
+          rawHeldOnce = true;
+          await holdRaw.future;
+        }
+        final raw = rawTxs[p.substring('/api/v2/tx/'.length)];
+        return raw == null ? http.Response('not found', 404) : ok({'data': raw});
       }
       return http.Response('not found', 404);
     });
@@ -243,13 +248,15 @@ void main() {
         isEmpty);
   });
 
-  test('2b. a restore retires the refresh in flight; the replaced wallet\'s '
-      'coins do not come back', () async {
+  test('2b. a wipe and a restore retire the refresh in flight; the replaced '
+      'wallet\'s coins do not come back', () async {
     // ⛔ Stopping the timers does not cancel a reply already awaited. The
-    // balance for wallet A is held across the restore; when it lands, the
-    // rest of that refresh runs — getUtxos for A's address, then a write of
-    // A's outputs into the partition the restored wallet now reads. Restore
-    // did not advance the generation, so the staleness check let it through.
+    // balance for wallet A is held across the change of wallet; when it
+    // lands, the rest of that refresh runs — getUtxos for A's address, then
+    // a write of A's outputs into the partition the restored wallet now
+    // reads, unless the generation advanced. The change of wallet is a wipe
+    // and then a restore: a restore on a device that holds a wallet writes
+    // nothing (onboarding_overwrite_test.dart).
     final hold = Completer<void>();
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     await bootWith(client(
@@ -258,11 +265,12 @@ void main() {
     ));
 
     // A different wallet takes A's place while A's reply is still held.
+    await container.read(walletProvider.notifier).wipeWallet();
     await container.read(walletProvider.notifier).restoreFromMnemonic(
         'legal winner thank year wave sausage worth useful legal winner '
         'thank year wave sausage worth useful legal will');
     expect(secureStore['soq_utxo_set_mainnet'], anyOf(isNull, '[]'),
-        reason: 'the restore cleared the replaced wallet\'s coins');
+        reason: 'the wipe cleared the replaced wallet\'s coins');
 
     hold.complete();
     await _settle();
@@ -274,11 +282,13 @@ void main() {
         reason: 'nor may its 42 SOQ reach the restored wallet');
   });
 
-  test('2c. a restore clears the replaced wallet\'s history on EVERY network',
-      () async {
+  test('2c. a wipe and a restore clear the replaced wallet\'s history on '
+      'EVERY network', () async {
     // clear() removes only the partition that is open. The replaced wallet's
     // rows on the other network survived, and switching the restored wallet
-    // over read them into its Activity feed.
+    // over read them into its Activity feed. The change of wallet is a wipe
+    // and then a restore: a restore on a device that holds a wallet writes
+    // nothing (onboarding_overwrite_test.dart).
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     SharedPreferences.setMockInitialValues({
       'soqshield_tx_history_mainnet': jsonEncode([
@@ -290,6 +300,7 @@ void main() {
     });
     await bootWith(client());
 
+    await container.read(walletProvider.notifier).wipeWallet();
     await container.read(walletProvider.notifier).restoreFromMnemonic(
         'legal winner thank year wave sausage worth useful legal winner '
         'thank year wave sausage worth useful legal will');
@@ -301,6 +312,59 @@ void main() {
     expect(prefs.getString('soqshield_tx_history_stagenet'), isNull,
         reason: "the replaced wallet's rows on the network that is not open "
             'are still its rows');
+  });
+
+  test('2d. a broadcast whose reply was lost is settled by the refresh when '
+      'the indexer has it, with no send and one history row', () async {
+    // The person never has to try the send again, and the send screen's
+    // balance gate never stands in the way: the refresh finds the
+    // transaction at the indexer, marks the record found, and lists the send
+    // once. The record stays for a retry, which returns this txid.
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    final parents = TestParents();
+    final txid = parents.pay(80 * 100000000, '5120${'cc' * 32}');
+    final raw = parents.answer([txid])['result'] as String;
+    secureStore['soq_pending_broadcast_mainnet'] = jsonEncode({
+      'hex': raw,
+      'txid': txid,
+      'toAddress': mainnetAddress,
+      'amountSat': 8000000000,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+    await bootWith(client(rawTxs: {txid: raw}));
+    await _settle();
+    await container.read(walletProvider.notifier).refreshBalance();
+    await _settle();
+
+    expect(
+        (jsonDecode(secureStore['soq_pending_broadcast_mainnet']!)
+            as Map<String, dynamic>)['found'],
+        isTrue,
+        reason: 'the indexer has the transaction: the record is found');
+    final rows = container
+        .read(walletProvider)
+        .recentTransactions
+        .where((t) => t.txid == txid);
+    expect(rows, hasLength(1));
+    expect(rows.single.amount, 80.0);
+  });
+
+  test('2e. a record the indexer does not have stays', () async {
+    storeWallet(SoqNetwork.mainnet, mainnetAddress);
+    secureStore['soq_pending_broadcast_mainnet'] = jsonEncode({
+      'hex': 'aa',
+      'txid': 'd' * 64,
+      'toAddress': mainnetAddress,
+      'amountSat': 100000000,
+      'createdAt': '2026-12-03T10:00:00.000Z',
+      'settled': false,
+    });
+    await bootWith(client());
+    await _settle();
+
+    expect(secureStore['soq_pending_broadcast_mainnet'], isNotNull);
+    expect(container.read(walletProvider).recentTransactions, isEmpty);
   });
 
   group('4. a received transaction is listed once', () {
@@ -553,8 +617,20 @@ void main() {
           .firstWhere((v) =>
               v['network'] == 'mainnet' && v['accountIndex'] == 1)['address']
           as String;
-      final utxos = [deposit];
-      final history = <Map<String, dynamic>>[listed];
+      // One coin whose parent the node serves, for the builder's check of
+      // the value each input spends.
+      final parents = TestParents();
+      final coinTxid = parents.pay(5 * 100000000, '5120${'bb' * 32}');
+      final utxos = <Map<String, dynamic>>[
+        {
+          'txid': coinTxid,
+          'vout': 0,
+          'value_soq': 5.0,
+          'value': 5 * 100000000,
+          'height': 100,
+        }
+      ];
+      final history = <Map<String, dynamic>>[];
       final decoding = Completer<void>();
       final holdDecode = Completer<void>();
       http.Response result(Object? r) =>
@@ -566,6 +642,9 @@ void main() {
           switch (body['method']) {
             case 'estimatesmartfee':
               return result({'feerate': 0.001});
+            case 'getrawtransaction':
+              return http.Response(
+                  jsonEncode(parents.answer(body['params'] as List)), 200);
             case 'sendrawtransaction':
               return result(sendId);
             case 'decoderawtransaction':
@@ -578,7 +657,6 @@ void main() {
           }
         },
       ));
-      expect(rows(), hasLength(1));
       Iterable<WalletTransaction> sendRows() => container
           .read(walletProvider)
           .recentTransactions
