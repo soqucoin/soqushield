@@ -9,6 +9,10 @@
 // cases start from. The mark is written at the first launch that reads the
 // phrase.
 //
+// The other cases hold the edges of that rule: a history with no wallet
+// behind it holds the launch until the wipe in Settings removes it; a new
+// install with no history reaches onboarding; iOS does not read the history.
+//
 // The store double follows the Android side of flutter_secure_storage 9.2.4,
 // as in test/encrypted_store_fallback_test.dart.
 //
@@ -17,6 +21,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -206,5 +211,80 @@ void main() {
     expect(await SecureStorageService().readMnemonic(), phrase,
         reason: 'the wallet created at the launch without the store has '
             'replaced the stored phrase of the wallet the device held');
+  });
+
+  test('after the held launch, the next launch that opens the store loads '
+      'the wallet and writes the mark', () async {
+    store.launch(encryptedStoreOpens: false);
+    final held = await _launchedApp();
+    expect(held.read(walletProvider).storeHeld, isTrue);
+    expect(await WalletPresence.marked(), isFalse);
+    held.dispose();
+
+    store.launch(encryptedStoreOpens: true);
+    final c = await _launchedApp();
+    addTearDown(c.dispose);
+    expect(c.read(walletProvider).storeHeld, isFalse);
+    expect(c.read(walletProvider).hasWallet, isTrue);
+    expect(await c.read(authProvider.future), AuthStatus.locked);
+    expect(await WalletPresence.marked(), isTrue);
+    expect(store.encrypted[phraseKey], phrase);
+  });
+
+  test('a history with no wallet behind it holds the launch, and the wipe '
+      'in Settings removes it, so the next launch reaches onboarding',
+      () async {
+    // The wallet is gone from the store; the history stayed.
+    store.encrypted.clear();
+    store.older.clear();
+    store.launch(encryptedStoreOpens: false);
+    final held = await _launchedApp();
+    expect(await held.read(authProvider.future), AuthStatus.locked);
+    expect(held.read(walletProvider).storeHeld, isTrue);
+
+    // The wipe, as Settings runs it.
+    await held.read(walletProvider.notifier).wipeWallet();
+    await AuthService().clearAccount();
+    held.dispose();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys().where((k) => k.contains('tx_history')), isEmpty);
+
+    store.launch(encryptedStoreOpens: false);
+    final next = await _launchedApp();
+    addTearDown(next.dispose);
+    expect(await next.read(authProvider.future), AuthStatus.noAccount);
+    expect(next.read(walletProvider).storeHeld, isFalse);
+    await next.read(walletProvider.notifier).createWallet('New');
+    await _settle();
+    expect(next.read(walletProvider).error, isNull);
+    expect(next.read(walletProvider).hasWallet, isTrue);
+  });
+
+  test('a new install, with no history and the store not opening, reaches '
+      'onboarding', () async {
+    store.encrypted.clear();
+    store.older.clear();
+    await (await SharedPreferences.getInstance()).clear();
+
+    store.launch(encryptedStoreOpens: false);
+    final c = await _launchedApp();
+    addTearDown(c.dispose);
+    expect(await c.read(authProvider.future), AuthStatus.noAccount);
+    expect(c.read(walletProvider).storeHeld, isFalse);
+  });
+
+  test('on iOS a history with no wallet in the keychain is not read as a '
+      'wallet', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    store.encrypted.clear();
+    store.older.clear();
+
+    store.launch(encryptedStoreOpens: true);
+    final c = await _launchedApp();
+    addTearDown(c.dispose);
+    expect(await WalletPresence.indicated(), isFalse);
+    expect(await c.read(authProvider.future), AuthStatus.noAccount);
+    expect(c.read(walletProvider).storeHeld, isFalse);
   });
 }
