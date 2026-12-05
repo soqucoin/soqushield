@@ -38,7 +38,7 @@ void main() {
       backupConfirmed: false,
       isInitialized: true,
     );
-    router.go('/seed-backup'); // as create_account_pilot_screen.dart:118 does
+    router.go('/seed-backup'); // as _createAccount in create_account_pilot_screen.dart does
     await t.pumpWidget(ProviderScope(
       overrides: [
         authProvider

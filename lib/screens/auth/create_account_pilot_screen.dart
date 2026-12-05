@@ -54,7 +54,7 @@ class _CreateAccountPilotScreenState
     super.dispose();
   }
 
-  // ── preserved verbatim from CreateAccountScreen._createAccount ──
+  // ── from CreateAccountScreen._createAccount ──
   Future<void> _createAccount() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
