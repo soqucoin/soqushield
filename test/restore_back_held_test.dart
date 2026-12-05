@@ -149,17 +149,19 @@ void main() {
     await _finish(t, run.write);
     final loaded = run.container.read(walletProvider).hasWallet;
     final status = run.container.read(authProvider).value;
-    await run.container.read(authProvider.notifier).lock();
-    final afterLock = run.container.read(authProvider).value;
+    // No touch after the restore: the inactivity timeout (5 minutes by
+    // default) locks the wallet on its own.
+    await t.pump(const Duration(minutes: 6));
+    final afterIdle = run.container.read(authProvider).value;
     await _drop(t);
 
     expect(loaded, isTrue, reason: 'control: the wallet is loaded');
     expect(
-        (accountWrites: service.created, status: status, afterLock: afterLock),
+        (accountWrites: service.created, status: status, afterIdle: afterIdle),
         (
           accountWrites: 1,
           status: AuthStatus.authenticated,
-          afterLock: AuthStatus.locked
+          afterIdle: AuthStatus.locked
         ));
   });
 }

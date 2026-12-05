@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/session_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../services/backup_service.dart';
 import '../../services/key_service.dart';
@@ -467,7 +468,13 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
       }
       await container.read(authProvider.notifier).onAccountCreated();
 
-      if (mounted) context.go('/risk-disclosure');
+      if (mounted) {
+        context.go('/risk-disclosure');
+      } else {
+        // The screen has gone, so no risk disclosure follows and no tap may
+        // come: the inactivity timer starts here, as a touch would start it.
+        container.read(sessionProvider.notifier).recordActivity();
+      }
     } catch (e) {
       debugPrint('Restore error: $e');
       if (mounted) {
