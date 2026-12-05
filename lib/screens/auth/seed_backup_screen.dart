@@ -2,9 +2,9 @@
 //
 // The first screen a new holder meets after key generation, and the one
 // Settings reopens. The grid is the instrument: all 24 words on one screen,
-// numbered, nothing decorative. The logic (the reveal gate, the copy with the
-// clipboard clear, the confirmation, the continue) is the 2.1.0 screen's,
-// unchanged.
+// numbered, nothing decorative. The copy with the clipboard clear, the
+// confirmation and the continue are the 2.1.0 screen's; when the reveal asks
+// for the device credential is stated at _onRevealTapped.
 //
 // Copyright 2026 Soqucoin Labs Inc.
 
