@@ -1,6 +1,6 @@
 // The encrypted backup read back on the restore screen: the import installs
-// no vault the file carries, and the picker path leaves no uncaught error and
-// no cached copy of the file.
+// no vault the file carries, the picker and clipboard paths leave no uncaught
+// error, and the picker leaves no cached copy of the file.
 
 import 'dart:async';
 import 'dart:convert';
@@ -58,7 +58,8 @@ class _RecordingWallet extends Notifier<WalletState> implements WalletNotifier {
 final List<String> _pickerCalls = [];
 
 Future<void> _pumpRestoreScreen(
-    WidgetTester tester, Future<Object?> Function() pickerAnswer) async {
+    WidgetTester tester, Future<Object?> Function() pickerAnswer,
+    {Future<Object?> Function()? clipboardAnswer}) async {
   tester.view.physicalSize = const Size(430, 1400) * 3;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -70,6 +71,14 @@ Future<void> _pumpRestoreScreen(
     return pickerAnswer();
   });
   addTearDown(() => messenger.setMockMethodCallHandler(_pickerChannel, null));
+  if (clipboardAnswer != null) {
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return clipboardAnswer();
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  }
   await tester.pumpWidget(ProviderScope(
     overrides: [
       authProvider.overrideWith(() => MockAuthNotifier(AuthStatus.locked)),
@@ -178,6 +187,38 @@ void main() {
     await tester.tap(find.text('OPEN ENCRYPTED BACKUP'));
     await tester.pump();
     await tester.pump();
+    expect(_pickerCalls, contains('clear'));
+  });
+
+  // The export's clipboard form of a backup takes the same way into the
+  // password dialog as a picked file; the screen can go while the clipboard
+  // read is pending.
+  testWidgets('the screen gone during a clipboard read of a backup leaves no '
+      'uncaught error', (tester) async {
+    final hold = Completer<Object?>();
+    await _pumpRestoreScreen(tester, () async => null,
+        clipboardAnswer: () => hold.future);
+    final text = 'soqbackup:${base64Encode(_backupFile())}';
+    final errors = await _uncaught(tester, () async {
+      await tester.tap(find.text('PASTE FROM CLIPBOARD'));
+      await tester.pump();
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      hold.complete({'text': text});
+      await tester.pump();
+      await tester.pump();
+    });
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
+  // On Android a copy that fails part way stays in cacheDir/file_picker and
+  // the plugin answers with an error.
+  testWidgets('a picker error still clears the picker copy', (tester) async {
+    await _pumpRestoreScreen(
+        tester, () async => throw PlatformException(code: 'unknown_path'));
+    await tester.tap(find.text('OPEN ENCRYPTED BACKUP'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Unable to open the file picker'), findsOneWidget);
     expect(_pickerCalls, contains('clear'));
   });
 }
