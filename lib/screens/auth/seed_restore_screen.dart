@@ -242,6 +242,17 @@ class _SeedRestoreScreenState extends ConsumerState<SeedRestoreScreen> {
 
     try {
       await ref.read(walletProvider.notifier).restoreFromMnemonic(mnemonic);
+      // The notifier reports a failed restore in its state, not by throwing,
+      // and the session stays as it was. A refused restore stored nothing;
+      // one that failed after its store leaves the restored phrase stored.
+      final error = ref.read(walletProvider).error;
+      if (error != null) {
+        setState(() {
+          _error = error;
+          _restoring = false;
+        });
+        return;
+      }
 
       // SB-F1: a restored wallet must ALSO register the account name that the
       // auth gate (hasAccount → soq_account_name) checks on cold start.
