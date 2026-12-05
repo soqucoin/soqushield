@@ -410,6 +410,16 @@ void main() {
       expect(rows(), hasLength(1));
     });
 
+    /// Neither the state nor any saved partition holds the deposit.
+    Future<void> expectNothingListed() async {
+      expect(container.read(walletProvider).recentTransactions, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys()) {
+        final v = prefs.get(k);
+        if (v is String) expect(v.contains(txid), isFalse, reason: 'key $k');
+      }
+    }
+
     test('4h. a sync retired by a network switch neither blocks the next '
         'sync nor writes past its generation', () async {
       storeWallet(SoqNetwork.mainnet, mainnetAddress);
@@ -421,20 +431,41 @@ void main() {
       expect(rows(), isEmpty);
       final n = container.read(walletProvider.notifier);
 
-      // Away and back: a new generation. Its sync runs while the old one is
-      // still held, and lists the deposit.
+      // A new generation: its refresh runs while the old sync is held.
       await n.setNetwork(SoqNetwork.stagenet);
-      await n.setNetwork(SoqNetwork.mainnet);
+      var done = false;
+      final next = n.refreshBalance().then((_) => done = true);
       await _settle();
-      final listedWhileHeld = rows().length;
+      expect(done, isTrue,
+          reason: 'the held sync of the old generation did not block it');
+
+      // Released while the wallet stays on the other network.
+      hold.complete();
+      await next;
+      await _settle();
+
+      expect(container.read(walletProvider).network, SoqNetwork.stagenet);
+      await expectNothingListed();
+    });
+
+    test('4k. a sync retired by a network switch while it fetches a raw '
+        'transaction writes nothing', () async {
+      storeWallet(SoqNetwork.mainnet, mainnetAddress);
+      final hold = Completer<void>();
+      await bootWith(client(
+          mainnetUtxos: [deposit], mainnetHistory: [listed], holdRaw: hold));
+      // The boot's own sync has read the history and is held at the raw
+      // request for the deposit.
+      await container
+          .read(walletProvider.notifier)
+          .setNetwork(SoqNetwork.stagenet);
+      await _settle();
 
       hold.complete();
       await _settle();
 
-      expect(listedWhileHeld, 1,
-          reason: 'the held sync of the old generation did not block it');
-      expect(rows(), hasLength(1),
-          reason: 'the held sync wrote nothing when it was released');
+      expect(container.read(walletProvider).network, SoqNetwork.stagenet);
+      await expectNothingListed();
     });
 
     test('4i. a refresh that joins a running sync lists a deposit that '
