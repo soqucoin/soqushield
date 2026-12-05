@@ -62,6 +62,33 @@ void main() {
     expect(parseAmount(''), isNull);
   });
 
+  test('one separator with three digits after a group of one to three '
+      'refuses the send, with the two readings', () {
+    for (final (held, whole, decimal) in [
+      ('1.250', '1250', '1.25'),
+      ('1,250', '1250', '1.25'),
+      ('12.500', '12500', '12.5'),
+      ('999.999', '999999', '999.999'),
+      ('1.000', '1000', '1'),
+    ]) {
+      expect(amountRefusal(held),
+          'Write the amount as $whole or as $decimal, without grouping');
+      expect(parseAmount(held), isNull);
+    }
+    for (final (held, amount) in [
+      ('1.25', 1.25),
+      ('1250', 1250.0),
+      ('0.500', 0.5),
+      ('.500', 0.5),
+      ('1.2505', 1.2505),
+      ('1234.567', 1234.567),
+      ('12.50', 12.5),
+    ]) {
+      expect(amountRefusal(held), isNull, reason: held);
+      expect(parseAmount(held), amount);
+    }
+  });
+
   test('a character dropped before the caret leaves the caret before the '
       'point', () {
     // A space typed before the point of 12.5: the text is restored and the

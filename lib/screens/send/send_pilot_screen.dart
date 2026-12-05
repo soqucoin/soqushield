@@ -108,10 +108,21 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
 /// Why the amount field's [text] is not sent, or null when it is sent as
 /// written. Two separators are refused: in 1,250.5 or 1.250,5 one of them
 /// groups thousands, and reading either as the decimal point sends another
-/// amount.
+/// amount. One separator after one to three digits not starting with 0, with
+/// exactly three digits after it, is refused too: 1,250 is 1.25 to a writer
+/// who uses a decimal comma and 1250 to one who groups thousands with it.
 String? amountRefusal(String text) {
   if (RegExp('[.,]').allMatches(text).length > 1) {
     return 'Write the amount with one decimal separator and no grouping';
+  }
+  final grouped =
+      RegExp(r'^([1-9][0-9]{0,2})[.,]([0-9]{3})$').firstMatch(text);
+  if (grouped != null) {
+    final whole = grouped[1]!;
+    final frac = grouped[2]!.replaceFirst(RegExp(r'0+$'), '');
+    final decimal = frac.isEmpty ? whole : '$whole.$frac';
+    return 'Write the amount as $whole${grouped[2]} or as $decimal, '
+        'without grouping';
   }
   return null;
 }
