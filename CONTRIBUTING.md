@@ -8,7 +8,7 @@ SoquShield is the self-custodial wallet for Soqucoin, a Layer 1 network based on
 2. Answer every review thread with the fixing commit or with the reason the finding does not hold, then resolve the thread.
 3. The checks pass: `flutter analyze`, `flutter test`, the store scripts' tests, the store-copy check and gitleaks.
 4. Mark the pull request ready. One approving review is required, and the owner of the GitHub account merges.
-5. Nobody pushes to `main`, force-pushes, or merges their own pull request.
+5. Nobody pushes to `main`, force-pushes, or merges their own pull request into `main`. The integration branch `swap/port` is the one exception: a pull request into it needs no approving review, and its author merges it once the checks pass and every review thread is resolved. The owner of the GitHub account merges `swap/port` into `main` at each milestone.
 
 One pull request per change. A change to key handling, signing, the transaction builder, backups, authentication or a network path is security relevant and travels alone. Its pull request body opens with a threat and state pass written before the first line of code: what a wrong, stale or hostile input can do, and the proof that the amount a person approved on the review screen is the only amount the transaction carries.
 
@@ -20,7 +20,7 @@ A commit message describes the change in ten lines or fewer. It names no person 
 
 - Non-custodial. Keys are generated and held on the device. No part of the app or its services holds anyone's money or can move it.
 - No wallet runs on a server. The app talks to public nodes and indexers, and every host it names is on the allowlist in `test/lite_scope_test.dart`, which the test suite enforces.
-- Every transaction is signed with ML-DSA-44 (FIPS 204). No other signature scheme enters the signing path.
+- Every Soqucoin transaction is signed with ML-DSA-44 (FIPS 204). No other signature scheme enters the Soqucoin signing path. The one exception is the per-swap secp256k1 key of an atomic swap. It is derived from the wallet's seed on a path of its own, it signs only the claim or the refund on the other chain, never a Soqucoin transaction, and the app holds no balance on that chain.
 - Soqucoin is described as based on Dogecoin Core. The word fork is not used.
 - Stagenet shows no money figure. A price shown beside a mainnet amount is a reading of a public market feed: the SOQ amount is what the transaction carries, and no chart, no change figure and no portfolio framing appear anywhere.
 
