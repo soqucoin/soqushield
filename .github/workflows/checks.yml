@@ -45,6 +45,13 @@ jobs:
       - run: flutter pub get
       - run: sh native/dilithium/build_cli_dylib.sh
       - run: flutter test
+      - name: Swap package tests
+        # packages/soq_swap, when it exists, is a pure Dart package with a pubspec
+        # of its own. Its tests run under dart test, after the host library above.
+        run: |
+          if [ -d packages/soq_swap ]; then
+            (cd packages/soq_swap && dart pub get && dart test)
+          fi
 
   scripts:
     runs-on: ubuntu-latest
