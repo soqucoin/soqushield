@@ -17,7 +17,8 @@ file is the short form a coding assistant needs before it writes a line.
   signature scheme enters the Soqucoin signing path. The one exception is the
   per-swap secp256k1 key of an atomic swap: derived from the wallet's seed on a
   path of its own, it signs only the claim or the refund on the other chain,
-  never a Soqucoin transaction, and the app holds no balance on that chain.
+  never a Soqucoin transaction or anything for the bridge, and the app holds no
+  balance on that chain.
 - Soqucoin is described as based on Dogecoin Core. The word fork is not used.
 - Amounts, fees and coin selection stay in koinu. Nothing the wallet does is
   derived from a price.

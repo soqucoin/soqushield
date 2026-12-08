@@ -20,7 +20,7 @@ A commit message describes the change in ten lines or fewer. It names no person 
 
 - Non-custodial. Keys are generated and held on the device. No part of the app or its services holds anyone's money or can move it.
 - No wallet runs on a server. The app talks to public nodes and indexers, and every host it names is on the allowlist in `test/lite_scope_test.dart`, which the test suite enforces.
-- Every Soqucoin transaction is signed with ML-DSA-44 (FIPS 204). No other signature scheme enters the Soqucoin signing path. The one exception is the per-swap secp256k1 key of an atomic swap. It is derived from the wallet's seed on a path of its own, it signs only the claim or the refund on the other chain, never a Soqucoin transaction, and the app holds no balance on that chain.
+- Every Soqucoin transaction is signed with ML-DSA-44 (FIPS 204). No other signature scheme enters the Soqucoin signing path. The one exception is the per-swap secp256k1 key of an atomic swap. It is derived from the wallet's seed on a path of its own, it signs only the claim or the refund on the other chain, never a Soqucoin transaction or anything for the bridge, and the app holds no balance on that chain.
 - Soqucoin is described as based on Dogecoin Core. The word fork is not used.
 - Stagenet shows no money figure. A price shown beside a mainnet amount is a reading of a public market feed: the SOQ amount is what the transaction carries, and no chart, no change figure and no portfolio framing appear anywhere.
 
