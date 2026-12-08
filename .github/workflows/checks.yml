@@ -31,6 +31,13 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Swap package dependencies
+        # packages/soq_swap resolves on its own pubspec, so flutter analyze can
+        # read a test that imports package:soq_swap. The versions are the lockfile's.
+        run: |
+          if [ -d packages/soq_swap ]; then
+            (cd packages/soq_swap && dart pub get --enforce-lockfile)
+          fi
       - run: flutter analyze
 
   test:
@@ -47,10 +54,11 @@ jobs:
       - run: flutter test
       - name: Swap package tests
         # packages/soq_swap, when it exists, is a pure Dart package with a pubspec
-        # of its own. Its tests run under dart test, after the host library above.
+        # of its own. Its tests run under dart test, after the host library above,
+        # on the versions its pubspec.lock pins.
         run: |
           if [ -d packages/soq_swap ]; then
-            (cd packages/soq_swap && dart pub get && dart test)
+            (cd packages/soq_swap && dart pub get --enforce-lockfile && dart test)
           fi
 
   scripts:
