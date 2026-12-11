@@ -1,4 +1,4 @@
-// tx/sighash_node_test.go at SDK 23357ba35. test/vectors/
+// tx/sighash_node_test.go at SDK 6f003755e. test/vectors/
 // sighash_node_vector.json was recorded from the node's own
 // sdk_sighash_vector_tests suite, which builds the transaction below from
 // the same fixed fields, signs both inputs through ProduceSignature with a

@@ -1,4 +1,4 @@
-// htlc/spend_test.go at SDK 23357ba35: the tests of verifySpend. The tests
+// htlc/spend_test.go at SDK 6f003755e: the tests of verifySpend. The tests
 // of the builders come with task 5. The spends read here are the fixture's
 // hand-made ones (test/support/world.dart), signed with the host library,
 // and the verifier passed in is the host library as well.

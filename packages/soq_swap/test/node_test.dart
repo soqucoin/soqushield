@@ -1,4 +1,4 @@
-// htlc/node_test.go at SDK 23357ba35: the tests of reading a spend. The node
+// htlc/node_test.go at SDK 6f003755e: the tests of reading a spend. The node
 // calls and their tests come with task 6.
 import 'dart:typed_data';
 

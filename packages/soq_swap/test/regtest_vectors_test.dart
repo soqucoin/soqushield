@@ -1,4 +1,4 @@
-// htlc/regtest_vectors_test.go at SDK 23357ba35. test/vectors/
+// htlc/regtest_vectors_test.go at SDK 6f003755e. test/vectors/
 // regtest_spends.json holds one claim and one refund that a node accepted
 // and mined: the SDK's integration harness built them, sent them to a
 // regtest node and wrote them out once each was in a block. The file's
