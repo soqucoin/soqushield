@@ -5,7 +5,6 @@
 /// each decoder refuses the other's version.
 library;
 
-import 'dart:convert' show utf8;
 import 'dart:typed_data';
 
 import 'errors.dart';
@@ -137,12 +136,16 @@ String encodeBech32m(String hrp, int version, List<int> program) {
 /// refused with [SwapErrorKind.unsupportedWitnessVersion]: paying it would
 /// make an output nothing authorises. The program is 32 bytes and no other
 /// length.
+///
+/// Every character is checked against 33 to 126 before the string is
+/// lowercased, as [decodeWitnessV6] and the node's decoder do, so a case
+/// mapping from outside ASCII never reaches the alphabet check.
 ({int version, Uint8List program}) decodeBech32m(String hrp, String address) {
-  final length = utf8.encode(address).length;
-  if (length > maxAddressLength) {
+  _printableAscii(address);
+  if (address.length > maxAddressLength) {
     throw SwapException(
       SwapErrorKind.invalidLength,
-      '$length characters, limit $maxAddressLength',
+      '${address.length} characters, limit $maxAddressLength',
     );
   }
   final lower = address.toLowerCase();
@@ -189,6 +192,21 @@ String encodeBech32m(String hrp, int version, List<int> program) {
     );
   }
   return (version: version, program: program);
+}
+
+/// Refuses a character below 33 or above 126, a space included, with
+/// [SwapErrorKind.invalidChar]. It runs before any case mapping: outside
+/// ASCII a letter can lowercase to an ASCII one, the Kelvin sign to k.
+void _printableAscii(String address) {
+  for (var i = 0; i < address.length; i++) {
+    final c = address.codeUnitAt(i);
+    if (c < 33 || c > 126) {
+      throw SwapException(
+        SwapErrorKind.invalidChar,
+        'character 0x${c.toRadixString(16).padLeft(2, '0')} at offset $i',
+      );
+    }
+  }
 }
 
 /// The groups of five bits written from [from] to the end of [address], an
@@ -336,16 +354,11 @@ Uint8List decodeWitnessV6(String hrp, String address) {
   if (address.isEmpty) {
     throw const SwapException(SwapErrorKind.invalidLength, 'empty string');
   }
+  _printableAscii(address);
   var lower = false;
   var upper = false;
-  for (var i = 0; i < address.length; i++) {
-    final c = address.codeUnitAt(i);
-    if (c < 33 || c > 126) {
-      throw SwapException(
-        SwapErrorKind.invalidChar,
-        'byte 0x${c.toRadixString(16).padLeft(2, '0')} at offset $i',
-      );
-    } else if (c >= 0x61 && c <= 0x7a) {
+  for (final c in address.codeUnits) {
+    if (c >= 0x61 && c <= 0x7a) {
       lower = true;
     } else if (c >= 0x41 && c <= 0x5a) {
       upper = true;
