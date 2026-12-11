@@ -9,3 +9,24 @@
 /// package imports no Flutter, holds no private key and makes no network
 /// call: the signer, the verifier and the node are passed in.
 library;
+
+export 'src/bech32m.dart'
+    show
+        decodeBech32m,
+        decodeWitnessV6,
+        encodeBech32m,
+        encodeWitnessV6,
+        hrpOf,
+        isSupportedWitnessVersion,
+        maxAddressLength,
+        networkOf,
+        scriptFor,
+        witnessProgramScript,
+        witnessProgramSize,
+        witnessV6;
+export 'src/bytes.dart' show bytesEqual, bytesToHex, hexToBytes, sha256Of;
+export 'src/errors.dart';
+export 'src/network.dart';
+export 'src/script_number.dart';
+export 'src/sizes.dart';
+export 'src/v6_template.dart';
