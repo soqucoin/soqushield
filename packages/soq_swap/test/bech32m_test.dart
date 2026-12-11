@@ -1,4 +1,4 @@
-// The payment address codec, address/bech32m_test.go at SDK 23357ba35: one
+// The payment address codec, address/bech32m_test.go at SDK 6f003755e: one
 // test per Go test, under the Go test's name, for the four the port's
 // functions cover (TestScriptHash and TestAddressToScriptHash have no
 // counterpart). The last test is the port's own.
