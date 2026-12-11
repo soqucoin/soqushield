@@ -1,4 +1,4 @@
-// Node-derived key vectors, keys/node_vectors_test.go:20-45 at SDK 23357ba35
+// Node-derived key vectors, keys/node_vectors_test.go:20-45 at SDK 6f003755e
 // (the 2026-09-03 review). Public keys come from FIPS 204 KeyGen_internal on
 // the seed, through the host library; the witness program and both
 // addresses were produced by the node's own EncodeDilithiumAddress,

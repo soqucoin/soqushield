@@ -1,5 +1,5 @@
 // The witness address vectors shared with the node,
-// address/witness_address_vectors_test.go at SDK 23357ba35: one test here
+// address/witness_address_vectors_test.go at SDK 6f003755e: one test here
 // per Go test, under the Go test's name. The file is a byte-for-byte copy of
 // src/test/data/witness_address_vectors.json in the soqucoin repository at
 // ed615ae9333275a05b392b16e95c8f2d9039757c, pinned by its SHA-256.
