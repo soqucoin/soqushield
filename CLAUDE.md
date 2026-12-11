@@ -13,8 +13,12 @@ file is the short form a coding assistant needs before it writes a line.
 - No wallet runs on a server. The app talks to public nodes and indexers. Every
   host it names is on the allowlist in `test/lite_scope_test.dart`, which the
   suite enforces. Adding a host means adding it there first.
-- Every transaction is signed with ML-DSA-44 (FIPS 204). No other signature
-  scheme enters the signing path.
+- Every Soqucoin transaction is signed with ML-DSA-44 (FIPS 204). No other
+  signature scheme enters the Soqucoin signing path. The one exception is the
+  per-swap secp256k1 key of an atomic swap: derived from the wallet's seed on a
+  path of its own, it signs only the claim or the refund on the other chain,
+  never a Soqucoin transaction or anything for the bridge, and the app holds no
+  balance on that chain.
 - Soqucoin is described as based on Dogecoin Core. The word fork is not used.
 - Amounts, fees and coin selection stay in koinu. Nothing the wallet does is
   derived from a price.
@@ -41,7 +45,11 @@ file is the short form a coding assistant needs before it writes a line.
 5. The checks pass: `flutter analyze`, `flutter test`, the store scripts' tests,
    the store-copy check and gitleaks.
 6. One approving review is required and the account holder merges. Nobody pushes
-   to `main`, force-pushes, or merges their own pull request.
+   to `main`, force-pushes, or merges their own pull request into `main`. The
+   integration branch `swap/port` is the one exception: a pull request into it
+   needs no approving review, and its author merges it once the checks pass and
+   every review thread is resolved. The account holder merges `swap/port` into
+   `main` at each milestone.
 
 ## Commit messages
 
