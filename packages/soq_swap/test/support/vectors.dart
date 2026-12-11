@@ -11,8 +11,8 @@ import 'dart:typed_data';
 import 'package:hashlib/hashlib.dart';
 import 'package:soq_swap/soq_swap.dart';
 
-/// The SDK commit the vector copies are taken from.
-const String sdkCommit = '23357ba35';
+/// The SDK commit the vector copies are taken from, release v0.8.0.
+const String sdkCommit = '6f003755e';
 
 /// Each copy under test/vectors: its path in the SDK and its SHA-256 at
 /// [sdkCommit].
