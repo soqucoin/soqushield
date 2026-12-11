@@ -183,3 +183,172 @@ Future<WitnessAddressVectors> loadWitnessAddressVectors() async {
     ],
   );
 }
+
+/// A spend of regtest_spends.json: one claim and one refund that a node
+/// accepted and mined (htlc/regtest_vectors_test.go:31-46).
+typedef MinedSpend = ({
+  String kind,
+  Uint8List hash,
+  Uint8List payeeHash,
+  Uint8List payerHash,
+  int lockHeight,
+  String fundedTxid,
+  int fundedVout,
+  int fundedValue,
+  int outputValue,
+  Uint8List outputScript,
+  List<Uint8List> witness,
+  String txid,
+  String raw,
+  int minedAtHeight,
+});
+
+/// The two mined spends, the claim first, from the pinned copy
+/// (loadMinedSpends).
+Future<List<MinedSpend>> loadMinedSpends() async {
+  final raw = await vectorBytes('regtest_spends.json');
+  final file = json.decode(utf8.decode(raw)) as Map<String, Object?>;
+  final source = file['source'] as String? ?? '';
+  final spends = [
+    for (final row in file['spends'] as List)
+      () {
+        final m = row as Map<String, Object?>;
+        return (
+          kind: m['kind'] as String,
+          hash: hexToBytes(m['hash'] as String),
+          payeeHash: hexToBytes(m['payee_hash'] as String),
+          payerHash: hexToBytes(m['payer_hash'] as String),
+          lockHeight: m['lock_height'] as int,
+          fundedTxid: m['funded_txid'] as String,
+          fundedVout: m['funded_vout'] as int,
+          fundedValue: m['funded_value'] as int,
+          outputValue: m['output_value'] as int,
+          outputScript: hexToBytes(m['output_script'] as String),
+          witness: [
+            for (final item in m['witness'] as List) hexToBytes(item as String),
+          ],
+          txid: m['txid'] as String,
+          raw: m['raw'] as String,
+          minedAtHeight: m['mined_at_height'] as int,
+        );
+      }(),
+  ];
+  if (source.isEmpty ||
+      spends.length != 2 ||
+      spends[0].kind != 'claim' ||
+      spends[1].kind != 'refund') {
+    throw StateError(
+      'fixture shape: source "$source", ${spends.length} spends',
+    );
+  }
+  return spends;
+}
+
+/// An input of sighash_node_vector.json.
+typedef NodeVectorInput = ({
+  String txid,
+  int vout,
+  int value,
+  int sequence,
+  Uint8List scriptPubKey,
+});
+
+/// An output of sighash_node_vector.json.
+typedef NodeVectorOutput = ({int value, Uint8List scriptPubKey});
+
+/// sighash_node_vector.json: a two-input payment the node built, signed and
+/// serialized itself (tx/sighash_node_test.go:41-68).
+final class NodeVector {
+  const NodeVector({
+    required this.description,
+    required this.nodeSource,
+    required this.seedLabel,
+    required this.seed,
+    required this.packedSha256,
+    required this.program,
+    required this.addressSq,
+    required this.version,
+    required this.lockTime,
+    required this.inputs,
+    required this.outputs,
+    required this.digests,
+    required this.witness,
+    required this.txid,
+    required this.signedTx,
+  });
+
+  final String description;
+  final String nodeSource;
+  final String seedLabel;
+  final Uint8List seed;
+  final String packedSha256;
+  final String program;
+  final String addressSq;
+  final int version;
+  final int lockTime;
+  final List<NodeVectorInput> inputs;
+  final List<NodeVectorOutput> outputs;
+  final List<String> digests;
+  final List<List<Uint8List>> witness;
+  final String txid;
+  final String signedTx;
+}
+
+/// The node vector, from the pinned copy (loadNodeVector).
+Future<NodeVector> loadNodeVector() async {
+  final raw = await vectorBytes('sighash_node_vector.json');
+  final v = json.decode(utf8.decode(raw)) as Map<String, Object?>;
+  final key = v['key'] as Map<String, Object?>;
+  final vector = NodeVector(
+    description: v['description'] as String,
+    nodeSource: v['node_source'] as String,
+    seedLabel: key['seed_label'] as String,
+    seed: hexToBytes(key['seed'] as String),
+    packedSha256: key['packed_sha256'] as String,
+    program: key['program'] as String,
+    addressSq: key['address_sq'] as String,
+    version: v['version'] as int,
+    lockTime: v['locktime'] as int,
+    inputs: [
+      for (final row in v['inputs'] as List)
+        () {
+          final i = row as Map<String, Object?>;
+          return (
+            txid: i['txid'] as String,
+            vout: i['vout'] as int,
+            value: i['value'] as int,
+            sequence: i['sequence'] as int,
+            scriptPubKey: hexToBytes(i['script_pubkey'] as String),
+          );
+        }(),
+    ],
+    outputs: [
+      for (final row in v['outputs'] as List)
+        () {
+          final o = row as Map<String, Object?>;
+          return (
+            value: o['value'] as int,
+            scriptPubKey: hexToBytes(o['script_pubkey'] as String),
+          );
+        }(),
+    ],
+    digests: (v['digests'] as List).cast<String>(),
+    witness: [
+      for (final stack in v['witness'] as List)
+        [for (final item in stack as List) hexToBytes(item as String)],
+    ],
+    txid: v['txid'] as String,
+    signedTx: v['signed_tx'] as String,
+  );
+  if (vector.inputs.length != 2 ||
+      vector.outputs.length != 2 ||
+      vector.digests.length != 2 ||
+      vector.witness.length != 2) {
+    throw StateError(
+      'fixture shape: ${vector.inputs.length} inputs, '
+      '${vector.outputs.length} outputs, ${vector.digests.length} digests, '
+      '${vector.witness.length} witnesses',
+    );
+  }
+  return vector;
+}

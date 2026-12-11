@@ -1,0 +1,228 @@
+// tx/sighash_node_test.go at SDK 6f003755e. test/vectors/
+// sighash_node_vector.json was recorded from the node's own
+// sdk_sighash_vector_tests suite, which builds the transaction below from
+// the same fixed fields, signs both inputs through ProduceSignature with a
+// fixed ML-DSA-44 key, and asserts the same digests and txid. The two files
+// pin each other: a change to the BIP 143 preimage on either side fails one
+// of them.
+//
+// The signature is the node's, so the package's sigHash is shown to produce
+// the message the node signed: an ML-DSA signature verifies over exactly one
+// message, so the host library passing over the package's digest is the
+// proof. The node's ML-DSA signing is randomised, so the witness here is one
+// run's output; the digests, txid and key are deterministic.
+//
+// The Go file's VerifyInput, the check of a payment input's witness, comes
+// with task 6; here the node's signatures are checked with the host library
+// over the recomputed digests directly.
+import 'dart:convert' show utf8;
+import 'dart:typed_data';
+
+import 'package:soq_swap/soq_swap.dart';
+import 'package:test/test.dart';
+
+import 'support/mldsa.dart';
+import 'support/vectors.dart';
+
+/// buildNodeVector: the fixture's transaction from its fields through the
+/// package's own constructors, unsigned.
+SoqTransaction buildNodeVector(NodeVector v) {
+  final tx = SoqTransaction(version: v.version, lockTime: v.lockTime);
+  for (final (i, input) in v.inputs.indexed) {
+    tx.addInput(
+      txid: input.txid,
+      vout: input.vout,
+      value: input.value,
+      scriptPubKey: input.scriptPubKey,
+      address: v.addressSq,
+    );
+    expect(
+      tx.inputs[i].sequence,
+      input.sequence,
+      reason: 'input $i: addInput sequence, node used ${input.sequence}',
+    );
+  }
+  for (final output in v.outputs) {
+    tx.addOutput(output.value, output.scriptPubKey);
+  }
+  return tx;
+}
+
+/// attachNodeWitness: the node's witness stacks on the rebuilt transaction.
+void attachNodeWitness(NodeVector v, SoqTransaction tx) {
+  for (final (i, stack) in v.witness.indexed) {
+    expect(stack.length, 2, reason: 'input $i: node witness items');
+    tx.inputs[i].witness = [
+      Uint8List.fromList(stack[0]),
+      Uint8List.fromList(stack[1]),
+    ];
+  }
+}
+
+/// The raw key and signature of a payment witness: 0x00 and the key, the
+/// signature and the hash type byte.
+(Uint8List key, Uint8List signature, int hashType) rawForms(
+  List<Uint8List> witness,
+) => (
+  witness[1].sublist(1),
+  witness[0].sublist(0, signatureSize),
+  witness[0][signatureSize],
+);
+
+void main() {
+  late NodeVector v;
+  late HostMlDsa44 host;
+
+  setUpAll(() async {
+    v = await loadNodeVector();
+    host = await HostMlDsa44.load();
+  });
+
+  test('TestSighashMatchesNodeVector', () {
+    final tx = buildNodeVector(v);
+
+    // The digests the node handed its signer, from the unsigned transaction.
+    for (final (i, want) in v.digests.indexed) {
+      expect(
+        bytesToHex(sigHash(tx, i, sigHashAll)),
+        want,
+        reason: 'input $i: the package sighash against the node\'s',
+      );
+    }
+    expect(tx.txid(), v.txid, reason: 'unsigned txid');
+
+    attachNodeWitness(v, tx);
+
+    // Byte-identical to the node's serialization of its signed transaction.
+    expect(
+      tx.serializeHex(),
+      v.signedTx,
+      reason: 'the serialized transaction differs from the node\'s',
+    );
+    expect(tx.txid(), v.txid, reason: 'signed txid');
+
+    // The node's signatures verify over the package's digests: the package
+    // signs the message the node signs. The hash type byte the node wrote is
+    // SIGHASH_ALL, and the signature verifies over the digest recomputed
+    // with it and over the recorded digest alike.
+    for (final (i, input) in tx.inputs.indexed) {
+      final (key, signature, hashType) = rawForms(input.witness);
+      expect(hashType, sigHashAll, reason: 'input $i: hash type');
+      expect(key.length, publicKeySize, reason: 'input $i: key length');
+      expect(input.witness[1][0], 0x00, reason: 'input $i: key prefix');
+      expect(
+        host.verify(key, sigHash(tx, i, hashType), signature),
+        isTrue,
+        reason: 'input $i: node signature over the recomputed digest',
+      );
+      expect(
+        host.verify(key, hexToBytes(v.digests[i]), signature),
+        isTrue,
+        reason: 'input $i: node signature over the recorded digest',
+      );
+    }
+  });
+
+  test('TestNodeVectorKeyIsTheSeedKey', () {
+    expect(v.seed, sha256Of(utf8.encode('soqucoin')), reason: v.seedLabel);
+    final (pk, sk) = host.keypairFromSeed(v.seed);
+    expect(
+      bytesToHex(sha256Of([...sk, ...pk])),
+      v.packedSha256,
+      reason: 'the seed key differs from the key the node signed with',
+    );
+    final program = sha256Of(pk);
+    expect(encodeBech32m('sq', 1, program), v.addressSq);
+    expect(bytesToHex(program), v.program);
+    for (final (i, stack) in v.witness.indexed) {
+      expect(
+        stack[1].sublist(1),
+        pk,
+        reason: 'input $i: node witness public key is not the seed key\'s',
+      );
+    }
+  });
+
+  // Every field the BIP 143 preimage commits to, mutated one at a time, must
+  // change the digest of exactly the inputs whose preimage carries the
+  // field, and the node's signature then fails over the moved digest. The
+  // value and scriptCode of one input reach only that input's digest;
+  // outpoints and sequences (hashPrevouts, hashSequence), outputs, version
+  // and locktime reach both. A mutation of the witness moves no digest. A
+  // test that only checked the happy path could not tell a correct preimage
+  // from one that hashes the whole transaction.
+  test('TestNodeVectorRejectsEveryPreimageMutation', () {
+    final cases = <(String, void Function(SoqTransaction), List<int>, bool)>[
+      ('input 0 value', (tx) => tx.inputs[0].value++, [0], false),
+      ('input 1 value', (tx) => tx.inputs[1].value++, [1], false),
+      ('input 0 sequence', (tx) => tx.inputs[0].sequence--, [0, 1], false),
+      ('input 1 sequence', (tx) => tx.inputs[1].sequence--, [0, 1], false),
+      (
+        'input 0 scriptCode',
+        (tx) => tx.inputs[0].scriptPubKey[33] ^= 0x01,
+        [0],
+        false,
+      ),
+      ('input 1 outpoint vout', (tx) => tx.inputs[1].vout++, [0, 1], false),
+      (
+        'input 0 outpoint txid',
+        (tx) => tx.inputs[0].txid[0] ^= 0x01,
+        [0, 1],
+        false,
+      ),
+      ('output 0 value', (tx) => tx.outputs[0].value++, [0, 1], false),
+      (
+        'output 1 script',
+        (tx) => tx.outputs[1].scriptPubKey[5] ^= 0x01,
+        [0, 1],
+        false,
+      ),
+      ('version', (tx) => tx.version++, [0, 1], false),
+      ('locktime', (tx) => tx.lockTime++, [0, 1], false),
+      (
+        'input 0 signature byte',
+        (tx) => tx.inputs[0].witness[0][100] ^= 0x01,
+        [0],
+        true,
+      ),
+      (
+        'input 0 public key byte',
+        (tx) => tx.inputs[0].witness[1][7] ^= 0x01,
+        [0],
+        true,
+      ),
+    ];
+    for (final (name, mutate, fail, witness) in cases) {
+      final tx = buildNodeVector(v);
+      attachNodeWitness(v, tx);
+      mutate(tx);
+      final mustFail = fail.toSet();
+      for (final (i, input) in tx.inputs.indexed) {
+        final digest = sigHash(tx, i, sigHashAll);
+        // A preimage mutation moves the digest of exactly the failing
+        // inputs; a witness mutation moves none.
+        final moved = bytesToHex(digest) != v.digests[i];
+        expect(
+          moved,
+          mustFail.contains(i) && !witness,
+          reason: '$name: input $i digest moved',
+        );
+        final (key, signature, _) = rawForms(input.witness);
+        expect(
+          host.verify(key, digest, signature),
+          !mustFail.contains(i),
+          reason: '$name: input $i verifies after the mutation',
+        );
+      }
+    }
+    // The hash type byte is outside the signature and moves no digest; the
+    // node computes the digest from it, so a changed byte is a refusal of
+    // the witness's form, which the payment verifier of task 6 makes.
+    final tx = buildNodeVector(v);
+    attachNodeWitness(v, tx);
+    tx.inputs[1].witness[0][signatureSize] = 0x02;
+    for (final (i, _) in tx.inputs.indexed) {
+      expect(bytesToHex(sigHash(tx, i, sigHashAll)), v.digests[i]);
+    }
+  });
+}
