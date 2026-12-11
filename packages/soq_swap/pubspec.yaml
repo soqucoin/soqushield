@@ -1,0 +1,13 @@
+name: soq_swap
+description: The Soqucoin side of an atomic swap, a pure Dart port of the SDK's htlc package. It imports no Flutter.
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  hashlib: ^1.19.2
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0
