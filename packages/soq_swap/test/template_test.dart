@@ -1,6 +1,5 @@
 // The template, htlc/template_test.go at SDK 23357ba35: one test here per
-// Go test, under the Go test's name. The lock push at the boundary heights
-// (TestLockHeightPushAtTheBoundaryHeights) is task 3's.
+// Go test, under the Go test's name.
 import 'dart:typed_data';
 
 import 'package:soq_swap/soq_swap.dart';
@@ -51,6 +50,61 @@ void main() {
       nodeVectorParams(),
       reason: "parseScript read other parameters from the node's vector",
     );
+  });
+
+  // The lock height is a script number of one to four bytes, written as a
+  // data push. The node asserts the template at one height, 500, so the
+  // bytes below are pinned by the SDK alone until the node carries a vectors
+  // file for them: each row is the push as the node's CScriptNum serializer
+  // writes the number (little-endian, a zero byte added when the top bit of
+  // the last byte is set), worked out by hand. The heights are the edges of
+  // each length, the two sides of the OP_1 to OP_16 range that another
+  // builder would write as one opcode, and the two sides of 65,536, where
+  // the three-byte form stops carrying the added zero.
+  test('TestLockHeightPushAtTheBoundaryHeights', () {
+    const cases = [
+      (1, '0101'),
+      (16, '0110'),
+      (17, '0111'),
+      (127, '017f'),
+      (128, '028000'),
+      (255, '02ff00'),
+      (256, '020001'),
+      (32767, '02ff7f'),
+      (32768, '03008000'),
+      (65535, '03ffff00'),
+      (65536, '03000001'),
+      (8388607, '03ffff7f'),
+      (8388608, '0400008000'),
+      (499999999, '04ff64cd1d'),
+    ];
+    for (final (height, pushHex) in cases) {
+      final p = nodeVectorParams().copyWith(lockHeight: height);
+      final script = p.script();
+      final push = hexToBytes(pushHex);
+      expect(
+        script.length,
+        115 + push.length - 1,
+        reason: 'height $height: script length',
+      );
+      expect(
+        script.sublist(76, 76 + push.length),
+        push,
+        reason: 'height $height: push',
+      );
+      expect(
+        script[76 + push.length],
+        0xb1,
+        reason:
+            'height $height: the byte after the push is '
+            'OP_CHECKLOCKTIMEVERIFY',
+      );
+      expect(
+        V6Params.parseScript(script),
+        p,
+        reason: 'height $height: parseScript',
+      );
+    }
   });
 
   test('TestValidateHoldsTheLockHeightToABlockHeight', () {
