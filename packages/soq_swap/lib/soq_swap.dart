@@ -35,12 +35,15 @@ export 'src/bytes.dart'
         sha256d,
         u32le;
 export 'src/errors.dart';
+export 'src/fees.dart';
 export 'src/network.dart';
 export 'src/script_number.dart';
 export 'src/secret.dart';
 export 'src/sighash.dart';
+export 'src/signer.dart';
 export 'src/sizes.dart';
 export 'src/spend.dart';
 export 'src/transaction.dart';
+export 'src/utxo.dart';
 export 'src/v6_template.dart';
 export 'src/verifier.dart';

@@ -1,8 +1,10 @@
-// The fixture of htlc/spend_test.go:23-157: a contract between a payee and a
-// payer on the "sq" prefix, a stranger's key on the same prefix, a key on the
-// stagenet prefix, the secret, the funded output, and the hand-made spends
-// the tests of task 4 read. The builders of task 5 make the same spends; the
-// hand-made ones here are the shapes the Go fixture's handSpend writes.
+// The fixture of htlc/spend_test.go:23-157 and :108-134, :409-446, :815-822:
+// a contract between a payee and a payer on the "sq" prefix, a stranger's
+// key on the same prefix, a key on the stagenet prefix, the secret, the
+// funded output, one signer that holds all four keys, and the test signers
+// the Go tests wrap it in. The claim and the refund come from the builders,
+// as the Go fixture's do; handSpend writes the shapes the builders refuse
+// to make.
 import 'dart:convert' show base64, latin1;
 import 'dart:typed_data';
 
@@ -31,9 +33,10 @@ const int testFundedValue = 5 * 100000000;
 /// A three-byte script number, as a mainnet lock is.
 const int testLockHeight = 70000;
 
-/// The fees task 5's builders pay at [testFeeRate] for a lock height from
-/// 32,768: a claim and a refund. verifySpend does not read the fee; the
-/// values here keep the fixture's spends the ones the builders make.
+/// The fees the builders pay at [testFeeRate] for a lock height from
+/// 32,768, as [testLockHeight] is: a claim and a refund. The tests that
+/// pin the fee rule compute the size themselves; these are the figures the
+/// guide names.
 const int testClaimFee = 1676000;
 const int testRefundFee = 1667000;
 
@@ -56,6 +59,111 @@ final class HostVerifier implements Verifier {
   }
 }
 
+/// The keys.Manager of the Go fixture: a [Signer] over the host library
+/// that holds the fixture's keys by address and throws for any other.
+final class HostSigner implements Signer {
+  HostSigner(this.host, Iterable<Party> parties)
+    : _parties = {for (final p in parties) p.address: p};
+
+  final HostMlDsa44 host;
+  final Map<String, Party> _parties;
+
+  Party _party(String address) {
+    final party = _parties[address];
+    if (party == null) throw StateError('the signer holds no key for $address');
+    return party;
+  }
+
+  @override
+  Uint8List publicKeyFor(String address) => _party(address).publicKey;
+
+  @override
+  Uint8List sign(String address, Uint8List digest) =>
+      host.sign(_party(address).secretKey, digest);
+}
+
+/// counting (spend_test.go:109-115): a signer that counts what it was
+/// asked to sign.
+final class CountingSigner implements Signer {
+  CountingSigner(this.inner);
+
+  final Signer inner;
+  int signs = 0;
+
+  @override
+  Uint8List publicKeyFor(String address) => inner.publicKeyFor(address);
+
+  @override
+  Uint8List sign(String address, Uint8List digest) {
+    signs++;
+    return inner.sign(address, digest);
+  }
+}
+
+/// faulty (spend_test.go:410-446): a signer that does one thing wrong.
+final class FaultySigner implements Signer {
+  FaultySigner(
+    this.inner, {
+    this.otherKey,
+    this.signAs,
+    this.flipDigest = false,
+    this.shortSignature = false,
+    this.signError,
+    this.publicKeyError,
+  });
+
+  final Signer inner;
+
+  /// Returned by [publicKeyFor] when set.
+  final Uint8List? otherKey;
+
+  /// Signs with this address's key when set.
+  final String? signAs;
+
+  /// Signs another digest.
+  final bool flipDigest;
+  final bool shortSignature;
+  final Object? signError;
+  final Object? publicKeyError;
+
+  @override
+  Uint8List publicKeyFor(String address) {
+    if (publicKeyError != null) throw publicKeyError!;
+    if (otherKey != null) return otherKey!;
+    return inner.publicKeyFor(address);
+  }
+
+  @override
+  Uint8List sign(String address, Uint8List digest) {
+    if (signError != null) throw signError!;
+    var d = digest;
+    if (flipDigest) {
+      d = Uint8List.fromList(digest);
+      d[0] ^= 1;
+    }
+    final signature = inner.sign(signAs ?? address, d);
+    return shortSignature
+        ? Uint8List.sublistView(signature, 0, signature.length - 1)
+        : signature;
+  }
+}
+
+/// sharing (spend_test.go:816-822): a signer that hands out one list of
+/// its own for the key.
+final class SharingSigner implements Signer {
+  SharingSigner(this.inner, this.key);
+
+  final Signer inner;
+  final Uint8List key;
+
+  @override
+  Uint8List publicKeyFor(String address) => key;
+
+  @override
+  Uint8List sign(String address, Uint8List digest) =>
+      inner.sign(address, digest);
+}
+
 final class World {
   World._(
     this.host,
@@ -65,7 +173,7 @@ final class World {
     this.elsewhere,
     this.preimage,
     this.p,
-  );
+  ) : signer = HostSigner(host, [payee, payer, stranger, elsewhere]);
 
   /// newWorld: every key from a seed of one repeated byte, as the Go
   /// fixture derives them (spend_test.go:48-76). A seed whose key starts
@@ -110,19 +218,45 @@ final class World {
   final Uint8List preimage;
   final V6Params p;
 
+  /// w.m: the one signer that holds all four keys.
+  final HostSigner signer;
+
   /// The funded output: w.funded of the Go fixture.
-  final String fundedTxid = '7a' * 32;
-  final int fundedVout = 1;
-  final int fundedValue = testFundedValue;
+  final Utxo funded = Utxo(txid: '7a' * 32, vout: 1, value: testFundedValue);
 
   Verifier get verifier => HostVerifier(host);
 
   Uint8List sign(Party who, List<int> digest) =>
       host.sign(who.secretKey, digest);
 
-  /// A spend before its witness: the funded output in, one output to [to]
-  /// of the funded value less [fee], the sequence and the lock time of the
-  /// branch.
+  /// w.claim: the payee's claim with the secret, to the payee's address,
+  /// from the builder.
+  SoqTransaction claim() => buildClaim(
+    params: p,
+    funded: funded,
+    preimage: preimage,
+    payToAddress: payee.address,
+    feeRate: testFeeRate,
+    signer: signer,
+    signerAddress: payee.address,
+    verifier: verifier,
+  );
+
+  /// w.refund: the payer's refund, to the payer's address, from the
+  /// builder.
+  SoqTransaction refund() => buildRefund(
+    params: p,
+    funded: funded,
+    payToAddress: payer.address,
+    feeRate: testFeeRate,
+    signer: signer,
+    signerAddress: payer.address,
+    verifier: verifier,
+  );
+
+  /// A spend before its witness, made by hand: the funded output in, one
+  /// output to [to] of the funded value less [fee], the sequence and the
+  /// lock time of the branch.
   SoqTransaction spend({
     required bool claim,
     required Party to,
@@ -130,9 +264,9 @@ final class World {
   }) {
     final tx = SoqTransaction();
     tx.addInput(
-      txid: fundedTxid,
-      vout: fundedVout,
-      value: fundedValue,
+      txid: funded.txid,
+      vout: funded.vout,
+      value: funded.value,
       scriptPubKey: p.outputScript(),
       address: to.address,
     );
@@ -143,12 +277,12 @@ final class World {
       tx.inputs[0].sequence = refundSequence;
       tx.lockTime = p.lockHeight;
     }
-    tx.addOutput(fundedValue - fee, to.paymentScript);
+    tx.addOutput(funded.value - fee, to.paymentScript);
     return tx;
   }
 
   /// handSpend: signs a spend of the contract as it stands in [tx] with any
-  /// key of the fixture and any witness shape (spend_test.go:131-157). It
+  /// key of the fixture and any witness shape (spend_test.go:139-156). It
   /// is how the tests make the spends the builders refuse to make.
   void handSpend(
     SoqTransaction tx,
@@ -168,20 +302,28 @@ final class World {
       Uint8List.fromList([trailerPrefix, ...who.publicKey]),
     ];
   }
+}
 
-  /// w.claim: the payee's claim with the secret, to the payee's address.
-  SoqTransaction claim() {
-    final tx = spend(claim: true, to: payee, fee: testClaimFee);
-    handSpend(tx, payee, preimage: preimage, selector: const [0x01]);
-    return tx;
-  }
+/// largestForm (relayed_form_test.go:78-84): a copy of a spend with the key
+/// item and the trailer at the largest lengths a node relays, the form
+/// whose size the builders' fee pays for. The tests size it themselves, so
+/// the package's own rule is checked against it and not against itself.
+SoqTransaction largestForm(SoqTransaction tx) {
+  final c = tx.clone();
+  final items = c.inputs[0].witness;
+  items[1] = Uint8List.fromList([0x00, ...items[1]]);
+  items[items.length - 1] = Uint8List(signatureSize + 1);
+  return c;
+}
 
-  /// w.refund: the payer's refund, to the payer's address.
-  SoqTransaction refund() {
-    final tx = spend(claim: false, to: payer, fee: testRefundFee);
-    handSpend(tx, payer, selector: const []);
-    return tx;
+/// witnessBytes (spend_test.go:253-264): the serialized size of one
+/// input's witness, the item count and each item with its length prefix.
+int witnessBytes(List<Uint8List> items) {
+  var n = 1;
+  for (final it in items) {
+    n += (it.length < 0xfd ? 1 : 3) + it.length;
   }
+  return n;
 }
 
 /// holdsNoItem (spend_test.go:791): fails when the refusal's text holds any

@@ -1,7 +1,7 @@
-// htlc/spend_test.go at SDK 6f003755e: the tests of verifySpend. The tests
-// of the builders come with task 5. The spends read here are the fixture's
-// hand-made ones (test/support/world.dart), signed with the host library,
-// and the verifier passed in is the host library as well.
+// htlc/spend_test.go at SDK 6f003755e: the tests of the builders and of
+// verifySpend. The spends read here come from the builders through the
+// fixture (test/support/world.dart), signed with the host library, and the
+// verifier passed in is the host library as well.
 import 'dart:typed_data';
 
 import 'package:soq_swap/soq_swap.dart';
@@ -18,6 +18,371 @@ void main() {
 
   setUpAll(() async {
     w = await World.create();
+  });
+
+  test('TestClaimHasTheRuledShape', () {
+    final tr = w.claim();
+    final script = w.p.script();
+    final out = w.p.outputScript();
+
+    expect(tr.version, 2);
+    expect(tr.lockTime, 0);
+    expect(tr.inputs, hasLength(1));
+    expect(tr.outputs, hasLength(1));
+    final input = tr.inputs[0];
+    expect(input.sequence, 0xfffffffe, reason: 'claim sequence');
+    expect(
+      input.scriptPubKey,
+      out,
+      reason: 'the input names the funded output',
+    );
+    expect(input.value, testFundedValue);
+    expect(input.vout, 1);
+    expect(input.address, w.payee.address, reason: "the input's address");
+    final item = input.witness;
+    expect(item, hasLength(6));
+    expect(item[0], hasLength(2421));
+    expect(item[0][2420], 0x01, reason: 'the signature item ends SIGHASH_ALL');
+    expect(item[1], w.payee.publicKey, reason: "item 2 is the payee's raw key");
+    expect(item[2], w.preimage, reason: 'item 3 is the preimage');
+    expect(item[3], [0x01], reason: 'the selector');
+    expect(item[4], script, reason: 'item 5 is the witnessScript');
+    expect(item[5], [
+      0x00,
+      ...w.payee.publicKey,
+    ], reason: "the trailer is 0x00 and the payee's key");
+    expect(
+      tr.outputs[0].scriptPubKey,
+      w.payee.paymentScript,
+      reason: "the output pays the payee's payment script",
+    );
+    // The fee is the SDK's rule on the size of the largest form a node
+    // relays, and the witness is the size the template's item lengths give
+    // with a three-byte lock height.
+    final fee = testFundedValue - tr.outputs[0].value;
+    final size = largestForm(tr).vsize();
+    expect(fee, (size + feeMarginVBytes) * testFeeRate, reason: 'the fee');
+    expect(fee, testClaimFee, reason: 'the fee the guide names');
+    expect(witnessBytes(input.witness), 5210, reason: 'the claim witness');
+    expect(
+      () => verifySpend(tr, w.p, testFundedValue, w.verifier),
+      returnsNormally,
+      reason: "verifySpend refuses the builder's claim",
+    );
+    // The Go test also checks that the payment verifier (tx.VerifyAll)
+    // keeps refusing the contract's spend; that verifier comes with task 6.
+  });
+
+  test('TestRefundHasTheRuledShape', () {
+    final tr = w.refund();
+    final input = tr.inputs[0];
+    expect(tr.version, 2);
+    expect(tr.lockTime, testLockHeight);
+    expect(input.sequence, 0xfffffffd, reason: 'refund sequence');
+    final item = input.witness;
+    expect(item, hasLength(5));
+    expect(item[0], hasLength(2421));
+    expect(item[0][2420], 0x01);
+    expect(item[1], w.payer.publicKey, reason: "the payer's key");
+    expect(item[2], isEmpty, reason: 'the empty selector');
+    expect(item[3], w.p.script(), reason: 'the script');
+    expect(item[4], [0x00, ...w.payer.publicKey], reason: 'the trailer');
+    expect(
+      tr.outputs[0].scriptPubKey,
+      w.payer.paymentScript,
+      reason: "the refund pays the payer's address",
+    );
+    final fee = testFundedValue - tr.outputs[0].value;
+    final size = largestForm(tr).vsize();
+    expect(fee, (size + feeMarginVBytes) * testFeeRate, reason: 'the fee');
+    expect(fee, testRefundFee, reason: 'the fee the guide names');
+    expect(witnessBytes(item), 5176, reason: 'the refund witness');
+    expect(
+      () => verifySpend(tr, w.p, testFundedValue, w.verifier),
+      returnsNormally,
+      reason: "verifySpend refuses the builder's refund",
+    );
+  });
+
+  // A claim that the node would refuse must not be signed: once sent it
+  // has shown the secret. Each case is refused before the signer is asked.
+  test('TestBuildersRefuseBeforeTheSignerIsAsked', () {
+    final wrong = Uint8List.fromList(w.preimage);
+    wrong[0] ^= 1;
+    final v6 = w.p.address('sq');
+    final bad = w.p.copyWith(lockHeight: 0);
+    Utxo small(int v) => w.funded.copyWith(value: v);
+    final badTxid = w.funded.copyWith(txid: 'zz');
+
+    final fee = testFundedValue - w.claim().outputs[0].value;
+
+    SoqTransaction claim(
+      Signer s, {
+      V6Params? p,
+      Utxo? funded,
+      List<int>? preimage,
+      String? payTo,
+      int feeRate = testFeeRate,
+      String? signerAddress,
+      FeeLimits limits = defaultFeeLimits,
+    }) => buildClaim(
+      params: p ?? w.p,
+      funded: funded ?? w.funded,
+      preimage: preimage ?? w.preimage,
+      payToAddress: payTo ?? w.payee.address,
+      feeRate: feeRate,
+      signer: s,
+      signerAddress: signerAddress ?? w.payee.address,
+      verifier: w.verifier,
+      limits: limits,
+    );
+    SoqTransaction refund(
+      Signer s, {
+      V6Params? p,
+      String? payTo,
+      String? signerAddress,
+    }) => buildRefund(
+      params: p ?? w.p,
+      funded: w.funded,
+      payToAddress: payTo ?? w.payer.address,
+      feeRate: testFeeRate,
+      signer: s,
+      signerAddress: signerAddress ?? w.payer.address,
+      verifier: w.verifier,
+    );
+
+    final cases = <(String, SoqTransaction Function(Signer), SwapErrorKind)>[
+      (
+        'claim, wrong preimage',
+        (s) => claim(s, preimage: wrong),
+        SwapErrorKind.preimage,
+      ),
+      (
+        'claim, the zero preimage',
+        (s) => claim(s, preimage: Uint8List(32)),
+        SwapErrorKind.preimage,
+      ),
+      (
+        'claim signed by the payer',
+        (s) => claim(s, payTo: w.payer.address, signerAddress: w.payer.address),
+        SwapErrorKind.wrongKey,
+      ),
+      (
+        'claim signed by a stranger',
+        (s) => claim(
+          s,
+          payTo: w.stranger.address,
+          signerAddress: w.stranger.address,
+        ),
+        SwapErrorKind.wrongKey,
+      ),
+      (
+        'refund signed by the payee',
+        (s) =>
+            refund(s, payTo: w.payee.address, signerAddress: w.payee.address),
+        SwapErrorKind.wrongKey,
+      ),
+      (
+        'refund signed by a stranger',
+        (s) => refund(
+          s,
+          payTo: w.stranger.address,
+          signerAddress: w.stranger.address,
+        ),
+        SwapErrorKind.wrongKey,
+      ),
+      (
+        "claim paid to the contract's own address",
+        (s) => claim(s, payTo: v6),
+        SwapErrorKind.destination,
+      ),
+      (
+        'claim paid to another network',
+        (s) => claim(s, payTo: w.elsewhere.address),
+        SwapErrorKind.destination,
+      ),
+      (
+        'claim paid to no address',
+        (s) => claim(s, payTo: ''),
+        SwapErrorKind.destination,
+      ),
+      (
+        'refund paid to another network',
+        (s) => refund(s, payTo: w.elsewhere.address),
+        SwapErrorKind.destination,
+      ),
+      (
+        'claim, lock height 0',
+        (s) => claim(s, p: bad),
+        SwapErrorKind.lockHeight,
+      ),
+      (
+        'refund, lock height 0',
+        (s) => refund(s, p: bad),
+        SwapErrorKind.lockHeight,
+      ),
+      (
+        'claim, fee rate 0',
+        (s) => claim(s, feeRate: 0),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      (
+        'claim, fee rate below 0',
+        (s) => claim(s, feeRate: -1),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      (
+        'claim, fee rate above the limit',
+        (s) => claim(s, feeRate: defaultFeeLimits.maxFeeRateShorsPerVB + 1),
+        SwapErrorKind.txFeeTooHigh,
+      ),
+      // At the default limit no allowed rate brings a spend of the contract
+      // above it, so the limit is tightened to one shor under this claim's
+      // fee, as an operator may set it.
+      (
+        'claim, fee above a tightened limit',
+        (s) => claim(s, limits: FeeLimits(maxFeeShors: fee - 1)),
+        SwapErrorKind.txFeeTooHigh,
+      ),
+      // The limit set to the fee itself lets the fee pass, and the refusal
+      // is then the next check's.
+      (
+        'claim, fee at a tightened limit, value too small',
+        (s) => claim(
+          s,
+          limits: FeeLimits(maxFeeShors: fee),
+          funded: small(fee),
+        ),
+        SwapErrorKind.txInsufficientFunds,
+      ),
+      (
+        'claim, value equal to the fee',
+        (s) => claim(s, funded: small(fee)),
+        SwapErrorKind.txInsufficientFunds,
+      ),
+      (
+        'claim, value one shor under the fee and the floor',
+        (s) => claim(s, funded: small(fee + softDustLimit - 1)),
+        SwapErrorKind.txBelowDust,
+      ),
+      (
+        'claim, value 0',
+        (s) => claim(s, funded: small(0)),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      (
+        'claim, value above the money range',
+        (s) => claim(s, funded: small(maxMoney + 1)),
+        SwapErrorKind.txInvalidAmount,
+      ),
+    ];
+    for (final (name, run, want) in cases) {
+      final s = CountingSigner(w.signer);
+      expect(() => run(s), throwsKind(want), reason: name);
+      expect(s.signs, 0, reason: '$name: the signer was asked to sign');
+    }
+
+    final s = CountingSigner(w.signer);
+    expect(
+      () => claim(s, funded: badTxid),
+      throwsA(anything),
+      reason: 'a transaction id that is not hex',
+    );
+    expect(s.signs, 0, reason: 'a transaction id that is not hex: signatures');
+
+    // The floor itself is accepted: the value that leaves exactly
+    // softDustLimit after the fee.
+    final tr = claim(w.signer, funded: small(fee + softDustLimit));
+    expect(
+      tr.outputs[0].value,
+      softDustLimit,
+      reason: 'a value that leaves the floor',
+    );
+  });
+
+  test('TestBuildersRefuseWhatAFaultySignerReturns', () {
+    final boom = StateError('signer unavailable');
+    SoqTransaction claim(Signer s, {String? signerAddress}) => buildClaim(
+      params: w.p,
+      funded: w.funded,
+      preimage: w.preimage,
+      payToAddress: w.payee.address,
+      feeRate: testFeeRate,
+      signer: s,
+      signerAddress: signerAddress ?? w.payee.address,
+      verifier: w.verifier,
+    );
+    final wrappedBoom = throwsA(
+      isA<SwapException>()
+          .having((e) => e.kind, 'kind', SwapErrorKind.signer)
+          .having((e) => e.cause, 'cause', same(boom)),
+    );
+    final cases = <(String, FaultySigner, Matcher)>[
+      (
+        'a signature over another digest',
+        FaultySigner(w.signer, flipDigest: true),
+        throwsKind(SwapErrorKind.txSignature),
+      ),
+      (
+        'a signature by another key',
+        FaultySigner(w.signer, signAs: w.stranger.address),
+        throwsKind(SwapErrorKind.txSignature),
+      ),
+      (
+        'a short signature',
+        FaultySigner(w.signer, shortSignature: true),
+        throwsKind(SwapErrorKind.spendForm),
+      ),
+      (
+        'the key with a leading zero',
+        FaultySigner(
+          w.signer,
+          otherKey: Uint8List.fromList([0x00, ...w.payee.publicKey]),
+        ),
+        throwsKind(SwapErrorKind.keySize),
+      ),
+      (
+        "another party's key",
+        FaultySigner(w.signer, otherKey: w.stranger.publicKey),
+        throwsKind(SwapErrorKind.wrongKey),
+      ),
+      (
+        'an error from sign',
+        FaultySigner(w.signer, signError: boom),
+        wrappedBoom,
+      ),
+      (
+        'an error from publicKeyFor',
+        FaultySigner(w.signer, publicKeyError: boom),
+        wrappedBoom,
+      ),
+    ];
+    for (final (name, s, want) in cases) {
+      expect(() => claim(s), want, reason: 'claim, $name');
+    }
+    // A signer that holds the payee's key under a name that is no address:
+    // the builder has no network to hold the destination to, and refuses.
+    expect(
+      () => claim(
+        FaultySigner(w.signer, otherKey: w.payee.publicKey),
+        signerAddress: 'hot-wallet-key-1',
+      ),
+      throwsKind(SwapErrorKind.destination),
+      reason: 'a signer address that is no address',
+    );
+    expect(
+      () => buildRefund(
+        params: w.p,
+        funded: w.funded,
+        payToAddress: w.payer.address,
+        feeRate: testFeeRate,
+        signer: FaultySigner(w.signer, flipDigest: true),
+        signerAddress: w.payer.address,
+        verifier: w.verifier,
+      ),
+      throwsKind(SwapErrorKind.txSignature),
+      reason: 'refund, a signature over another digest',
+    );
   });
 
   test('TestVerifySpendRefusesEachChange', () {
@@ -474,6 +839,137 @@ void main() {
         );
         expect(e.toString(), want, reason: '$name: the refusal reads');
       }
+    }
+  });
+
+  test('TestSpendsPayTheDestinationAtTheRateAsked', () {
+    final stranger = w.stranger.paymentScript;
+    final claim = buildClaim(
+      params: w.p,
+      funded: w.funded,
+      preimage: w.preimage,
+      payToAddress: w.stranger.address,
+      feeRate: 3 * testFeeRate,
+      signer: w.signer,
+      signerAddress: w.payee.address,
+      verifier: w.verifier,
+    );
+    final refund = buildRefund(
+      params: w.p,
+      funded: w.funded,
+      payToAddress: w.stranger.address,
+      feeRate: 7,
+      signer: w.signer,
+      signerAddress: w.payer.address,
+      verifier: w.verifier,
+    );
+    for (final (name, tr, rate) in [
+      ('claim', claim, 3 * testFeeRate),
+      ('refund', refund, 7),
+    ]) {
+      expect(tr.outputs, hasLength(1), reason: name);
+      expect(
+        tr.outputs[0].scriptPubKey,
+        stranger,
+        reason: '$name: the output pays the destination named',
+      );
+      final want = (largestForm(tr).vsize() + feeMarginVBytes) * rate;
+      expect(
+        testFundedValue - tr.outputs[0].value,
+        want,
+        reason: '$name at $rate shors/vB: the fee',
+      );
+      expect(
+        () => verifySpend(tr, w.p, testFundedValue, w.verifier),
+        returnsNormally,
+        reason: '$name: verifySpend',
+      );
+    }
+  });
+
+  // A key that begins 0xff is the node's invalid-key marker, and the node
+  // refuses every spend under it. A builder whose signer returns such a key
+  // refuses before the signer is asked, whatever the contract commits to.
+  test('TestBuildersRefuseTheInvalidKeyMarkerBeforeTheSignerIsAsked', () {
+    final invalid = Uint8List.fromList([0xff, ...w.payee.publicKey.sublist(1)]);
+    final hash = sha256Of(invalid);
+    final p = w.p.copyWith(payeeKeyHash: hash, payerKeyHash: hash);
+    final s = CountingSigner(FaultySigner(w.signer, otherKey: invalid));
+    expect(
+      () => buildClaim(
+        params: p,
+        funded: w.funded,
+        preimage: w.preimage,
+        payToAddress: w.payee.address,
+        feeRate: testFeeRate,
+        signer: s,
+        signerAddress: w.payee.address,
+        verifier: w.verifier,
+      ),
+      throwsKind(SwapErrorKind.invalidPublicKey),
+      reason: 'claim',
+    );
+    expect(
+      () => buildRefund(
+        params: p,
+        funded: w.funded,
+        payToAddress: w.payer.address,
+        feeRate: testFeeRate,
+        signer: s,
+        signerAddress: w.payer.address,
+        verifier: w.verifier,
+      ),
+      throwsKind(SwapErrorKind.invalidPublicKey),
+      reason: 'refund',
+    );
+    expect(s.signs, 0, reason: 'the signer was asked to sign');
+  });
+
+  // The key item of a returned transaction is the transaction's own bytes:
+  // a change to the signer's list does not change the transaction, and a
+  // change to the key item does not change the signer's key.
+  test('TestSpendHoldsItsOwnCopyOfTheKey', () {
+    for (final (kind, who) in [('claim', w.payee), ('refund', w.payer)]) {
+      final own = Uint8List.fromList(who.publicKey);
+      final signer = SharingSigner(w.signer, own);
+      final tr = kind == 'claim'
+          ? buildClaim(
+              params: w.p,
+              funded: w.funded,
+              preimage: w.preimage,
+              payToAddress: who.address,
+              feeRate: testFeeRate,
+              signer: signer,
+              signerAddress: who.address,
+              verifier: w.verifier,
+            )
+          : buildRefund(
+              params: w.p,
+              funded: w.funded,
+              payToAddress: who.address,
+              feeRate: testFeeRate,
+              signer: signer,
+              signerAddress: who.address,
+              verifier: w.verifier,
+            );
+      own[5] ^= 1;
+      expect(
+        tr.inputs[0].witness[1],
+        who.publicKey,
+        reason: "$kind: the key item changed with the signer's list",
+      );
+      expect(
+        () => verifySpend(tr, w.p, testFundedValue, w.verifier),
+        returnsNormally,
+        reason: "$kind: after the signer's list changed",
+      );
+      own[5] ^= 1;
+      tr.inputs[0].witness[1][7] ^= 1;
+      expect(
+        own,
+        who.publicKey,
+        reason: "$kind: the signer's list changed with the key item",
+      );
     }
   });
 }

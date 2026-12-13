@@ -14,6 +14,8 @@ library;
 import 'dart:typed_data';
 
 import 'bytes.dart';
+import 'fees.dart';
+import 'sizes.dart';
 
 /// The version every transaction of the package carries (tx.TxVersion).
 const int txVersion = 2;
@@ -221,6 +223,41 @@ final class SoqTransaction {
   /// The transaction id as a node shows it: the double SHA-256 of
   /// [serializeNoWitness], reversed into display order, in hex.
   String txid() => bytesToHex(sha256d(serializeNoWitness()).reversed.toList());
+
+  /// The weight in weight units, measured on the serialized form: three
+  /// times the form without a witness plus the full form (BIP 141;
+  /// tx.Transaction.EstimateWeight). An input that carries a witness is
+  /// measured as it stands. An input with none is counted with the two-item
+  /// witness of a payment spend, a 2,421-byte signature item and a
+  /// 1,313-byte key item, so a payment's estimate before signing equals its
+  /// measurement after. A spend of the contract sets a witness of the final
+  /// item sizes before it measures.
+  int estimateWeight() {
+    final base = serializeNoWitness().length;
+    var witness = 2; // the marker and the flag
+    for (final input in inputs) {
+      if (input.witness.isNotEmpty) {
+        witness += compactSize(input.witness.length).length;
+        for (final item in input.witness) {
+          witness += _itemBytes(item.length);
+        }
+        continue;
+      }
+      witness +=
+          1 + _itemBytes(signatureSize + 1) + _itemBytes(publicKeySize + 1);
+    }
+    return base * 4 + witness;
+  }
+
+  static int _itemBytes(int length) => compactSize(length).length + length;
+
+  /// The virtual size: the weight divided by four, rounded up, as the node
+  /// sizes a transaction for its fee (tx.Transaction.VSize).
+  int vsize() => (estimateWeight() + 3) ~/ 4;
+
+  /// The fee at [feeRate] shors a virtual byte: the virtual size and
+  /// [feeMarginVBytes], times the rate (tx.Transaction.EstimateFee).
+  int estimateFee(int feeRate) => (vsize() + feeMarginVBytes) * feeRate;
 
   /// A copy that shares no bytes or lists with this transaction.
   SoqTransaction clone() => SoqTransaction(
