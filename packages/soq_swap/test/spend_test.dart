@@ -808,6 +808,9 @@ void main() {
 
   // A contract that commits to a key the node treats as invalid (first byte
   // 0xff) cannot be spent on that branch; the verifier reports the key.
+  // keys.Verify refuses the key before it verifies, and verifySpend keeps
+  // that order whatever verifier is passed in: the one here fails the test
+  // if it is reached.
   test('TestVerifySpendRefusesTheInvalidKeyMarker', () {
     final invalid = Uint8List.fromList([0xff, ...w.payee.publicKey.sublist(1)]);
     final p = w.p.copyWith(payeeKeyHash: sha256Of(invalid));
@@ -818,7 +821,7 @@ void main() {
     wd[4] = p.script();
     wd[5] = Uint8List.fromList([0x00, ...invalid]);
     expect(
-      () => verifySpend(tx, p, testFundedValue, w.verifier),
+      () => verifySpend(tx, p, testFundedValue, const NeverAskedVerifier()),
       throwsA(
         isA<SwapException>()
             .having(

@@ -59,6 +59,17 @@ final class HostVerifier implements Verifier {
   }
 }
 
+/// A [Verifier] the test must not reach: it fails the test when asked. It
+/// proves that a refusal comes before the verifier passed in is asked,
+/// whatever that verifier would say.
+final class NeverAskedVerifier implements Verifier {
+  const NeverAskedVerifier();
+
+  @override
+  bool verify(Uint8List publicKey, Uint8List digest, Uint8List signature) =>
+      fail('the verifier was asked');
+}
+
 /// The keys.Manager of the Go fixture: a [Signer] over the host library
 /// that holds the fixture's keys by address and throws for any other.
 final class HostSigner implements Signer {
