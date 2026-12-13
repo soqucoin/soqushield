@@ -24,9 +24,23 @@ export 'src/bech32m.dart'
         witnessProgramScript,
         witnessProgramSize,
         witnessV6;
-export 'src/bytes.dart' show bytesEqual, bytesToHex, hexToBytes, sha256Of;
+export 'src/bytes.dart'
+    show
+        bytesEqual,
+        bytesToHex,
+        compactSize,
+        hexToBytes,
+        i64le,
+        sha256Of,
+        sha256d,
+        u32le;
 export 'src/errors.dart';
 export 'src/network.dart';
 export 'src/script_number.dart';
+export 'src/secret.dart';
+export 'src/sighash.dart';
 export 'src/sizes.dart';
+export 'src/spend.dart';
+export 'src/transaction.dart';
 export 'src/v6_template.dart';
+export 'src/verifier.dart';
