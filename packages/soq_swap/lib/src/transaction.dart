@@ -33,24 +33,36 @@ const int witnessMarker = 0x00;
 const int witnessFlag = 0x01;
 
 /// One input (tx.TxInput). The transaction id is kept in internal byte
-/// order, the reverse of the hex a node shows. The value, the spent output's
+/// order, the reverse of the hex a node shows, and the index is held to
+/// 32 bits, as Go's uint32 is. The value, the spent output's
 /// script and the address are not serialized: the value and the script go
 /// into the digest, and the address selects a key in a signer.
 final class TxInput {
   TxInput({
     required List<int> txid,
-    required this.vout,
+    required int vout,
     this.sequence = defaultSequence,
     this.value = 0,
     List<int>? scriptPubKey,
     List<List<int>>? witness,
     this.address = '',
   }) : txid = _txid(txid),
+       vout = _vout(vout),
        scriptPubKey = Uint8List.fromList(scriptPubKey ?? const []),
        witness = [
          for (final item in witness ?? const <List<int>>[])
            Uint8List.fromList(item),
        ];
+
+  /// The index is a uint32 in Go and four bytes on the wire. A larger or
+  /// a negative one would be written as its low 32 bits and name another
+  /// output than the caller's.
+  static int _vout(int vout) {
+    if (vout < 0 || vout > 0xffffffff) {
+      throw ArgumentError.value(vout, 'vout', 'is not a 32-bit index');
+    }
+    return vout;
+  }
 
   static Uint8List _txid(List<int> txid) {
     if (txid.length != 32) {

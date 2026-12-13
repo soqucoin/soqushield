@@ -290,6 +290,28 @@ void main() {
     );
     expect(s.signs, 0, reason: 'a transaction id that is not hex: signatures');
 
+    // Go's types.UTXO.Vout is a uint32. An index outside 32 bits would be
+    // written as its low 32 bits and name another output than the caller's,
+    // so the transaction model refuses it before anything is signed; the
+    // largest index is accepted.
+    for (final vout in [-1, 0x100000000]) {
+      final s = CountingSigner(w.signer);
+      expect(
+        () => claim(s, funded: w.funded.copyWith(vout: vout)),
+        throwsArgumentError,
+        reason: 'output index $vout',
+      );
+      expect(s.signs, 0, reason: 'output index $vout: signatures');
+    }
+    expect(
+      claim(
+        w.signer,
+        funded: w.funded.copyWith(vout: 0xffffffff),
+      ).inputs[0].vout,
+      0xffffffff,
+      reason: 'the largest output index',
+    );
+
     // The floor itself is accepted: the value that leaves exactly
     // softDustLimit after the fee.
     final tr = claim(w.signer, funded: small(fee + softDustLimit));
