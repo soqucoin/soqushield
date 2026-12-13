@@ -151,4 +151,57 @@ void main() {
       expect(pricedVSize(spend), vsize + feeMarginVBytes);
     }
   });
+
+  // The one sizing function sizes a spend in the form this package writes
+  // and refuses anything else: one input, six items for a claim or five
+  // for a refund, the key item the raw key. In a witness of two items with
+  // the key as its second, the key item is the last item too, and a copy
+  // with the trailer written over the key would be sized instead of
+  // refused.
+  test('largestRelayedForm refuses what is not a spend of the contract', () {
+    final claim = w.claim();
+    final refund = w.refund();
+    expect(largestRelayedForm(claim).inputs[0].witness, hasLength(claimItems));
+    expect(
+      largestRelayedForm(refund).inputs[0].witness,
+      hasLength(refundItems),
+    );
+
+    final items = claim.inputs[0].witness;
+    SoqTransaction withWitness(List<Uint8List> witness) {
+      final t = claim.clone();
+      t.inputs[0].witness
+        ..clear()
+        ..addAll(witness);
+      return t;
+    }
+
+    final twoInputs = claim.clone();
+    twoInputs.inputs.add(claim.clone().inputs[0]);
+    final cases = <(String, SoqTransaction)>[
+      ('no input', claim.clone()..inputs.clear()),
+      ('two inputs', twoInputs),
+      ('no witness item', withWitness([])),
+      ('one item', withWitness([items[0]])),
+      ('two items, the key last', withWitness([items[0], items[1]])),
+      ('four items', withWitness(items.sublist(0, 4))),
+      ('seven items', withWitness([...items, Uint8List(1)])),
+      (
+        'the key item already prefixed',
+        withWitness([
+          items[0],
+          Uint8List.fromList([0x00, ...items[1]]),
+          ...items.sublist(2),
+        ]),
+      ),
+      (
+        'the key item one byte short',
+        withWitness([items[0], items[1].sublist(1), ...items.sublist(2)]),
+      ),
+    ];
+    for (final (name, t) in cases) {
+      expect(() => largestRelayedForm(t), throwsArgumentError, reason: name);
+      expect(() => pricedVSize(t), throwsArgumentError, reason: name);
+    }
+  });
 }

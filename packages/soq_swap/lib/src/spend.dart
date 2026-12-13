@@ -347,15 +347,21 @@ Uint8List _destinationScript(String payToAddress, String signerAddress) {
 /// A copy of a claim or a refund with its key item as 0x00 and the key and
 /// its trailer as 0x00 and 2,420 zero bytes: the largest form a node relays,
 /// with the same transaction id and the same signature. The builders' fee
-/// pays for its size. The spend must be in the form this package writes,
-/// its key item the raw 1,312-byte key on one input; anything else is no
-/// spend of the contract and is refused with an [ArgumentError].
+/// pays for its size. The spend must be in the form this package writes:
+/// one input with the six items of a claim or the five of a refund, the
+/// key item the raw 1,312-byte key. Anything else is no spend of the
+/// contract and is refused with an [ArgumentError], never sized: in a
+/// witness of two items with the key as its second, the key item is the
+/// last item too.
 SoqTransaction largestRelayedForm(SoqTransaction spend) {
   final large = spend.clone();
   final items = large.inputs.length == 1
       ? large.inputs[0].witness
       : const <Uint8List>[];
-  if (items.length < 2 || items[1].length != publicKeySize) {
+  final written =
+      (items.length == claimItems || items.length == refundItems) &&
+      items[1].length == publicKeySize;
+  if (!written) {
     throw ArgumentError.value(
       spend,
       'spend',
