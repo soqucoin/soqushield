@@ -14,6 +14,8 @@ library;
 import 'dart:typed_data';
 
 import 'bytes.dart';
+import 'fees.dart';
+import 'sizes.dart';
 
 /// The version every transaction of the package carries (tx.TxVersion).
 const int txVersion = 2;
@@ -31,24 +33,36 @@ const int witnessMarker = 0x00;
 const int witnessFlag = 0x01;
 
 /// One input (tx.TxInput). The transaction id is kept in internal byte
-/// order, the reverse of the hex a node shows. The value, the spent output's
+/// order, the reverse of the hex a node shows, and the index is held to
+/// 32 bits, as Go's uint32 is. The value, the spent output's
 /// script and the address are not serialized: the value and the script go
 /// into the digest, and the address selects a key in a signer.
 final class TxInput {
   TxInput({
     required List<int> txid,
-    required this.vout,
+    required int vout,
     this.sequence = defaultSequence,
     this.value = 0,
     List<int>? scriptPubKey,
     List<List<int>>? witness,
     this.address = '',
   }) : txid = _txid(txid),
+       vout = _vout(vout),
        scriptPubKey = Uint8List.fromList(scriptPubKey ?? const []),
        witness = [
          for (final item in witness ?? const <List<int>>[])
            Uint8List.fromList(item),
        ];
+
+  /// The index is a uint32 in Go and four bytes on the wire. A larger or
+  /// a negative one would be written as its low 32 bits and name another
+  /// output than the caller's.
+  static int _vout(int vout) {
+    if (vout < 0 || vout > 0xffffffff) {
+      throw ArgumentError.value(vout, 'vout', 'is not a 32-bit index');
+    }
+    return vout;
+  }
 
   static Uint8List _txid(List<int> txid) {
     if (txid.length != 32) {
@@ -221,6 +235,41 @@ final class SoqTransaction {
   /// The transaction id as a node shows it: the double SHA-256 of
   /// [serializeNoWitness], reversed into display order, in hex.
   String txid() => bytesToHex(sha256d(serializeNoWitness()).reversed.toList());
+
+  /// The weight in weight units, measured on the serialized form: three
+  /// times the form without a witness plus the full form (BIP 141;
+  /// tx.Transaction.EstimateWeight). An input that carries a witness is
+  /// measured as it stands. An input with none is counted with the two-item
+  /// witness of a payment spend, a 2,421-byte signature item and a
+  /// 1,313-byte key item, so a payment's estimate before signing equals its
+  /// measurement after. A spend of the contract sets a witness of the final
+  /// item sizes before it measures.
+  int estimateWeight() {
+    final base = serializeNoWitness().length;
+    var witness = 2; // the marker and the flag
+    for (final input in inputs) {
+      if (input.witness.isNotEmpty) {
+        witness += compactSize(input.witness.length).length;
+        for (final item in input.witness) {
+          witness += _itemBytes(item.length);
+        }
+        continue;
+      }
+      witness +=
+          1 + _itemBytes(signatureSize + 1) + _itemBytes(publicKeySize + 1);
+    }
+    return base * 4 + witness;
+  }
+
+  static int _itemBytes(int length) => compactSize(length).length + length;
+
+  /// The virtual size: the weight divided by four, rounded up, as the node
+  /// sizes a transaction for its fee (tx.Transaction.VSize).
+  int vsize() => (estimateWeight() + 3) ~/ 4;
+
+  /// The fee at [feeRate] shors a virtual byte: the virtual size and
+  /// [feeMarginVBytes], times the rate (tx.Transaction.EstimateFee).
+  int estimateFee(int feeRate) => (vsize() + feeMarginVBytes) * feeRate;
 
   /// A copy that shares no bytes or lists with this transaction.
   SoqTransaction clone() => SoqTransaction(

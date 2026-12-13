@@ -69,6 +69,28 @@ enum SwapErrorKind {
   /// tx.ErrSignature: a signature that does not verify over the sighash
   /// recomputed from the transaction as it stands.
   txSignature,
+
+  /// htlc.ErrDestination: a destination that is not a payment address of
+  /// the signer's network.
+  destination,
+
+  /// The signer refused: it threw where Go's tx.Signer returns an error.
+  /// What it threw is the [SwapException.cause].
+  signer,
+
+  /// tx.ErrInvalidAmount: a value or a fee rate that is not positive, or a
+  /// value above the money range.
+  txInvalidAmount,
+
+  /// tx.ErrFeeTooHigh: a fee rate or a fee above the limit in force.
+  txFeeTooHigh,
+
+  /// tx.ErrInsufficientFunds: a funded value that leaves nothing after the
+  /// fee.
+  txInsufficientFunds,
+
+  /// tx.ErrBelowDust: an output below the payment floor of its script.
+  txBelowDust,
 }
 
 /// A refusal of the package. [kind] is the sentinel it stands for, [message]
