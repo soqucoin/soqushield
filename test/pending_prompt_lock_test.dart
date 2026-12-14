@@ -157,4 +157,44 @@ void main() {
         reason: 'the dismissed prompt left no guard up, so the departure '
             'locks');
   });
+
+  test('a departure behind a prompt after a plain departure still clears '
+      'the key', () async {
+    session.onAppBackground(); // no prompt up: the pause clears the key
+    session.onAppForeground();
+    expect(wallet.clears, 1);
+    expect(auth.locks, 1);
+    auth.unlock();
+
+    final prompt = Completer<bool>();
+    final run = session.whileSystemUi(() => prompt.future);
+    session.onAppBackground(); // behind the prompt: no clear at the pause
+    now = now.add(const Duration(hours: 1));
+    session.onAppForeground();
+    prompt.complete(false);
+    await run;
+
+    expect(wallet.clears, 2,
+        reason: 'the first departure\'s record of its clear was not kept '
+            'for this one');
+    expect(auth.locks, 2);
+  });
+
+  test('a wipe between a pause and the next departure keeps no record of '
+      'the pause\'s clear', () async {
+    session.onAppBackground(); // the pause clears the key; no resume follows
+    expect(wallet.clears, 1);
+    session.resetToDefaults(); // the wipe
+
+    final prompt = Completer<bool>();
+    final run = session.whileSystemUi(() => prompt.future);
+    session.onAppBackground(); // behind the prompt: no clear at the pause
+    now = now.add(const Duration(hours: 1));
+    session.onAppForeground();
+    prompt.complete(false);
+    await run;
+
+    expect(wallet.clears, 2,
+        reason: 'the record from before the wipe skipped the clear');
+  });
 }
