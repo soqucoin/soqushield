@@ -176,9 +176,14 @@ void checkActive(BlockchainInfo info, int depth) {
 }
 
 /// Refuses a transaction id that is not 64 hexadecimal digits, in either
-/// case (outpointID, htlc/node.go:331-336), with [SwapErrorKind.outpoint].
-/// A node reads more spellings than that as one id.
-void checkOutpointId(String txid) {
+/// case (outpointID, htlc/node.go:331-336), and an output index outside
+/// 0 to 2^32 - 1, which Go's uint32 holds by its type, with
+/// [SwapErrorKind.outpoint]. A node reads more spellings than that as one
+/// id.
+void checkOutpoint(String txid, int vout) {
+  if (vout < 0 || vout > 0xffffffff) {
+    throw SwapException(SwapErrorKind.outpoint, 'output index $vout');
+  }
   Uint8List id;
   try {
     id = hexToBytes(txid);
@@ -193,10 +198,11 @@ void checkOutpointId(String txid) {
 /// What the node holds at the outpoint (output, htlc/node.go:343-358), its
 /// mempool counted when [mempool] is set and the blocks alone when it is
 /// not. Refused before the node is asked: an id that is not 64 hexadecimal
-/// digits ([SwapErrorKind.outpoint]). Refused on the reply: no unspent
-/// output ([SwapErrorKind.notFunded]), and a script whose hex is not, as the
-/// node prints it in lower case, [want], the contract's 34 bytes
-/// ([SwapErrorKind.fundedOutput]). What the node throws passes as it is.
+/// digits or an index outside 32 bits ([SwapErrorKind.outpoint]). Refused
+/// on the reply: no unspent output ([SwapErrorKind.notFunded]), and a
+/// script whose hex is not, as the node prints it in lower case, [want],
+/// the contract's 34 bytes ([SwapErrorKind.fundedOutput]). What the node
+/// throws passes as it is.
 Future<TxOut> readOutput(
   SoqNode node,
   List<int> want,
@@ -204,7 +210,7 @@ Future<TxOut> readOutput(
   int vout,
   bool mempool,
 ) async {
-  checkOutpointId(txid);
+  checkOutpoint(txid, vout);
   final out = await node.getTxOut(txid, vout, mempool);
   if (out == null) {
     throw SwapException(SwapErrorKind.notFunded, '$txid:$vout');

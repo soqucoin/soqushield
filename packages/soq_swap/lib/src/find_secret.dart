@@ -69,7 +69,7 @@ Future<({Uint8List secret, String spender})> findSecret(
   int vout,
   int fromHeight,
 ) async {
-  checkOutpointId(txid);
+  checkOutpoint(txid, vout);
   final info = await node.getBlockchainInfo();
   var below = ''; // the hash of the block read before this one
   for (var height = fromHeight; height <= info.blocks; height++) {

@@ -1597,6 +1597,79 @@ void main() {
   });
 
   // refundContract sends from the lock height on and refuses below it.
+  // Not in the Go tests, where the index is a uint32: an output index
+  // outside 32 bits is refused with the id, before the output is read, by
+  // every call that names one. A Dart int would otherwise reach the node
+  // and the audit's answer, or fail at the transaction's input with an
+  // error of no kind.
+  test('TestAnOutputIndexOutside32BitsIsRefused', () async {
+    for (final vout in [-1, 1 << 32]) {
+      final spend = SwapSpend(
+        payToAddress: (await Bench.create()).payee.address,
+        feeRate: testFeeRate,
+      );
+      final calls = <String, Future<Object?> Function(Bench)>{
+        'auditFunding': (b) => auditFunding(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          vout,
+          1,
+        ),
+        'claimContract': (b) => claimContract(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          vout,
+          b.preimage,
+          spend,
+          1,
+          b.keep,
+        ),
+        'claimPublicSecret': (b) => claimPublicSecret(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          vout,
+          b.preimage,
+          spend,
+          b.keep,
+        ),
+        'refundContract': (b) {
+          b.at(testLockHeight);
+          return refundContract(
+            b.node,
+            b.party(b.payer),
+            b.p,
+            b.funded.txid,
+            vout,
+            SwapSpend(payToAddress: b.stranger.address, feeRate: testFeeRate),
+            b.keep,
+          );
+        },
+        'findSecret': (b) => findSecret(b.node, b.p, b.funded.txid, vout, 5),
+      };
+      for (final MapEntry(key: name, value: call) in calls.entries) {
+        final b = await Bench.create();
+        final e = await refusal(call(b));
+        expect(
+          e.isKind(SwapErrorKind.outpoint) && e.transaction == null,
+          isTrue,
+          reason: '$name at vout $vout: got $e, want outpoint',
+        );
+        expect(
+          b.node.withMempool,
+          isEmpty,
+          reason: '$name at vout $vout: the output was read',
+        );
+        b.quiet('$name at vout $vout');
+      }
+    }
+  });
+
   test('TestRefundFromTheLockHeightOn', () async {
     SwapSpend spend(Bench b) =>
         SwapSpend(payToAddress: b.stranger.address, feeRate: testFeeRate);

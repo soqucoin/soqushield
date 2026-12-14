@@ -1367,6 +1367,31 @@ void main() {
     );
   });
 
+  // Not in the Go test: a ceiling of zero holds the node's estimate to
+  // zero, and a raise at a rate of zero is refused as a rate before the
+  // signer is asked, where the raised check would read every waiting spend
+  // as paying enough.
+  test('TestARaiseAtACeilingOfZeroIsRefusedAsARate', () async {
+    final b = await Bench.create();
+    final c = b.claim();
+    b.waiting(c, testFundedValue - c.outputs[0].value);
+    b.node.estimate = estimateOf(20000);
+    b.signer.signs = 0;
+    await expectLater(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        c,
+        const Raising(),
+        b.keep,
+        limits: const FeeLimits(maxFeeRateShorsPerVB: 0),
+      ),
+      throwsKind(SwapErrorKind.txInvalidAmount),
+    );
+    b.quiet('a raise at a ceiling of zero');
+  });
+
   // Within the inclusion a raise of a claim at no rate pays the node's
   // estimate, then bulkFeeRate in the last bulkBlocks blocks before the
   // claim would lie less than the depth below the lock height, and past
