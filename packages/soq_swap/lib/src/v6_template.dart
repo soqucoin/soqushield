@@ -96,10 +96,14 @@ final class V6Params {
        payerKeyHash = _field('payerKeyHash', payerKeyHash);
 
   static Uint8List _field(String name, List<int> value) {
-    if (value.length != 32) {
-      throw ArgumentError.value(value.length, name, 'must be 32 bytes');
+    final bytes = _byteCopy(value);
+    if (bytes == null) {
+      throw ArgumentError.value(value, name, 'holds a value outside 0 to 255');
     }
-    return Uint8List.fromList(value).asUnmodifiableView();
+    if (bytes.length != 32) {
+      throw ArgumentError.value(bytes.length, name, 'must be 32 bytes');
+    }
+    return bytes.asUnmodifiableView();
   }
 
   /// The SHA-256 of the 32-byte secret.
@@ -261,7 +265,8 @@ final class V6Params {
 /// template commits to for each party (htlc.KeyHash). It is also the
 /// witness program of that key's payment address. A key of any other length,
 /// the 1,313-byte form with a leading zero included, is refused with
-/// [SwapErrorKind.keySize].
+/// [SwapErrorKind.keySize], as is a list holding a value outside 0 to 255:
+/// an [Int8List] holds the byte 0xff as -1.
 ///
 /// A key whose first byte is 0xff is refused with
 /// [SwapErrorKind.invalidPublicKey]: the node reads that byte as its
@@ -270,19 +275,39 @@ final class V6Params {
 /// only for a key hash derived here: the other party's key hash arrives as
 /// 32 bytes that cannot be checked.
 Uint8List v6KeyHash(List<int> publicKey) {
-  if (publicKey.length != publicKeySize) {
+  final key = _byteCopy(publicKey);
+  if (key == null) {
+    throw const SwapException(
+      SwapErrorKind.keySize,
+      'public key holds a value outside 0 to 255',
+    );
+  }
+  if (key.length != publicKeySize) {
     throw SwapException(
       SwapErrorKind.keySize,
       'public key must be the raw 1,312-byte ML-DSA-44 key: '
-      'got ${publicKey.length}',
+      'got ${key.length}',
     );
   }
-  if (publicKey[0] == 0xff) {
+  if (key[0] == 0xff) {
     throw const SwapException(
       SwapErrorKind.invalidPublicKey,
       "public key first byte 0xff is the node's invalid-key marker; "
       'nothing can spend under it',
     );
   }
-  return sha256Of(publicKey);
+  return sha256Of(key);
+}
+
+/// A copy of [list] as bytes, or null when it holds a value outside 0 to
+/// 255. A list that is not a [Uint8List], an [Int8List] among them, can hold
+/// values a copy into one would change, so the values are read once and
+/// checked before any other check reads them.
+Uint8List? _byteCopy(List<int> list) {
+  if (list is Uint8List) return Uint8List.fromList(list);
+  final values = List<int>.of(list);
+  for (final b in values) {
+    if (b < 0 || b > 0xff) return null;
+  }
+  return Uint8List.fromList(values);
 }

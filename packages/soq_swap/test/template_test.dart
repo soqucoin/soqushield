@@ -330,6 +330,18 @@ void main() {
     expect(() => v6KeyHash(marker), throwsKind(SwapErrorKind.invalidPublicKey));
     marker[0] = 0xfe;
     expect(() => v6KeyHash(marker), returnsNormally);
+    // An Int8List holds the byte 0xff as -1, which a copy into a Uint8List
+    // would turn back into 0xff after the marker check had passed.
+    final signed = Int8List(1312)..fillRange(0, 1312, 0x07);
+    signed[0] = -1;
+    expect(() => v6KeyHash(signed), throwsKind(SwapErrorKind.keySize));
+    expect(
+      () => v6KeyHash([0x107, ...key.sublist(1)]),
+      throwsKind(SwapErrorKind.keySize),
+    );
+    // A plain list of bytes is taken, 0 and 255 included.
+    final plain = <int>[0x00, 0xff, ...key.sublist(2)];
+    expect(v6KeyHash(plain), sha256Of(Uint8List.fromList(plain)));
   });
 
   // tx.ScriptWitnessV6 (tx/witness_v6.go:36-45 at SDK 6f003755e) refuses a
@@ -372,6 +384,17 @@ void main() {
         expect(build, throwsArgumentError, reason: '$name of $n bytes');
       }
     }
+    // 0x1ab is no byte: a copy into a Uint8List would keep 0xab.
+    final wide = List<int>.filled(32, 0x1ab);
+    for (final (name, build) in <(String, V6Params Function())>[
+      ('hash', () => nodeVectorParams().copyWith(hash: wide)),
+      ('payeeKeyHash', () => nodeVectorParams().copyWith(payeeKeyHash: wide)),
+      ('payerKeyHash', () => nodeVectorParams().copyWith(payerKeyHash: wide)),
+    ]) {
+      expect(build, throwsArgumentError, reason: '$name holding 0x1ab');
+    }
+    final edges = [0x00, 0xff, ...List<int>.filled(30, 0x80)];
+    expect(nodeVectorParams().copyWith(hash: edges).hash, edges);
     final p = nodeVectorParams();
     for (final (name, field) in [
       ('hash', p.hash),
