@@ -172,4 +172,59 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
     await tester.pump(const Duration(minutes: 1));
   });
+
+  testWidgets('a send screen gone with its prompt never answered leaves no '
+      'guard up', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prompt = _PendingPrompt();
+    final wallet = _CountingWallet();
+    final show = ValueNotifier(true);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authProvider
+            .overrideWith(() => MockAuthNotifier(AuthStatus.authenticated)),
+        authServiceProvider.overrideWithValue(prompt),
+        quietDisplayPrefs,
+        quietPrice,
+        walletProvider.overrideWith(() => wallet),
+      ],
+      child: MaterialApp(
+        home: ValueListenableBuilder<bool>(
+          valueListenable: show,
+          builder: (context, on, child) =>
+              on ? const SendPilotScreen() : const SizedBox.shrink(),
+        ),
+      ),
+    ));
+    await tester.pump();
+    final container = ProviderScope.containerOf(
+        tester.element(find.byType(SendPilotScreen)));
+    final session = container.read(sessionProvider.notifier);
+    await session.setTimeoutMinutes(0); // the background rule alone
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextField).at(1), _address);
+    await tester.enterText(find.byType(TextField).at(0), '1');
+    await tester.pump();
+    final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
+    await tester.ensureVisible(send);
+    await tester.pump();
+    await tester.tap(send);
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    expect(prompt.prompts, 1);
+
+    // The lock routes away; the prompt never answers.
+    show.value = false;
+    await tester.pump();
+
+    // A later departure, within the grace, behind no prompt of the app's.
+    session.onAppBackground();
+    session.onAppForeground();
+    expect(container.read(authProvider).value, AuthStatus.locked,
+        reason: 'the gone screen left its prompt guard up, so the departure '
+            'read as the app\'s own UI');
+    expect(wallet.sends, 0);
+  });
 }

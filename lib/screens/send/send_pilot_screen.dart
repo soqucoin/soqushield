@@ -238,7 +238,32 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     _amountFocus.dispose();
     _checkCtrl.dispose();
     disposeFigure();
+    // A prompt still up as this screen goes may never answer: its guard
+    // comes down here, as the lock screen's does.
+    for (final guard in _promptGuards) {
+      guard.release();
+    }
+    _promptGuards.clear();
     super.dispose();
+  }
+
+  /// The guards over this screen's pending prompts. A return past the grace
+  /// locks the wallet with a prompt still up and the lock disposes this
+  /// screen; a prompt that then never answers would hold its guard up for
+  /// the rest of the process, and every later departure within the grace
+  /// would read as the app's own UI. [dispose] releases them.
+  final _promptGuards = <SystemUiGuard>{};
+
+  /// Run [prompt], the app's own system UI, under a guard this screen holds.
+  Future<T> _underPrompt<T>(Future<T> Function() prompt) async {
+    final guard = ref.read(sessionProvider.notifier).raiseSystemUi();
+    _promptGuards.add(guard);
+    try {
+      return await prompt();
+    } finally {
+      guard.release();
+      _promptGuards.remove(guard);
+    }
   }
 
   // ── send logic ───────────────────────────────────────────────────────────
@@ -374,9 +399,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // The prompt is the app's own system UI: the pause it may cause on
     // Android must not lock the wallet under it.
     final authService = ref.read(authServiceProvider);
-    final authenticated = await ref
-        .read(sessionProvider.notifier)
-        .whileSystemUi(authService.authenticateWithBiometrics);
+    final authenticated =
+        await _underPrompt(authService.authenticateWithBiometrics);
     // The platform keeps the prompt pending while the app is away, and a
     // return past the grace locks the wallet under it; the lock routes to
     // the lock screen, which disposes this one. An answer that comes after
