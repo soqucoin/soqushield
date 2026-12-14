@@ -51,6 +51,16 @@ int bothSizes(SoqTransaction claim, SoqTransaction child) =>
 /// tx.MaxFeeRateShorsPerVB.
 final int maxFeeRate = defaultFeeLimits.maxFeeRateShorsPerVB;
 
+/// A claim of the contract's output at [value] that keeps [kept], signed
+/// by the payee's key.
+SoqTransaction signedAt(Bench b, int value, int kept) {
+  final c = b.claim().clone();
+  c.inputs[0].value = value;
+  c.outputs[0].value = kept;
+  b.world.handSpend(c, b.payee, preimage: b.preimage, selector: const [0x01]);
+  return c;
+}
+
 void main() {
   // A claim at a rate a full lane holds out is raised by a child that
   // spends its output to the same destination. The two together pay the
@@ -1429,7 +1439,7 @@ void main() {
     );
   });
 
-  // Not in the Go tests, where the ceilings of a raise are constants: under
+  // Not in the Go tests, which raise under the package's ceilings: under
   // limits a caller raises, the rate is held before it is multiplied by the
   // size of the claim and its child. A rate whose fee for the two passes the
   // range of an int asks a fee above every bound: the child then pays the
@@ -1644,11 +1654,12 @@ void main() {
   });
 
   // Not in the Go tests: a refund asked at a rate whose fee for its size
-  // passes the range of an int is held at the most its output pays, as a
-  // refund at any rate above that is, and the builder's limits refuse that
-  // before the signer is asked. 11,065,833,277,570,217 shors a vB for the
-  // 1,667 virtual bytes of the refund is 123 shors past 2^64. Below that
-  // the refund pays the rate.
+  // passes the range of an int is held at the most the raise may pay for
+  // its size, the range of an int for a rate given and the contract amount
+  // at no rate, as a refund at any rate above that is. The builder refuses
+  // that by its limits or by the output's value before the signer is
+  // asked. 11,065,833,277,570,217 shors a vB for the 1,667 virtual bytes of
+  // the refund is 123 shors past 2^64. Below that the refund pays the rate.
   test('TestARaiseHoldsTheFeeOfARefundToTheRangeOfAnInt', () async {
     const most = FeeLimits(
       maxFeeShors: maxInt64,
@@ -1732,21 +1743,6 @@ void main() {
   // one virtual byte or at 2^32 or past it, descendants smaller than the
   // spend, and a fee a delta has moved past maxMoney either way.
   test('TestARaiseReadsNoMempoolFigureANodeCannotHold', () async {
-    // A claim of the contract's output at [value] that keeps [kept],
-    // signed by the payee's key.
-    SoqTransaction signedAt(Bench b, int value, int kept) {
-      final c = b.claim().clone();
-      c.inputs[0].value = value;
-      c.outputs[0].value = kept;
-      b.world.handSpend(
-        c,
-        b.payee,
-        preimage: b.preimage,
-        selector: const [0x01],
-      );
-      return c;
-    }
-
     final cases = <(String, (SwapParty, SoqTransaction) Function(Bench))>[
       for (final (name, edit)
           in <(String, MempoolEntry Function(MempoolEntry))>[
@@ -1914,9 +1910,14 @@ void main() {
   // delta holds at -maxMoney below a claim held at maxMoney leaves the
   // child the rate for both less what the claim pays, over a child of any
   // size; one whose fee asks more of its replacement than an int holds
-  // passes what the raise may pay and is refused with raiseCap; a refund
+  // passes what the raise may pay and is refused with raiseCap; a claim
+  // and a child that pay maxMoney together already pay the rate; a refund
   // held at -maxMoney sets no floor above the rate; and a size just below
-  // 2^32 asks a fee above the limits.
+  // 2^32 asks a fee above the limits. A claim of an output of maxMoney, and one that
+  // pays nothing, are raised at the rate. Below a claim that pays nothing,
+  // a child whose replacement is asked exactly maxInt64 leaves the raise
+  // that to pay under the highest limits, and the node's fee bound refuses
+  // it.
   test('TestARaiseOverFeesAtTheEndsOfTheRangePaysTheRate', () async {
     const most = FeeLimits(
       maxFeeShors: maxInt64,
@@ -1968,6 +1969,17 @@ void main() {
         10000000000000,
         most,
         SwapErrorKind.raiseCap,
+      ),
+      (
+        'a child below the claim, the two at maxMoney',
+        (MempoolEntry e) => e.copyWith(
+          descendantCount: 2,
+          descendantSize: e.size + 1000,
+          descendantFees: maxMoney,
+        ),
+        20000,
+        defaultFeeLimits,
+        SwapErrorKind.raised,
       ),
       (
         'a claim of just below 2^32 virtual bytes',
@@ -2029,5 +2041,153 @@ void main() {
       2000 * 1667,
       reason: 'a refund held at -maxMoney is replaced at the rate asked',
     );
+
+    // A claim of an output of maxMoney, and a claim that keeps all its
+    // output and pays nothing, are raised by a child that pays the rate for
+    // both less what the claim pays.
+    for (final (name, value, keepsAll) in [
+      ('a claim of an output of maxMoney', maxMoney, false),
+      ('a claim that pays nothing', testFundedValue, true),
+    ]) {
+      final b = await Bench.create();
+      valueAt(b, value);
+      final claim = keepsAll ? signedAt(b, value, value) : b.claim();
+      final paid = value - claim.outputs[0].value;
+      b.waiting(claim, paid);
+      final child = await raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        const Raising(feeRate: 20000),
+        b.keep,
+      );
+      final fee = claim.outputs[0].value - child.outputs[0].value;
+      final wantFee = 20000 * bothSizes(claim, child) - paid;
+      expect(fee, wantFee, reason: '$name: the child pays $fee, want $wantFee');
+    }
+
+    // Below a claim that pays nothing, a child whose fee asks its
+    // replacement for exactly maxInt64 leaves the raise maxInt64 to pay,
+    // under the highest limits: the fee is held there and refused by the
+    // node's fee bound, as any fee that high is.
+    final z = await Bench.create();
+    final zero = signedAt(z, testFundedValue, testFundedValue);
+    final shape = SoqTransaction(version: txVersion)
+      ..addInput(
+        txid: zero.txid(),
+        vout: 0,
+        value: zero.outputs[0].value,
+        scriptPubKey: zero.outputs[0].scriptPubKey,
+        address: z.payee.address,
+      )
+      ..addOutput(0, zero.outputs[0].scriptPubKey);
+    final own = shape.vsize() + feeMarginVBytes;
+    const childSize = 46;
+    const children = 411518054020678649;
+    expect(
+      BigInt.from(children) * BigInt.from(own) ~/ BigInt.from(childSize) +
+          BigInt.one,
+      BigInt.from(maxInt64),
+      reason: 'a child of $own virtual bytes over $children for $childSize',
+    );
+    z.waiting(zero, 0);
+    editEntry(
+      z,
+      zero.txid(),
+      (e) => e.copyWith(
+        descendantCount: 2,
+        descendantSize: e.size + childSize,
+        descendantFees: children,
+      ),
+    );
+    final e = await refused(
+      raiseSpend(
+        z.node,
+        z.party(z.payee),
+        z.terms,
+        zero,
+        const Raising(feeRate: maxInt64),
+        z.keep,
+        limits: most,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.txFeeTooHigh) && e.transaction == null,
+      isTrue,
+      reason: 'a replacement asked at maxInt64: got $e, want txFeeTooHigh',
+    );
+    z.quiet('a replacement asked at maxInt64');
+  });
+
+  // Not in the Go tests: at no rate a claim is raised at bulkFeeRate from
+  // the last blocks before the lock height on, at every tip and lock
+  // height a node and the terms hold. With a lock height of 8 or less and a
+  // tip near the end of the range, the lock height less the tip passes the
+  // range of an int; the claim is far past its lock height and is raised at
+  // bulkFeeRate. Before the last blocks it is raised at the estimate.
+  test('TestARaiseAtNoRatePaysTheBulkRatePastALowLockHeight', () async {
+    const estimate = 20000;
+    for (final (name, lock, tip, depth, want) in [
+      ('a lock height of 1 at the highest tip', 1, maxInt64, 0, bulkFeeRate),
+      ('a lock height of 5 at the highest tip', 5, maxInt64, 0, bulkFeeRate),
+      ('a lock height of 8 at the highest tip', 8, maxInt64, 0, bulkFeeRate),
+      ('a lock height of 9 at the highest tip', 9, maxInt64, 0, bulkFeeRate),
+      (
+        'a lock height of 1 at the highest tip and depth',
+        1,
+        maxInt64,
+        maxInt64,
+        bulkFeeRate,
+      ),
+      ('a lock height of 1 at a tip of zero', 1, 0, 0, bulkFeeRate),
+      (
+        'the highest lock height at the highest tip',
+        499999999,
+        maxInt64,
+        0,
+        bulkFeeRate,
+      ),
+      ('the highest lock height at a tip of zero', 499999999, 0, 0, estimate),
+    ]) {
+      final b = await Bench.create();
+      valueAt(b, 50 * shorsPerSoq);
+      final p = b.p.copyWith(lockHeight: lock);
+      b.terms = b.terms.copyWith(params: p, depth: depth);
+      b.node.out = b.node.out!.copyWith(
+        scriptPubKeyHex: bytesToHex(p.outputScript()),
+      );
+      final claim = buildClaim(
+        params: p,
+        funded: b.funded,
+        preimage: b.preimage,
+        payToAddress: b.payee.address,
+        feeRateShorsPerVB: testFeeRate,
+        signer: b.m,
+        signerAddress: b.payee.address,
+        verifier: b.verifier,
+      );
+      final paid = 50 * shorsPerSoq - claim.outputs[0].value;
+      b.waiting(claim, paid);
+      b.node.estimate = estimateOf(estimate);
+      b.at(tip);
+      final child = await raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        const Raising(),
+        b.keep,
+      );
+      final fee = claim.outputs[0].value - child.outputs[0].value;
+      final wantFee = want * bothSizes(claim, child) - paid;
+      expect(
+        fee,
+        wantFee,
+        reason:
+            '$name (lock $lock, tip $tip): the child pays $fee, want '
+            '$wantFee at $want shors a vB',
+      );
+    }
   });
 }

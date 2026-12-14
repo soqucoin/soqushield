@@ -102,19 +102,23 @@ final class Raising {
 /// pay ([SwapErrorKind.txInsufficientFunds]). What the node throws passes
 /// as it is.
 ///
-/// Not in Go, whose ceilings are constants: whatever [limits] a caller
-/// raises, the rate is held to the range of an int before it multiplies a
-/// size. A rate whose fee passes that range asks a fee above every bound,
-/// and the raise pays the most it may, as for any fee above that: a child
-/// what the claim and it may pay together less the claim's fee, a refund
-/// the most its output pays at its size. The limits then refuse what they
-/// refuse of any fee. The node's figures are read only within the range a
-/// node holds them in, and any other is refused with
-/// [SwapErrorKind.nodeReply] once the mempool is read: the output's value
-/// outside 0 to [maxMoney]; a waiting spend that keeps less than zero or
-/// more than its input holds; a size below one virtual byte, a size with
-/// descendants below that, and either at [vsizeLimit] or past it; and a
-/// fee past [maxMoney] either way.
+/// Not in Go, whose ceilings are the package values tx.MaxFeeShors and
+/// tx.MaxFeeRateShorsPerVB (tx/builder.go:109-111), which an operator may
+/// tighten: whatever [limits] a caller raises, the rate is held to the range of
+/// an int before it multiplies a size. A rate whose fee passes that range asks
+/// a fee above every bound, and the raise pays the most it may, as for any fee
+/// above that: a child what the claim and it may pay together less the claim's
+/// fee, a refund the most the raise may pay at its size, the range of an int
+/// for a rate given and at no rate the contract amount or the output's value,
+/// whichever is less. The limits and the output then refuse what they refuse of
+/// any fee. At no rate a claim is raised at [bulkFeeRate] at every tip from the
+/// last blocks on, a tip at the end of the range past a lock height of 8 or
+/// less among them. The node's figures are read only within the range a node
+/// holds them in, and any other is refused with [SwapErrorKind.nodeReply] once
+/// the mempool is read: the output's value outside 0 to [maxMoney]; a waiting
+/// spend that keeps less than zero or more than its input holds; a size below
+/// one virtual byte, a size with descendants below that, and either at
+/// [vsizeLimit] or past it; and a fee past [maxMoney] either way.
 ///
 /// [record], when set, receives the signed transaction before it is sent.
 /// A refusal of the record or of the broadcast carries the signed
@@ -183,8 +187,10 @@ Future<SoqTransaction> raiseSpend(
   if (r.feeRate == 0) limit = min(terms.amount, out.value);
   var given = r.feeRate;
   var bulk = r.bulk;
-  // Go's lockHeight - tip - depth <= bulkBlocks, with no difference past
-  // the range of an int: the tip is zero or above, the depth one or above.
+  // Go's lockHeight - tip - depth <= bulkBlocks (htlc/raise.go:209), with
+  // no difference past the range of an int: the tip is zero or above, the
+  // depth one or above. A tip at or past last is in the last blocks, and
+  // last less a tip below it is above zero.
   final last = terms.params.lockHeight - bulkBlocks;
   if (claim &&
       given == 0 &&

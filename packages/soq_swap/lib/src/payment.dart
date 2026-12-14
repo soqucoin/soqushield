@@ -50,7 +50,7 @@ import 'verifier.dart';
 /// for the size measured, so limits a caller raises cannot let the product
 /// pass the range of an int; the answer is Go's for every product that
 /// fits. Go's change, the inputs less the amount and the fee
-/// (tx/builder.go:1021), is taken here as the fee against the inputs less
+/// (tx/builder.go:1022), is taken here as the fee against the inputs less
 /// the amount, so a fee near the end of the range under such limits is
 /// refused and never leaves a change past it.
 SoqTransaction buildSendTransaction(

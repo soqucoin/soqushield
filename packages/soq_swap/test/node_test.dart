@@ -2212,7 +2212,8 @@ void main() {
 
   // Not in the Go tests: a tip below zero is a chain no node holds. A call
   // that reads the tip refuses it with nodeReply once the chain and the sync
-  // are read, before the signer is asked and before anything is sent.
+  // are read, before the signer is asked and before anything is sent. A tip
+  // of zero is read as it stands.
   test('TestANodeCallReadsNoTipBelowZero', () async {
     for (final tip in [-1, -maxInt64 - 1]) {
       final b = await Bench.create();
@@ -2268,5 +2269,40 @@ void main() {
       );
       b.quiet('tip $tip');
     }
+
+    // A tip of zero, a chain of its first block alone, is read as it
+    // stands: the audit finds the deployments the depth above it inactive,
+    // and a waiting claim is raised.
+    final b = await Bench.create();
+    b.at(0);
+    final audit = await failureOf(
+      auditFunding(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        b.funded.txid,
+        b.funded.vout,
+        1,
+      ),
+    );
+    expect(
+      audit is SwapException && audit.isKind(SwapErrorKind.notActive),
+      isTrue,
+      reason: 'tip 0: auditFunding got $audit, want notActive',
+    );
+    b.quiet('tip 0');
+    final claim = b.claim();
+    b.waiting(claim, testClaimFee);
+    final child = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      const Raising(feeRate: 20000),
+      b.keep,
+    );
+    expect(b.node.sent, [
+      child.serializeHex(),
+    ], reason: 'tip 0: the child of the claim is sent');
   });
 }
