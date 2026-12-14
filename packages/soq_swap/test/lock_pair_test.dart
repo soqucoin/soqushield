@@ -130,4 +130,106 @@ void main() {
           'sent, want pair beside the recorded funding and nothing sent',
     );
   });
+
+  // Not in the Go test, which checks the pair again at the tip read before
+  // the signature: the chain is read again after the record, and the
+  // activation, the margin and the pair are checked at its tip. A tip one
+  // block lower, as a reorganisation during the record leaves it, puts the
+  // SOQ lock 601 blocks ahead and needs 58,590 seconds against the 58,560
+  // that 506 Litecoin blocks give. With the deployments one block deeper
+  // the pair refuses; at the bench's heights the deployments are then less
+  // than the depth below the tip. The signed funding comes back beside the
+  // refusal and is not sent.
+  test('TestFundSecondChecksThePairAtTheTipReadAfterTheRecord', () async {
+    for (final (deeper, want) in [
+      (true, SwapErrorKind.pair),
+      (false, SwapErrorKind.notActive),
+    ]) {
+      final b = await Bench.create();
+      if (deeper) b.heights((h) => h - 1);
+      final f = benchFunding(
+        b,
+      ).copyWith(first: false, initiator: litecoinLock(b, 506));
+      final terms = b.terms.copyWith(
+        params: b.terms.params.copyWith(lockHeight: testTip + 600),
+      );
+      void reorganised(String txid, String rawHex) {
+        b.at(testTip - 1);
+        b.keep(txid, rawHex);
+      }
+
+      final e = await refusal(
+        fundContract(
+          b.node,
+          b.party(b.payer),
+          terms,
+          f,
+          reorganised,
+          now: () => b.clock,
+        ),
+      );
+      expect(
+        e.isKind(want) &&
+            e.transaction != null &&
+            b.record.length == 1 &&
+            b.node.sent.isEmpty,
+        isTrue,
+        reason:
+            'deeper $deeper: got $e with ${b.record.length} records and '
+            '${b.node.sent.length} sent, want $want beside the recorded '
+            'funding and nothing sent',
+      );
+    }
+  });
+
+  // The margin is checked again at the tip read after the record: a block
+  // that arrives during it leaves 599 blocks against a margin of 600, and
+  // the funding comes back beside lockTooNear, not sent.
+  test('TestFundSecondChecksTheMarginAtTheTipReadAfterTheRecord', () async {
+    final b = await Bench.create();
+    final f = benchFunding(
+      b,
+    ).copyWith(first: false, initiator: litecoinLock(b, 1000), lockMargin: 600);
+    final terms = b.terms.copyWith(
+      params: b.terms.params.copyWith(lockHeight: testTip + 600),
+    );
+    void aBlockArrives(String txid, String rawHex) {
+      b.at(testTip + 1);
+      b.keep(txid, rawHex);
+    }
+
+    final e = await refusal(
+      fundContract(
+        b.node,
+        b.party(b.payer),
+        terms,
+        f,
+        aBlockArrives,
+        now: () => b.clock,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.lockTooNear) &&
+          e.transaction != null &&
+          b.node.sent.isEmpty,
+      isTrue,
+      reason: 'got $e with ${b.node.sent.length} sent, want lockTooNear',
+    );
+
+    // With no block during the record, 600 blocks meet the margin of 600.
+    final c = await Bench.create();
+    await fundContract(
+      c.node,
+      c.party(c.payer),
+      terms,
+      benchFunding(c).copyWith(
+        first: false,
+        initiator: litecoinLock(c, 1000),
+        lockMargin: 600,
+      ),
+      c.keep,
+      now: () => c.clock,
+    );
+    expect(c.node.sent, hasLength(1), reason: 'the margin met: sent');
+  });
 }

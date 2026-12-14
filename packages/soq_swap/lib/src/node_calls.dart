@@ -122,11 +122,11 @@ final class Funding {
 ///
 /// [record], when set, receives the signed transaction before it is sent.
 /// Neither the signer nor the record is bounded in time, so for a party
-/// that funds second the pair is checked again after the record, at a
-/// second reading of [now]; when it no longer holds, the refusal is
-/// [SwapErrorKind.pair] with the signed funding beside it, and nothing was
-/// sent. A refusal of the record or of the broadcast carries the signed
-/// funding too. After [SwapErrorKind.unknownOutcome] the caller sends those
+/// that funds second the chain is read again after the record, and the
+/// activation, the margin and the pair are checked again at its tip and a
+/// second reading of [now]. When one no longer holds, its refusal comes
+/// with the signed funding beside it, and nothing was sent. A refusal of
+/// the record or of the broadcast carries the signed funding too. After [SwapErrorKind.unknownOutcome] the caller sends those
 /// bytes again and does not fund again: a second call builds a second
 /// funding, and nothing here can see an earlier funding of the contract.
 ///
@@ -199,14 +199,43 @@ Future<({Utxo output, SoqTransaction transaction})> fundContract(
   await keepTransaction(t, record);
   final again = f.initiator;
   if (again != null) {
+    // Not in Go, which checks the pair again at the tip read before the
+    // signature: a reorganisation during the signature or the record can
+    // lower the tip, and the SOQ lock then ends later than the first check
+    // read. The chain is read again and the pair checked at its tip.
     try {
-      checkLockPair(again, ours, now());
+      final later = await readChain(node, party.network);
+      checkActive(later, depth);
+      final left = terms.params.lockHeight - later.blocks;
+      if (left < margin) {
+        throw SwapException(
+          SwapErrorKind.lockTooNear,
+          '$left blocks from the tip at ${later.blocks}, want $margin',
+        );
+      }
+      checkLockPair(
+        again,
+        SwapLock(
+          chain: LockChain.soqucoin,
+          lockHeight: terms.params.lockHeight,
+          tip: later.blocks,
+        ),
+        now(),
+      );
     } on LockPairException catch (e) {
       throwBeside(
         e,
         t,
         kind: SwapErrorKind.pair,
         message: 'at the second check after the record; nothing was sent',
+      );
+    } on Object catch (e) {
+      throwBeside(
+        e,
+        t,
+        message:
+            'at the second read of the chain after the record; nothing '
+            'was sent',
       );
     }
   }
