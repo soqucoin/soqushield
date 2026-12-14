@@ -377,11 +377,19 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final authenticated = await ref
         .read(sessionProvider.notifier)
         .whileSystemUi(authService.authenticateWithBiometrics);
+    // The platform keeps the prompt pending while the app is away, and a
+    // return past the grace locks the wallet under it; the lock routes to
+    // the lock screen, which disposes this one. An answer that comes after
+    // the lock sends nothing.
+    if (!mounted) {
+      _inFlight = false;
+      return;
+    }
+    if (ref.read(authProvider).asData?.value != AuthStatus.authenticated) {
+      setState(() => _inFlight = false);
+      return;
+    }
     if (!authenticated) {
-      if (!mounted) {
-        _inFlight = false;
-        return;
-      }
       setState(() => _inFlight = false);
       _showError('Authentication required');
       return;
