@@ -409,9 +409,14 @@ class TxBuilder {
       debugPrint('TxBuilder: Broadcasting ${signedTx.length ~/ 2} bytes');
       debugPrint('TxBuilder: Raw hex (first 200): ${signedTx.substring(0, signedTx.length.clamp(0, 200))}...');
 
-      // SB-6: once sendRawTransaction returns a txid, the funds have MOVED — the
-      // send has succeeded. Broadcast is its own try/catch; only a broadcast
-      // failure may propagate as a failed send.
+      // SB-6: once sendRawTransaction answers without an error, the funds have
+      // MOVED — the send has succeeded. Broadcast is its own try/catch; only a
+      // broadcast failure may propagate as a failed send.
+      //
+      // ⛔ The id is the builder's own, the hash of the bytes it signed. The
+      // reply's text is never the id: a gateway that answers with another
+      // transaction's id, or with any other string, cannot put it in the
+      // history or on the sent screen.
       //
       // ⛔ The signed bytes and their id are recorded BEFORE the request. A
       // reply that never arrives (a dropped connection, a proxy error, a
@@ -421,37 +426,35 @@ class TxBuilder {
       // ([refusedBytes]) means they did not enter the network, and the record
       // goes with it. The node already holding them (-27) is a send that went
       // through.
-      final pendingTxid = _txidFromUnsigned(unsignedTx);
+      final txid = _txidFromUnsigned(unsignedTx);
       await _utxoService.setPendingBroadcast(PendingBroadcast(
         hex: signedTx,
-        txid: pendingTxid,
+        txid: txid,
         toAddress: toAddress,
         amountSat: amountSat,
         createdAt: DateTime.now(),
       ));
-      String txid;
       try {
-        txid = await _rpc.sendRawTransaction(signedTx);
+        await _rpc.sendRawTransaction(signedTx);
         debugPrint('TxBuilder: Broadcast success — txid=$txid');
       } on RpcException catch (e) {
         debugPrint('TxBuilder: Broadcast FAILED — $e');
         debugPrint('TxBuilder: Full hex length=${signedTx.length ~/ 2}');
         if (e.code != -27) {
           if (!refusedBytes(e)) {
-            throw BroadcastReplyLostException(pendingTxid, e);
+            throw BroadcastReplyLostException(txid, e);
           }
-          await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+          await _utxoService.clearPendingBroadcast(txid, scope);
           rethrow;
         }
-        txid = pendingTxid;
         debugPrint('TxBuilder: the node already holds $txid; sent');
       } catch (e) {
         // A reply that came but cannot be read says nothing of the bytes.
         debugPrint('TxBuilder: Broadcast FAILED — $e');
-        throw BroadcastReplyLostException(pendingTxid,
+        throw BroadcastReplyLostException(txid,
             RpcException(code: -1, message: 'No usable reply: $e'));
       }
-      await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+      await _utxoService.clearPendingBroadcast(txid, scope);
 
       // 7. Record in UTXO tracker — best-effort bookkeeping, in a SEPARATE
       // try/catch that can ONLY log. A decode/record error here must never flip
