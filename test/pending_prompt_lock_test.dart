@@ -148,9 +148,13 @@ void main() {
     session.onAppForeground();
     prompt.complete(false);
     await run;
+    expect(auth.locks, 1);
 
+    auth.unlock(); // the person unlocks on the lock screen
     session.onAppBackground();
     session.onAppForeground();
-    expect(auth.locks, greaterThanOrEqualTo(1));
+    expect(auth.locks, 2,
+        reason: 'the dismissed prompt left no guard up, so the departure '
+            'locks');
   });
 }
