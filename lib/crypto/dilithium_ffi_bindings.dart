@@ -158,6 +158,10 @@ class DilithiumNative {
       return (pk, sk);
     } finally {
       calloc.free(pkPtr);
+      // Zeroize secret key in native memory, as sign() does
+      for (var i = 0; i < dilithiumSkBytes; i++) {
+        skPtr[i] = 0;
+      }
       calloc.free(skPtr);
       // Zeroize seed in native memory
       for (var i = 0; i < 32; i++) {
