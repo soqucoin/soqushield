@@ -1607,7 +1607,8 @@ void main() {
   // and the audit's answer, or fail at the transaction's input with an
   // error of no kind.
   test('TestAnOutputIndexOutside32BitsIsRefused', () async {
-    for (final vout in [-1, 1 << 32]) {
+    for (final vout in [-1, 0, 0xffffffff, 1 << 32]) {
+      final refused = vout < 0 || vout > 0xffffffff;
       final spend = SwapSpend(
         payToAddress: (await Bench.create()).payee.address,
         feeRate: testFeeRate,
@@ -1658,6 +1659,29 @@ void main() {
       };
       for (final MapEntry(key: name, value: call) in calls.entries) {
         final b = await Bench.create();
+        if (!refused) {
+          // The ends of the range pass the check: each call reads the
+          // output, or the chain for findSecret, and goes on.
+          Object? e;
+          try {
+            await call(b);
+          } on SwapException catch (x) {
+            e = x;
+          }
+          expect(
+            e is SwapException && e.isKind(SwapErrorKind.outpoint),
+            isFalse,
+            reason: '$name at vout $vout: got $e, want no outpoint refusal',
+          );
+          expect(
+            name == 'findSecret'
+                ? b.node.calls > 0
+                : b.node.withMempool.isNotEmpty,
+            isTrue,
+            reason: '$name at vout $vout: the node was not read',
+          );
+          continue;
+        }
         final e = await refusal(call(b));
         expect(
           e.isKind(SwapErrorKind.outpoint) && e.transaction == null,
