@@ -20,6 +20,10 @@ import 'support/funding.dart';
 import 'support/matchers.dart';
 import 'support/world.dart';
 
+/// The maturity of a network built by hand that names none. The audit then
+/// holds a coinbase output to mainnet's figure.
+const int namesNone = 0;
+
 /// A call of fundContract, changed one field at a time by a case.
 final class FundCall {
   FundCall(this.b)
@@ -285,7 +289,7 @@ void main() {
             chainId: '',
             genesisHash: '',
             hrp: '',
-            coinbaseMaturity: 0,
+            coinbaseMaturity: namesNone,
           ),
         ),
         SwapErrorKind.network,
@@ -299,7 +303,7 @@ void main() {
             chainId: '',
             genesisHash: '',
             hrp: SoqNetwork.mainnet.hrp,
-            coinbaseMaturity: 0,
+            coinbaseMaturity: namesNone,
           ),
         ),
         SwapErrorKind.network,
@@ -857,7 +861,7 @@ void main() {
               chainId: SoqNetwork.mainnet.chainId,
               genesisHash: '',
               hrp: SoqNetwork.mainnet.hrp,
-              coinbaseMaturity: 0,
+              coinbaseMaturity: namesNone,
             ),
           );
           editOut(c.b, (o) => o.copyWith(coinbase: true, confirmations: 287));
