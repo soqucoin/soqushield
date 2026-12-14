@@ -152,8 +152,10 @@ enum SwapErrorKind {
 
   /// htlc.ErrFundedOutput (htlc/node.go:176): an output that is not the
   /// agreed contract: another script, or a value below the amount. Also,
-  /// not in Go: a later read of the output in a claim that gives another
-  /// value or script than the read the claim was built on.
+  /// not in Go: a second read of the output in a claim that gives another
+  /// value than the read the claim was built on, and, in a claim with a
+  /// public secret, a read with the mempool that gives another script or
+  /// value than the read from the blocks.
   fundedOutput,
 
   /// htlc.ErrShallow (htlc/node.go:179): a funding with fewer confirmations
@@ -244,9 +246,10 @@ enum SwapErrorKind {
   /// does not parse into the fields read, or a witness item that is not
   /// hex (the unnamed decode errors of htlc.FindSecret, htlc/node.go:874-876
   /// and :888-891). What the decoder threw is the cause. Not in Go: also a
-  /// figure no node holds, a tip below zero, or an output value, a mempool
-  /// entry's size or fee outside the range a node keeps them in, which the
-  /// raise refuses before any fee is computed from it.
+  /// figure no node holds: a tip below zero, which [readChain] refuses, and
+  /// an output value or a mempool entry's size or fee outside the range a
+  /// node keeps them in, which the raise refuses before any fee is computed
+  /// from it.
   nodeReply,
 }
 

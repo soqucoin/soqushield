@@ -21,6 +21,12 @@ import 'transaction.dart';
 /// [SwapErrorKind.txMalformed], a list holding a value outside 0 to 255
 /// included.
 ///
+/// A refusal names the field or the form it refuses, and no figure read
+/// from the bytes or counted from them, which Go's texts hold: the bytes of
+/// a claim hold its secret, and a size misread from them, or the bytes left
+/// after it, would carry some of it into the text. Which refusal is given
+/// still follows the bytes read.
+///
 /// The bytes do not carry what an input spends, so each input's value is 0
 /// and its script and address are empty. A caller that verifies or signs
 /// the transaction sets them from the outputs spent.
@@ -30,9 +36,9 @@ SoqTransaction deserializeTransaction(List<int> bytes) {
   var witness = false;
   if (r.left >= 2 && r.peek(0) == witnessMarker) {
     if (r.peek(1) != witnessFlag) {
-      throw SwapException(
+      throw const SwapException(
         SwapErrorKind.txMalformed,
-        'witness flag 0x${r.peek(1).toRadixString(16).padLeft(2, '0')}',
+        'a witness flag other than 0x01',
       );
     }
     r.skip(2);
@@ -45,7 +51,7 @@ SoqTransaction deserializeTransaction(List<int> bytes) {
     final vout = r.u32();
     final script = r.count();
     if (script != 0 && r.error == null) {
-      r.fail('input $i has a script of $script bytes');
+      r.fail('an input has a script');
     }
     final sequence = r.u32();
     t.inputs.add(TxInput(txid: txid, vout: vout, sequence: sequence));
@@ -73,9 +79,9 @@ SoqTransaction deserializeTransaction(List<int> bytes) {
   final error = r.error;
   if (error != null) throw error;
   if (r.left != 0) {
-    throw SwapException(
+    throw const SwapException(
       SwapErrorKind.txMalformed,
-      '${r.left} bytes after the lock time',
+      'bytes after the lock time',
     );
   }
   return t;
@@ -140,7 +146,7 @@ final class _Reader {
   Uint8List take(int n) {
     if (error != null) return Uint8List(n < 0 ? 0 : n);
     if (n < 0 || n > left) {
-      fail('$n bytes wanted, $left left');
+      fail('a field that passes the end of the bytes');
       return Uint8List(n < 0 ? 0 : n);
     }
     final out = Uint8List.sublistView(_b, _at, _at + n);
@@ -153,32 +159,28 @@ final class _Reader {
   /// A compact size in its shortest form, refused when it is larger than
   /// the bytes left: a count of items or bytes that can never be met. A
   /// nine-byte value of 2^63 or more reads as a negative int and is larger
-  /// than the bytes left. 0 after a refusal.
+  /// than the bytes left. 0 after a refusal (tx/deserialize.go:114-148).
   int count() {
     final first = take(1)[0];
     final int v;
     switch (first) {
       case 0xfd:
         v = ByteData.sublistView(take(2)).getUint16(0, Endian.little);
-        if (v < 0xfd) fail('a compact size of $v in three bytes');
+        if (v < 0xfd) fail('a compact size in three bytes below 0xfd');
       case 0xfe:
         v = ByteData.sublistView(take(4)).getUint32(0, Endian.little);
-        if (v <= 0xffff) fail('a compact size of $v in five bytes');
+        if (v <= 0xffff) fail('a compact size in five bytes below 0x10000');
       case 0xff:
         v = ByteData.sublistView(take(8)).getUint64(0, Endian.little);
         if (v >= 0 && v <= 0xffffffff) {
-          fail('a compact size of $v in nine bytes');
+          fail('a compact size in nine bytes below 2^32');
         }
       default:
         v = first;
     }
     if (error == null && (v < 0 || v > left)) {
-      fail('a count of ${_unsigned(v)} with $left bytes left');
+      fail('a count larger than the bytes left');
     }
     return error != null ? 0 : v;
   }
-
-  /// A 64-bit value as Go prints a uint64.
-  static String _unsigned(int v) =>
-      v < 0 ? BigInt.from(v).toUnsigned(64).toString() : '$v';
 }

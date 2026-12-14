@@ -231,7 +231,9 @@ void main() {
     );
 
     // A count or length larger than the bytes left is refused where it is
-    // read.
+    // read. The refusal names neither the value read nor the bytes left,
+    // which Go's text holds (tx/deserialize_test.go:129); see
+    // TestDeserializeRefusalNamesNoFigureReadFromTheBytes.
     expect(
       () => deserializeTransaction(
         edit(plain, script, 1, [0xff, 0, 0, 0, 0, 1, 0, 0, 0]),
@@ -240,7 +242,10 @@ void main() {
         isA<SwapException>().having(
           (e) => e.toString(),
           'text',
-          contains('a count of 4294967296'),
+          allOf(
+            contains('a count larger than the bytes left'),
+            isNot(contains('4294967296')),
+          ),
         ),
       ),
       reason: 'a script length of 2^32',
@@ -253,7 +258,10 @@ void main() {
         isA<SwapException>().having(
           (e) => e.toString(),
           'text',
-          contains('a count of 18446744073709551615'),
+          allOf(
+            contains('a count larger than the bytes left'),
+            isNot(contains('18446744073709551615')),
+          ),
         ),
       ),
       reason: 'a script length of 2^64 - 1',
@@ -341,6 +349,127 @@ void main() {
         reason: name,
       );
       printsNoRunOf(name, e, {...read, 'the digits given': given});
+    }
+  });
+
+  // Not in the Go tests: a refusal of the reader names no figure read from
+  // the bytes or counted from them. The claim the node mined is read with
+  // its secret and with five others of the same length. Its preimage's
+  // length is made the first byte of a three, five and nine byte size, with
+  // secrets that start with a size each form refuses and with the others;
+  // each byte outside the secret is set to each of fourteen values; and the
+  // bytes are cut at every length. Each refusal is txMalformed, with no
+  // cause, and its message is one of the reader's fixed texts.
+  test('TestDeserializeRefusalNamesNoFigureReadFromTheBytes', () async {
+    const texts = {
+      'a witness flag other than 0x01',
+      'no inputs',
+      'an input has a script',
+      'the witness marker with no witness',
+      'bytes after the lock time',
+      'a field that passes the end of the bytes',
+      'a compact size in three bytes below 0xfd',
+      'a compact size in five bytes below 0x10000',
+      'a compact size in nine bytes below 2^32',
+      'a count larger than the bytes left',
+    };
+    final claim = (await loadMinedSpends())[0];
+    final mined = hexToBytes(claim.raw);
+    final preimage = claim.witness[2];
+    final at = claim.raw.indexOf(bytesToHex(preimage)) ~/ 2;
+    expect(mined[at - 1], preimage.length, reason: "the preimage's length");
+    Uint8List secret(Uint8List raw, List<int> s) =>
+        Uint8List.fromList(raw)..setRange(at, at + s.length, s);
+    final claims = [
+      for (final f in <int Function(int, int)>[
+        (x, _) => x,
+        (x, _) => x ^ 0x5a,
+        (_, _) => 0,
+        (_, _) => 0xff,
+        (_, _) => 1,
+        (_, i) => (i * 37 + 11) & 0xff,
+      ])
+        secret(mined, [for (final (i, x) in preimage.indexed) f(x, i)]),
+    ];
+
+    String? message(Uint8List raw) {
+      try {
+        deserializeTransaction(raw);
+        return null;
+      } on SwapException catch (e) {
+        return e.kind == SwapErrorKind.txMalformed && e.cause == null
+            ? e.message
+            : '$e';
+      }
+    }
+
+    final named = <String>[];
+    void read(String name, Uint8List raw) {
+      final m = message(raw);
+      if (m != null && !texts.contains(m)) named.add('$name: $m');
+    }
+
+    for (final (first, start, want) in [
+      (0xfd, [0x10, 0], 'a compact size in three bytes below 0xfd'),
+      (0xfe, [1, 2, 0, 0], 'a compact size in five bytes below 0x10000'),
+      (
+        0xff,
+        [1, 2, 3, 4, 0, 0, 0, 0],
+        'a compact size in nine bytes below 2^32',
+      ),
+      (0xfd, [0xff, 0xff], 'a count larger than the bytes left'),
+    ]) {
+      final name = 'a size that starts 0x${first.toRadixString(16)} on $start';
+      expect(
+        message(secret(mined, start)..[at - 1] = first),
+        want,
+        reason: name,
+      );
+      for (final (k, c) in claims.indexed) {
+        read('$name, secret $k', secret(c, start)..[at - 1] = first);
+        read(
+          '$name, secret $k as it is',
+          Uint8List.fromList(c)..[at - 1] = first,
+        );
+      }
+    }
+    const values = [0, 1, 2, 3, 0x10, 0x20, 0x21, 0x40, 0x7f, 0x80];
+    for (final (k, c) in claims.indexed) {
+      for (var i = 0; i < c.length; i++) {
+        if (i >= at && i < at + preimage.length) continue;
+        for (final v in [...values, 0xfc, 0xfd, 0xfe, 0xff]) {
+          if (v == c[i]) continue;
+          read('secret $k, byte $i set to $v', Uint8List.fromList(c)..[i] = v);
+        }
+      }
+      for (var n = 0; n < c.length; n++) {
+        read('secret $k, cut to $n bytes', Uint8List.sublistView(c, 0, n));
+      }
+    }
+    expect(named, isEmpty, reason: named.take(5).join('\n'));
+
+    // Three texts pinned where they are given: a field cut short, a script
+    // on an input, and a witness flag other than 0x01.
+    expect(mined.sublist(4, 6), [0, 1], reason: 'the witness marker');
+    expect(mined[43], 0, reason: "the first input's script length");
+    for (final (name, given, want) in [
+      (
+        'a version cut short',
+        Uint8List.sublistView(mined, 0, 2),
+        'a field that passes the end of the bytes',
+      ),
+      (
+        'a script on the first input',
+        Uint8List.fromList(mined)..[43] = 1,
+        'an input has a script',
+      ),
+      (
+        'a witness flag of 2',
+        Uint8List.fromList(mined)..[5] = 2,
+        'a witness flag other than 0x01',
+      ),
+    ]) {
+      expect(message(given), want, reason: name);
     }
   });
 }
