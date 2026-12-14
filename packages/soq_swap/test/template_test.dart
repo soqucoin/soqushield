@@ -1,4 +1,4 @@
-// The template, htlc/template_test.go at SDK 23357ba35: one test here per
+// The template, htlc/template_test.go at SDK 6f003755e: one test here per
 // Go test, under the Go test's name.
 import 'dart:typed_data';
 

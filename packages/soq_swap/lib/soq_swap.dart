@@ -3,7 +3,7 @@
 /// calls around them.
 ///
 /// A port of the `htlc` package of the Soqucoin SDK
-/// (github.com/soqucoin-labs/soqucoin-sdk) at commit 23357ba35. The Go tests
+/// (github.com/soqucoin-labs/soqucoin-sdk) at commit 6f003755e. The Go tests
 /// are the contract: each Dart test is named after the Go test it ports, and
 /// the node-produced vectors under `test/vectors` are pinned by checksum. The
 /// package imports no Flutter, holds no private key and makes no network
@@ -24,9 +24,26 @@ export 'src/bech32m.dart'
         witnessProgramScript,
         witnessProgramSize,
         witnessV6;
-export 'src/bytes.dart' show bytesEqual, bytesToHex, hexToBytes, sha256Of;
+export 'src/bytes.dart'
+    show
+        bytesEqual,
+        bytesToHex,
+        compactSize,
+        hexToBytes,
+        i64le,
+        sha256Of,
+        sha256d,
+        u32le;
 export 'src/errors.dart';
+export 'src/fees.dart';
 export 'src/network.dart';
 export 'src/script_number.dart';
+export 'src/secret.dart';
+export 'src/sighash.dart';
+export 'src/signer.dart';
 export 'src/sizes.dart';
+export 'src/spend.dart';
+export 'src/transaction.dart';
+export 'src/utxo.dart';
 export 'src/v6_template.dart';
+export 'src/verifier.dart';

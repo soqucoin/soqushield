@@ -51,3 +51,35 @@ bool bytesEqual(List<int> a, List<int> b) {
 
 /// The SHA-256 of [data].
 Uint8List sha256Of(List<int> data) => sha256.convert(data).bytes;
+
+/// The SHA-256 of the SHA-256 of [data], the hash of a transaction id and
+/// of a sighash preimage.
+Uint8List sha256d(List<int> data) => sha256Of(sha256Of(data));
+
+/// The low 32 bits of [value] as four little-endian bytes.
+Uint8List u32le(int value) =>
+    Uint8List(4)
+      ..buffer.asByteData().setUint32(0, value & 0xffffffff, Endian.little);
+
+/// [value] as eight little-endian bytes, two's complement.
+Uint8List i64le(int value) =>
+    Uint8List(8)..buffer.asByteData().setInt64(0, value, Endian.little);
+
+/// The compact size of [value] (tx/builder.go:614-630): one byte below 0xfd,
+/// else 0xfd, 0xfe or 0xff and the value in two, four or eight little-endian
+/// bytes, the shortest form that holds it.
+Uint8List compactSize(int value) {
+  if (value < 0) throw ArgumentError.value(value, 'value', 'is negative');
+  if (value < 0xfd) return Uint8List.fromList([value]);
+  if (value <= 0xffff) {
+    return Uint8List.fromList([0xfd, value & 0xff, value >> 8]);
+  }
+  if (value <= 0xffffffff) {
+    return Uint8List(5)
+      ..[0] = 0xfe
+      ..buffer.asByteData().setUint32(1, value, Endian.little);
+  }
+  return Uint8List(9)
+    ..[0] = 0xff
+    ..buffer.asByteData().setUint64(1, value, Endian.little);
+}

@@ -1,5 +1,5 @@
 // decodeWitnessV6 on strings the vectors shared with the node do not hold
-// (address/witness_v6_test.go at SDK 23357ba35): bytes above 126, bytes at
+// (address/witness_v6_test.go at SDK 6f003755e): bytes above 126, bytes at
 // the edges of the ranges the byte and case checks test, and strings that
 // fail two checks or more, where the order of the checks decides the reason.
 import 'dart:typed_data';
