@@ -18,4 +18,13 @@ void main() {
       expect(bytesToHex(compactSize(value)), hex, reason: '$value');
     }
   });
+
+  // bytesEqual is the comparison Go's bytes.Equal makes where the SDK
+  // compares a script or a hash (htlc/template.go:251 at SDK 6f003755e):
+  // two lists of different lengths are not equal, whichever is longer.
+  test('TestBytesEqualComparesLengths', () {
+    expect(bytesEqual([1], [1, 2]), isFalse);
+    expect(bytesEqual([1, 2], [1]), isFalse);
+    expect(bytesEqual([1, 2], [1, 2]), isTrue);
+  });
 }
