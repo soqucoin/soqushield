@@ -2,6 +2,8 @@
 // the lock pair fundContract checks for a party that funds second. The
 // initiator's lock is read at the bench's clock and the pair is checked at
 // it, so the time between the two is what a test moves the clock by.
+import 'dart:async';
+
 import 'package:soq_swap/lockpair.dart';
 import 'package:soq_swap/soq_swap.dart';
 import 'package:test/test.dart';
@@ -231,5 +233,53 @@ void main() {
       now: () => c.clock,
     );
     expect(c.node.sent, hasLength(1), reason: 'the margin met: sent');
+  });
+
+  // A second read of the chain that fails after the record is no outcome
+  // to send again: the funding was not sent and its checks did not run at
+  // the new tip. It comes back beside transient, and unknownOutcome is
+  // nowhere in the refusal, for an adapter's own exception and for an
+  // adapter's unknownOutcome alike.
+  test('TestFundSecondReadFailingAfterTheRecordIsNoOutcomeToSend', () async {
+    for (final (name, failure) in <(String, Object)>[
+      ('a timeout', TimeoutException('getblockchaininfo')),
+      (
+        "the adapter's unknownOutcome",
+        const SwapException(SwapErrorKind.unknownOutcome, 'no reply'),
+      ),
+    ]) {
+      final b = await Bench.create();
+      final f = benchFunding(
+        b,
+      ).copyWith(first: false, initiator: litecoinLock(b, 1000));
+      final terms = b.terms.copyWith(
+        params: b.terms.params.copyWith(lockHeight: testTip + 600),
+      );
+      void failing(String txid, String rawHex) {
+        b.node.infoErr = failure;
+        b.keep(txid, rawHex);
+      }
+
+      final e = await refusal(
+        fundContract(
+          b.node,
+          b.party(b.payer),
+          terms,
+          f,
+          failing,
+          now: () => b.clock,
+        ),
+      );
+      expect(
+        e.isKind(SwapErrorKind.transient) &&
+            !e.isKind(SwapErrorKind.unknownOutcome) &&
+            e.transaction != null &&
+            b.node.sent.isEmpty,
+        isTrue,
+        reason:
+            '$name: got $e with ${b.node.sent.length} sent, want transient '
+            'and no unknownOutcome beside the funding, nothing sent',
+      );
+    }
   });
 }

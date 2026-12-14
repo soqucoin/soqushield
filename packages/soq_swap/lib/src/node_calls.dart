@@ -125,10 +125,12 @@ final class Funding {
 /// that funds second the chain is read again after the record, and the
 /// activation, the margin and the pair are checked again at its tip and a
 /// second reading of [now]. When one no longer holds, its refusal comes
-/// with the signed funding beside it, and nothing was sent. A refusal of
-/// the record or of the broadcast carries the signed funding too. After [SwapErrorKind.unknownOutcome] the caller sends those
-/// bytes again and does not fund again: a second call builds a second
-/// funding, and nothing here can see an earlier funding of the contract.
+/// with the signed funding beside it, and nothing was sent; a failure of
+/// that read is [SwapErrorKind.transient]. A refusal of the record or of
+/// the broadcast carries the signed funding too. After
+/// [SwapErrorKind.unknownOutcome] the caller sends those bytes again and
+/// does not fund again: a second call builds a second funding, and nothing
+/// here can see an earlier funding of the contract.
 ///
 /// [now] is read at each check of the pair. A [DateTime] holds no monotonic
 /// reading, so a wall clock set back between the initiator's read and a
@@ -230,9 +232,16 @@ Future<({Utxo output, SoqTransaction transaction})> fundContract(
         message: 'at the second check after the record; nothing was sent',
       );
     } on Object catch (e) {
+      // A read that failed is no outcome to send again: nothing was sent,
+      // and the funding's checks did not run at the new tip. It is
+      // transient, and an adapter's unknownOutcome is kept as text alone so
+      // that no isKind finds it.
+      final failed =
+          e is! SwapException || e.isKind(SwapErrorKind.unknownOutcome);
       throwBeside(
-        e,
+        e is SwapException && failed ? StateError('$e') : e,
         t,
+        kind: failed ? SwapErrorKind.transient : null,
         message:
             'at the second read of the chain after the record; nothing '
             'was sent',
