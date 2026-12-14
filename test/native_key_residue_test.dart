@@ -42,6 +42,36 @@ int keyBytesInFreshBlocks(Uint8List secretKey, {int count = 32}) {
   return most;
 }
 
+/// Hands out [inner]'s buffers and, as each is freed, records its size and
+/// how many of its bytes are not zero.
+final class _ReadingAllocator implements Allocator {
+  _ReadingAllocator(this.inner);
+
+  final Allocator inner;
+  final _sizes = <int, int>{};
+
+  /// (size, bytes that are not zero) of each buffer freed, in order.
+  final freed = <(int, int)>[];
+
+  /// Buffers handed out and not yet freed.
+  int get live => _sizes.length;
+
+  @override
+  Pointer<T> allocate<T extends NativeType>(int byteCount, {int? alignment}) {
+    final p = inner.allocate<T>(byteCount, alignment: alignment);
+    _sizes[p.address] = byteCount;
+    return p;
+  }
+
+  @override
+  void free(Pointer<NativeType> pointer) {
+    final size = _sizes.remove(pointer.address)!;
+    final bytes = pointer.cast<Uint8>().asTypedList(size);
+    freed.add((size, bytes.where((b) => b != 0).length));
+    inner.free(pointer);
+  }
+}
+
 void main() {
   final native = DilithiumNative.instance;
   final seed = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
@@ -88,5 +118,34 @@ void main() {
     expect(keyBytesInFreshBlocks(reference), lessThan(residueLimit),
         reason: 'a fresh native block holds the wallet\'s secret key after '
             'the app cleared its own copy');
+  });
+
+  // The cases above sample the heap, so a wipe that leaves part of the key can
+  // pass them. This one reads every native buffer of key material as it is
+  // freed, the secret key's and the seed's, in a derivation, a signing call
+  // and the opening of a wallet: each holds only zeros.
+  test('every native buffer of key material is all zeros when it is freed',
+      () async {
+    final before = DilithiumNative.keyAllocator;
+    final reader = _ReadingAllocator(before);
+    DilithiumNative.keyAllocator = reader;
+    addTearDown(() => DilithiumNative.keyAllocator = before);
+
+    final (_, sk) = native.keypairFromSeed(seed);
+    expect(reader.freed, [(dilithiumSkBytes, 0), (32, 0)],
+        reason: 'the derivation frees its key and seed buffers as zeros');
+
+    reader.freed.clear();
+    native.sign(Uint8List(32), sk);
+    expect(reader.freed, [(dilithiumSkBytes, 0)],
+        reason: 'the signing call frees its key buffer as zeros');
+
+    reader.freed.clear();
+    final keys = KeyService();
+    await keys.deriveFromMnemonic(keys.generateMnemonic());
+    expect(reader.freed, isNotEmpty, reason: 'opening a wallet derives');
+    expect(reader.freed.where((f) => f.$2 != 0), isEmpty,
+        reason: 'opening a wallet frees every key and seed buffer as zeros');
+    expect(reader.live, 0, reason: 'every buffer handed out was freed');
   });
 }
