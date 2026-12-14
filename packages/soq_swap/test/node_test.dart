@@ -647,6 +647,48 @@ void main() {
           '${e.transaction != null}, ${b.record.length} records; want the '
           "node's error, the transaction and one record",
     );
+
+    // Not in the Go test: Go returns the broadcast's error as it is. A
+    // refusal of a kind keeps its kind, and a throw of no kind may have left
+    // the bytes at the node, so it is unknownOutcome and the caller sends
+    // the same bytes again.
+    for (final (name, thrown, want) in <(String, Object, SwapErrorKind)>[
+      (
+        'a permanent refusal',
+        const SwapException(SwapErrorKind.permanent, 'rejected'),
+        SwapErrorKind.permanent,
+      ),
+      (
+        'a throw that is no SwapException',
+        StateError('the connection closed'),
+        SwapErrorKind.unknownOutcome,
+      ),
+    ]) {
+      b = await Bench.create();
+      b.node.broadcastErr = thrown;
+      e = await refusal(
+        fundContract(
+          b.node,
+          b.party(b.payer),
+          b.terms,
+          benchFunding(b),
+          b.keep,
+        ),
+      );
+      expect(
+        e.kind == want &&
+            e.isKind(SwapErrorKind.unknownOutcome) ==
+                (want == SwapErrorKind.unknownOutcome) &&
+            wraps(e, thrown) &&
+            e.transaction != null &&
+            b.record.length == 1,
+        isTrue,
+        reason:
+            '$name: got $e, transaction returned ${e.transaction != null}, '
+            '${b.record.length} records; want $want with the throw inside, '
+            'the transaction and one record',
+      );
+    }
   });
 
   // A funding whose inputs do not verify is neither recorded nor sent: a
@@ -1501,6 +1543,34 @@ void main() {
           '${b.record.length} records, ${b.node.sent.length} broadcasts, '
           'mempool read ${b.node.withMempool}; want the refund recorded '
           'once, sent once, the output read with the mempool',
+    );
+
+    // Not in the Go test: a record that refuses stops the broadcast, and the
+    // signed refund rides on the refusal.
+    b = await Bench.create();
+    b.at(testLockHeight);
+    final full = Exception('disk full');
+    e = await refusal(
+      refundContract(
+        b.node,
+        b.party(b.payer),
+        b.p,
+        b.funded.txid,
+        b.funded.vout,
+        spend(b),
+        (_, _) => throw full,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.record) &&
+          wraps(e, full) &&
+          e.transaction != null &&
+          b.node.sent.isEmpty,
+      isTrue,
+      reason:
+          'a refusing record: got $e, transaction returned '
+          '${e.transaction != null}, ${b.node.sent.length} broadcasts; want '
+          'record, the refund and nothing sent',
     );
 
     b = await Bench.create();

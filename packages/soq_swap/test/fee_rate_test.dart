@@ -234,6 +234,56 @@ void main() {
       ], reason: '$name: one estimate asked, at 2 blocks');
     }
 
+    // Not in the Go test: claimPublicSecret and refundContract hold the
+    // estimate to the ceiling of their own bulk flag, as claimContract does.
+    for (final (name, bulk, want) in [
+      ('without bulk', false, maxRate),
+      ('with bulk', true, 300000),
+    ]) {
+      var b = await Bench.create();
+      editOut(b, (o) => o.copyWith(value: value));
+      b.at(testLockHeight + 1);
+      b.node.estimate = FeeEstimate(nodeRate: 300000, rate: maxRate, blocks: 2);
+      final tr = await claimPublicSecret(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        b.funded.txid,
+        b.funded.vout,
+        b.preimage,
+        SwapSpend(payToAddress: b.payee.address, bulk: bulk),
+        b.keep,
+      );
+      expect(
+        fee(tr),
+        largestForm(tr).estimateFee(want),
+        reason:
+            'claimPublicSecret at an estimate of 300,000 $name: want $want '
+            'shors a vB',
+      );
+
+      b = await Bench.create();
+      editOut(b, (o) => o.copyWith(value: value));
+      b.at(testLockHeight);
+      b.node.estimate = FeeEstimate(nodeRate: 300000, rate: maxRate, blocks: 2);
+      final refunded = await refundContract(
+        b.node,
+        b.party(b.payer),
+        b.p,
+        b.funded.txid,
+        b.funded.vout,
+        SwapSpend(payToAddress: b.payer.address, bulk: bulk),
+        b.keep,
+      );
+      expect(
+        fee(refunded),
+        largestForm(refunded).estimateFee(want),
+        reason:
+            'refundContract at an estimate of 300,000 $name: want $want '
+            'shors a vB',
+      );
+    }
+
     // The estimate's error is the step's, before anything is signed.
     final b = await Bench.create();
     b.node.estimateErr = const SwapException(
@@ -336,6 +386,34 @@ void main() {
           'a funding at an estimate of 300,000 pays $paid, want '
           '${funding.transaction.estimateFee(defaultFeeLimits.maxFeeRateShorsPerVB)} '
           'at maxFeeRateShorsPerVB',
+    );
+
+    // Not in the Go test: limits the caller raises reach the builder of the
+    // funding as well as the rate step, so a rate above the package's
+    // ceiling and within the raised one is paid.
+    const raised = FeeLimits(
+      maxFeeShors: 100 * shorsPerSoq,
+      maxFeeRateShorsPerVB: 2000000,
+    );
+    final c = await Bench.create();
+    final atRaised = benchFunding(c).copyWith(feeRate: 200000);
+    final paidRaised = await fundContract(
+      c.node,
+      c.party(c.payer),
+      c.terms,
+      atRaised,
+      c.keep,
+      limits: raised,
+    );
+    expect(
+      paidBy(atRaised.inputs, paidRaised.transaction),
+      paidRaised.transaction.estimateFee(200000),
+      reason: 'a funding at 200,000 under raised limits pays that rate',
+    );
+    expect(
+      c.node.sent,
+      hasLength(1),
+      reason: 'a funding under raised limits is sent',
     );
   });
 }

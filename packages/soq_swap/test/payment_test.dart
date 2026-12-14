@@ -1,8 +1,8 @@
 // The payment builder's tests of package tx at SDK 6f003755e:
 // tx/fees_test.go:104-180, tx/payment_floor_test.go:70-126 and the payment
-// half of :175-207, tx/network_test.go:70-106. The Go test of the fee
-// limit sets the package variable tx.MaxFeeShors; here the limit is passed
-// as FeeLimits.
+// half of :175-207, tx/network_test.go:70-106, tx/lane_weight_test.go:83-97.
+// The Go test of the fee limit sets the package variable tx.MaxFeeShors;
+// here the limit is passed as FeeLimits.
 import 'package:soq_swap/soq_swap.dart';
 import 'package:test/test.dart';
 
@@ -307,6 +307,40 @@ void main() {
           contains('unknown network prefix'),
         ),
       ),
+    );
+  });
+
+  // The selector stops at the most inputs a payment with change can carry
+  // under the bound, so a selection it returns never reaches the refusal
+  // above.
+  test('TestTheSelectorsCapIsTheLaneBoundOfAPayment', () {
+    final to = scriptP2wpkh(hash32(0x02));
+    final change = scriptP2wpkh(hash32(0x03));
+    final inputs = [
+      for (var i = 0; i < maxInputsPerTx + 1; i++)
+        realUtxo(0x10, i, 10 * shorsPerSoq),
+    ];
+    expect(
+      () => buildSendTransaction(
+        inputs.sublist(0, maxInputsPerTx),
+        to,
+        shorsPerSoq,
+        change,
+        recommendedFeeRate,
+      ),
+      returnsNormally,
+      reason: 'utxo.MaxInputsPerTX inputs refused',
+    );
+    expect(
+      () => buildSendTransaction(
+        inputs,
+        to,
+        shorsPerSoq,
+        change,
+        recommendedFeeRate,
+      ),
+      throwsKind(SwapErrorKind.txTooHeavy),
+      reason: 'utxo.MaxInputsPerTX + 1 inputs',
     );
   });
 }

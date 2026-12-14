@@ -205,6 +205,64 @@ void main() {
       );
     }
 
+    // Not in the Go test: the waiting refund is read as the spend of the
+    // outpoint whatever the case of the id the caller names, and a record
+    // that refuses the claim stops the broadcast with the claim beside the
+    // refusal.
+    Future<Bench> overRefund() async {
+      final b = await Bench.create();
+      b.at(testLockHeight + 1);
+      b.node.mempoolSpends = true;
+      b.node.estimate = recommended;
+      final refund = b.refund();
+      b.node.spender = held(
+        refund,
+        testFundedValue - refund.outputs[0].value,
+        largest: false,
+      );
+      return b;
+    }
+
+    var c = await overRefund();
+    final upper = await claimPublicSecret(
+      c.node,
+      c.party(c.payee),
+      c.terms,
+      c.funded.txid.toUpperCase(),
+      c.funded.vout,
+      c.preimage,
+      SwapSpend(payToAddress: c.payee.address),
+      c.keep,
+    );
+    expect(c.node.sent, [
+      upper.serializeHex(),
+    ], reason: 'the id in upper case: the claim is sent');
+
+    c = await overRefund();
+    final full = Exception('disk full');
+    final refused = await refusal(
+      claimPublicSecret(
+        c.node,
+        c.party(c.payee),
+        c.terms,
+        c.funded.txid,
+        c.funded.vout,
+        c.preimage,
+        SwapSpend(payToAddress: c.payee.address),
+        (_, _) => throw full,
+      ),
+    );
+    expect(
+      refused.isKind(SwapErrorKind.record) &&
+          refused.transaction != null &&
+          c.node.sent.isEmpty,
+      isTrue,
+      reason:
+          'a refusing record: got $refused, transaction returned '
+          '${refused.transaction != null}, ${c.node.sent.length} broadcasts; '
+          'want record, the claim and nothing sent',
+    );
+
     final b = await Bench.create();
     b.at(testLockHeight - testDepth - defaultInclusion);
     b.node.mempoolSpends = true;
@@ -435,7 +493,45 @@ void main() {
         SwapErrorKind.transient,
       ),
       ('no transaction read', (_) => null, SwapErrorKind.transient),
+      // Not in the Go test: an entry of no size is a transient answer, and
+      // bytes that are no transaction keep the reader's refusal.
+      (
+        'a waiting refund the node gives at a size of zero',
+        (b) {
+          final refund = b.refund();
+          final w = held(
+            refund,
+            testFundedValue - refund.outputs[0].value,
+            largest: false,
+          );
+          return w.copyWith(entry: w.entry.copyWith(size: 0));
+        },
+        SwapErrorKind.transient,
+      ),
+      (
+        'bytes that are no transaction',
+        (b) {
+          final refund = b.refund();
+          return held(
+            refund,
+            testFundedValue - refund.outputs[0].value,
+            largest: false,
+          ).copyWith(hex: '00');
+        },
+        SwapErrorKind.txMalformed,
+      ),
     ];
+    // Not in the Go test: what the read of the waiting spend refuses is
+    // refused before the signer is asked. A claim over a spend it cannot
+    // pay the floor of is signed once at its own rate first.
+    const unsigned = {
+      'a waiting claim',
+      "a refund's bytes with no signal and a lock time of zero",
+      'a transaction that spends another output',
+      'no transaction read',
+      'a waiting refund the node gives at a size of zero',
+      'bytes that are no transaction',
+    };
     for (final (name, setup, want) in cases) {
       final b = await Bench.create();
       b.at(testLockHeight + 1);
@@ -464,6 +560,13 @@ void main() {
             '${b.record.length} records, ${b.node.sent.length} broadcasts), '
             'want $want and nothing sent',
       );
+      if (unsigned.contains(name)) {
+        expect(
+          b.signer.signs,
+          0,
+          reason: '$name: ${b.signer.signs} signatures before the refusal',
+        );
+      }
     }
   });
 

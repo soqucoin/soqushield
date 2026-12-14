@@ -134,6 +134,20 @@ void main() {
       throwsKind(SwapErrorKind.txSignature),
       reason: 'a flipped signature bit',
     );
+
+    // Not in the Go test: verifyAll checks every input, the last one too.
+    final second = await signedByRealKeys();
+    second.inputs[1].witness[0][100] ^= 0x01;
+    expect(
+      () => verifyInput(second, 0, verifier),
+      returnsNormally,
+      reason: 'input 0 is untouched',
+    );
+    expect(
+      () => verifyAll(second, verifier),
+      throwsKind(SwapErrorKind.txSignature),
+      reason: 'a flipped signature bit in input 1',
+    );
   });
 
   // A valid signature by a key that does not own the output is refused
@@ -307,6 +321,78 @@ void main() {
         reason: name,
       );
     }
+  });
+
+  /// signable (tx/witness_test.go:47-56): one input of an address the
+  /// fixed-material signer signs for, and one output.
+  SoqTransaction signable() {
+    final tr = SoqTransaction();
+    tr.addInput(
+      txid: displayTxId,
+      vout: 0,
+      value: 5000000000,
+      scriptPubKey: scriptP2wpkh(hash32(0x01)),
+      address: 'ssq1ptest',
+    );
+    tr.addOutput(4000000000, scriptP2wpkh(hash32(0x02)));
+    return tr;
+  }
+
+  // A signer returning the wrong sizes must be refused rather than
+  // silently producing a transaction the network rejects.
+  test('TestSignInputRejectsWrongSizedMaterial', () {
+    for (final (name, s) in [
+      ('short signature', const FakeSigner(signatureSize - 1, publicKeySize)),
+      ('long signature', const FakeSigner(signatureSize + 1, publicKeySize)),
+      ('short public key', const FakeSigner(signatureSize, publicKeySize - 1)),
+      ('long public key', const FakeSigner(signatureSize, publicKeySize + 1)),
+    ]) {
+      final tr = signable();
+      expect(
+        () => signInput(tr, 0, s),
+        throwsA(isA<SwapException>()),
+        reason: 'accepted $name',
+      );
+      // Not in the Go test: the refusal is the signer's, and the input is
+      // left unsigned.
+      expect(
+        () => signInput(tr, 0, s),
+        throwsKind(SwapErrorKind.signer),
+        reason: name,
+      );
+      expect(tr.inputs[0].witness, isEmpty, reason: '$name: a witness');
+    }
+  });
+
+  test('TestSignInputBoundsAndMissingAddress', () {
+    final tr = signable();
+    const f = FakeSigner(signatureSize, publicKeySize);
+    for (final i in [-1, 1, 99]) {
+      expect(
+        () => signInput(tr, i, f),
+        throwsA(anything),
+        reason: 'index $i accepted',
+      );
+    }
+    tr.inputs[0].address = '';
+    final counting = CountingSigner(f);
+    expect(
+      () => signInput(tr, 0, counting),
+      throwsA(anything),
+      reason: 'signed an input with no address',
+    );
+    // Not in the Go test: the refusal is the signer's and comes before the
+    // signer is asked.
+    expect(
+      () => signInput(tr, 0, counting),
+      throwsKind(SwapErrorKind.signer),
+      reason: 'an input with no address',
+    );
+    expect(
+      counting.signs,
+      0,
+      reason: 'the signer was asked to sign for no address',
+    );
   });
 
   test('TestSignAllSignsEveryInput', () {

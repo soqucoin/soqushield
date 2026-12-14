@@ -49,6 +49,16 @@ void main() {
         1667,
         1389,
       ),
+      // Not in the Go test: a waiting rate of exactly 500,000, replaced by a
+      // spend priced and sent at one size. Only the strictly higher rate
+      // sets the floor here: 500,000 itself is the waiting spend's rate,
+      // which the node refuses.
+      (
+        'a refund at 500,000 replaced at one size',
+        _entry(1389, 694500000, 694500000),
+        1397,
+        1397,
+      ),
     ]) {
       final floor = replacementFloor(
         waiting.descendantFees,

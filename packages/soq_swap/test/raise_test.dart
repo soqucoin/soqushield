@@ -122,6 +122,96 @@ void main() {
           "${b.signer.signs} signatures, want the child's one: the claim is "
           'not signed again',
     );
+
+    // Not in the Go test: the contract's output is read from the blocks
+    // alone. The mempool spends it in the waiting claim.
+    expect(b.node.withMempool, [
+      false,
+    ], reason: 'the output is read once, from the blocks alone');
+
+    // Not in the Go test: a waiting claim read back from its bytes carries
+    // no script and no value on its input. The raise sets them on a copy and
+    // leaves the caller's transaction as it was.
+    var c = await Bench.create();
+    c.node.estimate = estimateOf(rate);
+    final read = deserializeTransactionHex(claim.serializeHex());
+    c.waiting(read, paid);
+    final again = await raiseSpend(
+      c.node,
+      c.party(c.payee),
+      c.terms,
+      read,
+      const Raising(),
+      c.keep,
+    );
+    expect(
+      again.txid(),
+      child.txid(),
+      reason: 'the claim read back is raised by the same child',
+    );
+    expect(
+      read.inputs[0].value == 0 && read.inputs[0].scriptPubKey.isEmpty,
+      isTrue,
+      reason:
+          'the waiting claim holds ${read.inputs[0].value} shors and a '
+          'script of ${read.inputs[0].scriptPubKey.length} bytes after the '
+          'raise, want neither written',
+    );
+
+    // Not in the Go test: a record that refuses stops the broadcast, and the
+    // signed child rides on the refusal.
+    c = await Bench.create();
+    c.node.estimate = estimateOf(rate);
+    c.waiting(claim, paid);
+    final full = Exception('disk full');
+    var e = await refused(
+      raiseSpend(
+        c.node,
+        c.party(c.payee),
+        c.terms,
+        claim,
+        const Raising(),
+        (_, _) => throw full,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.record) &&
+          wraps(e, full) &&
+          e.transaction != null &&
+          c.node.sent.isEmpty,
+      isTrue,
+      reason:
+          'a refusing record: got $e, transaction returned '
+          '${e.transaction != null}, ${c.node.sent.length} broadcasts; want '
+          'record, the child and nothing sent',
+    );
+
+    // Not in the Go test: a child whose signature does not verify is neither
+    // recorded nor sent.
+    c = await Bench.create();
+    c.node.estimate = estimateOf(rate);
+    c.waiting(claim, paid);
+    e = await refused(
+      raiseSpend(
+        c.node,
+        c.party(c.payee, signer: FaultySigner(c.m, flipDigest: true)),
+        c.terms,
+        claim,
+        const Raising(),
+        c.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.txSignature) &&
+          e.transaction == null &&
+          c.record.isEmpty &&
+          c.node.sent.isEmpty,
+      isTrue,
+      reason:
+          'a signature over another digest: got $e, ${c.record.length} '
+          'records, ${c.node.sent.length} broadcasts; want txSignature and '
+          'nothing',
+    );
   });
 
   // A claim of the smallest amount leaves 0.01 SOQ, too little to pay a
@@ -601,6 +691,55 @@ void main() {
           'raised',
     );
     b.quiet('a child of a negative fee');
+
+    // Not in the Go test: a child that would owe exactly nothing is refused
+    // too. The claim pays 3,000 shors a vB for 1,676 virtual bytes; held at
+    // the size that leaves testFeeRate for it and the child's own size at
+    // exactly that fee, the child owes zero.
+    final c = await Bench.create();
+    c.waiting(claim, paid);
+    final shape = SoqTransaction(version: txVersion)
+      ..addInput(
+        txid: claim.txid(),
+        vout: 0,
+        value: claim.outputs[0].value,
+        scriptPubKey: claim.outputs[0].scriptPubKey,
+        address: c.payee.address,
+      )
+      ..addOutput(0, claim.outputs[0].scriptPubKey);
+    final own = shape.vsize() + feeMarginVBytes;
+    expect(
+      paid,
+      3 * testFeeRate * 1676,
+      reason: 'the claim pays $paid, want 5,028,000',
+    );
+    final held = paid ~/ testFeeRate - own;
+    editEntry(
+      c,
+      claim.txid(),
+      (e) => e.copyWith(
+        size: held,
+        descendantCount: 2,
+        descendantSize: held + 1000,
+        descendantFees: paid - 5 * shorsPerSoq,
+      ),
+    );
+    final zero = await refused(
+      raiseSpend(
+        c.node,
+        c.party(c.payee),
+        c.terms,
+        claim,
+        const Raising(feeRate: testFeeRate),
+        c.keep,
+      ),
+    );
+    expect(
+      zero.isKind(SwapErrorKind.raised),
+      isTrue,
+      reason: 'a child that owes nothing: got $zero, want raised',
+    );
+    c.quiet('a child of a fee of zero');
   });
 
   // A child the mempool holds is replaced by the next raise: the new child
@@ -774,6 +913,29 @@ void main() {
             'shors a vB',
       );
     }
+
+    // Not in the Go test: a rate above maxFeeRateShorsPerVB given with bulk
+    // is held to bulkFeeRate alone, so the replacement is built at it.
+    const bulkRate = 300000;
+    const value = 20 * shorsPerSoq;
+    final b = await Bench.create();
+    valueAt(b, value);
+    b.at(testLockHeight);
+    final refund = b.refund();
+    b.waiting(refund, value - refund.outputs[0].value);
+    final replaced = await raiseSpend(
+      b.node,
+      b.party(b.payer),
+      b.terms,
+      refund,
+      const Raising(feeRate: bulkRate, bulk: true),
+      b.keep,
+    );
+    expect(
+      value - replaced.outputs[0].value,
+      largestForm(replaced).estimateFee(bulkRate),
+      reason: 'a replacement at $bulkRate with bulk pays that rate',
+    );
   });
 
   // The raise refuses before the signer is asked, and sends nothing, when
@@ -1084,7 +1246,76 @@ void main() {
             },
             SwapErrorKind.depth,
           ),
+          // Not in the Go test: a spend of two inputs, a node on another
+          // chain or in initial sync, and a child heavier than the lane.
+          (
+            'a spend with two inputs',
+            (b) {
+              final c = b.claim().clone();
+              c.addInput(
+                txid: '5' * 64,
+                vout: 0,
+                value: 1,
+                scriptPubKey: b.payee.paymentScript,
+              );
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.spendForm,
+          ),
+          (
+            'a node on another chain',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              b.node.info = b.node.info.copyWith(chain: 'stagenet');
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.wrongChain,
+          ),
+          (
+            'a node in initial sync',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              b.node.info = b.node.info.copyWith(initialSync: true);
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.nodeSyncing,
+          ),
+          (
+            'a child heavier than the lane',
+            (b) {
+              valueAt(b, minAmount);
+              final c = b.claim();
+              b.waiting(c, minAmount - c.outputs[0].value);
+              final crumbs = [
+                for (var i = 1; i <= 30; i++)
+                  Utxo(
+                    txid: i.toRadixString(16).padLeft(64, '0'),
+                    vout: 0,
+                    value: 1,
+                    address: b.payee.address,
+                  ),
+              ];
+              return (
+                b.party(b.payee),
+                c,
+                Raising(feeRate: 5000, inputs: crumbs),
+              );
+            },
+            SwapErrorKind.txTooHeavy,
+          ),
         ];
+    // Not in the Go test: the refusals that need no reply of the node come
+    // before it is asked.
+    const beforeNode = {
+      'the payer raising the claim',
+      'the payee raising the refund',
+      'a spend with two outputs',
+      'a spend with two inputs',
+      'terms with lines out of order',
+    };
     for (final (name, setup, want) in cases) {
       final b = await Bench.create();
       final (party, spend, r) = setup(b);
@@ -1099,6 +1330,15 @@ void main() {
             '$name: got $e (transaction returned: ${e.transaction != null}), '
             'want $want',
       );
+      if (beforeNode.contains(name)) {
+        expect(
+          b.node.calls,
+          0,
+          reason:
+              '$name: the node was asked ${b.node.calls} times before the '
+              'refusal',
+        );
+      }
       b.quiet(name);
     }
 

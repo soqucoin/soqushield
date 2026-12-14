@@ -152,8 +152,11 @@ final class Bench {
   );
 
   /// waiting (raise_test.go:20-28): puts [spend] in the node's mempool
-  /// alone, at its size, paying [paid].
+  /// alone, at its size, paying [paid]. Not in the Go helper: the mempool
+  /// then spends the contract's output, so gettxout with the mempool answers
+  /// null, as a node's does while a spend of the output waits.
   void waiting(SoqTransaction spend, int paid) {
+    node.mempoolSpends = true;
     final size = spend.vsize();
     node.entries[spend.txid()] = MempoolEntry(
       size: size,

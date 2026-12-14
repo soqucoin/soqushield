@@ -396,6 +396,48 @@ void main() {
       returnsNormally,
       reason: '2^32 Bitcoin blocks at 400 s outlast the 57 years since 1970',
     );
+
+    // Not in the Go test: Go's Time.Sub saturates at 2^63 - 1 ns, about 292
+    // years, so a tip read 3,000 years ago counts as read 9,223,372,037 s
+    // ago. The initiator's 2^32 - 1 blocks then leave room for a participant
+    // lock of 1,850,000,000 blocks, which the full 3,000 years would not.
+    final old = readAt(i.copyWith(depth: 0), DateTime.utc(-973));
+    final r1850 = r.copyWith(lockHeight: 1850000000, tip: 0, inclusion: 0);
+    expect(
+      () => checkLockPair(old, r1850, now),
+      returnsNormally,
+      reason: 'a read 3,000 years ago counts as 292 years ago',
+    );
+    // Not in the Go test: from the first instant a DateTime holds to the
+    // last, the microseconds pass a 64-bit int. The count is the saturated
+    // one and not the wrapped one, which would be below zero and add time
+    // to the initiator's side.
+    final first = readAt(
+      i.copyWith(depth: 0),
+      DateTime.fromMicrosecondsSinceEpoch(-8640000000000000000, isUtc: true),
+    );
+    final last = DateTime.fromMicrosecondsSinceEpoch(
+      8640000000000000000,
+      isUtc: true,
+    );
+    expect(
+      () => checkLockPair(first, r1850, last),
+      returnsNormally,
+      reason:
+          'a wrapped difference saturates: the pair that passes at 292 '
+          'years',
+    );
+    expect(
+      () => checkLockPair(
+        first,
+        r.copyWith(lockHeight: 2500000000, tip: 0, inclusion: 0),
+        last,
+      ),
+      throwsPair,
+      reason:
+          'a wrapped difference saturates: a participant lock of '
+          '2,500,000,000 blocks',
+    );
   });
 
   // The error states both sides in hours.

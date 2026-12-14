@@ -12,8 +12,16 @@ import 'errors.dart';
 /// htlc.Node. Every method throws what the node gave: a [SwapException] of
 /// an rpc kind ([SwapErrorKind.transient], [SwapErrorKind.permanent],
 /// [SwapErrorKind.unknownOutcome], [SwapErrorKind.nodeSyncing],
-/// [SwapErrorKind.wrongChain]) from an adapter, or anything else, which the
-/// node calls pass on unchanged.
+/// [SwapErrorKind.wrongChain]) from an adapter, or anything else. The node
+/// calls pass what it throws on unchanged, except a refusal of [broadcast]:
+/// the transaction was signed by then, so the refusal comes back as a
+/// [SwapException] with the transaction beside it
+/// ([SwapException.transaction]) and the throw as its cause, of the kind of
+/// that throw when it is a [SwapException], and of
+/// [SwapErrorKind.unknownOutcome] when it is anything else, since the bytes
+/// may have reached the node and the caller sends them again. Go returns the
+/// broadcast's error as it is, and a plain error there is no
+/// rpc.ErrUnknownOutcome.
 ///
 /// Go's context is not carried: the adapter bounds each call in time.
 abstract interface class SoqNode {
