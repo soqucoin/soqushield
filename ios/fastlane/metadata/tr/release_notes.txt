@@ -1,1 +1,3 @@
 Bu sürüm, Network sekmesindeki SOQUPOOL kartının yerini alır. Bu havuz 20 Kasım 2026'da kapandı. Yeni POOLS kartı, son 1.440 blokta blok bulan her havuzu payı ve blok sayısıyla birlikte gösterir. Uygulama ayrıca yeni Soqucoin işaretini taşıyor: uygulama simgesinde, açılış ekranında ve Home ekranında SOQ'nun yanında, markanın renkleriyle.
+
+Artık bir cüzdanı, Settings'in yazdığı şifrelenmiş yedek dosyasından geri yükleyebilirsiniz. Uygulama yedeğin parolasını sorar. 12,5 gibi ondalık virgülle yazılan bir tutar, yazıldığı gibi okunur. Kayıtlı bir cüzdanın kurtarma ifadesini göstermek için uygulama artık parolanızı veya biyometrik doğrulamayı ister. Bu sürüm ayrıca gönderme, Activity ve uygulama kilidindeki sorunları düzeltir.
