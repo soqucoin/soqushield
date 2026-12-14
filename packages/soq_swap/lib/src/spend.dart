@@ -55,12 +55,13 @@ SwapException _form(String message) =>
 /// value less the fee, to [payToAddress]. Version 2, lock time 0, sequence
 /// [claimSequence], SIGHASH_ALL.
 ///
-/// The fee is [feeRate] shors a virtual byte for [pricedVSize]: the largest
-/// form of the claim a node relays, the key item as 0x00 and the key and
-/// the trailer at 2,421 bytes, and [feeMarginVBytes]. Whoever relays the
+/// The fee is [feeRateShorsPerVB], in shors a virtual byte (not a kilobyte),
+/// for [pricedVSize]: the largest form of the claim a node relays, the key
+/// item as 0x00 and the key and the trailer at 2,421 bytes, and
+/// [feeMarginVBytes]. Whoever relays the
 /// claim can put that form in place under the same transaction id, and a
 /// block producer prices the copy it holds; the claim then still pays
-/// [feeRate].
+/// [feeRateShorsPerVB].
 ///
 /// A claim shows the secret to every node it reaches, so nothing is signed
 /// and nothing is returned unless the claim is one the script accepts.
@@ -72,7 +73,8 @@ SwapException _form(String message) =>
 /// payee's key hash ([SwapErrorKind.wrongKey]); a destination that is not a
 /// payment address of the signer's network ([SwapErrorKind.destination]); a
 /// funded value or a fee rate outside the range ([SwapErrorKind.txInvalidAmount]);
-/// a fee rate or a fee above [limits] ([SwapErrorKind.txFeeTooHigh]); a
+/// a fee rate or a fee above [limits] ([SwapErrorKind.txFeeTooHigh]), both
+/// held before the rate and the size are multiplied; a
 /// value that leaves nothing after the fee ([SwapErrorKind.txInsufficientFunds])
 /// or less than [minPaymentValue] of the destination's script
 /// ([SwapErrorKind.txBelowDust]). What the signer throws is the cause of a
@@ -90,7 +92,7 @@ SoqTransaction buildClaim({
   required Utxo funded,
   required List<int> preimage,
   required String payToAddress,
-  required int feeRate,
+  required int feeRateShorsPerVB,
   required Signer signer,
   required String signerAddress,
   required Verifier verifier,
@@ -100,7 +102,7 @@ SoqTransaction buildClaim({
   funded,
   preimage,
   payToAddress,
-  feeRate,
+  feeRateShorsPerVB,
   false,
   signer,
   signerAddress,
@@ -121,7 +123,7 @@ SoqTransaction buildRefund({
   required V6Params params,
   required Utxo funded,
   required String payToAddress,
-  required int feeRate,
+  required int feeRateShorsPerVB,
   required Signer signer,
   required String signerAddress,
   required Verifier verifier,
@@ -131,7 +133,7 @@ SoqTransaction buildRefund({
   funded,
   null,
   payToAddress,
-  feeRate,
+  feeRateShorsPerVB,
   false,
   signer,
   signerAddress,
@@ -148,7 +150,7 @@ SoqTransaction _buildSpend(
   Utxo funded,
   List<int>? preimage,
   String payToAddress,
-  int feeRate,
+  int feeRateShorsPerVB,
   bool bulk,
   Signer signer,
   String signerAddress,
@@ -220,14 +222,15 @@ SoqTransaction _buildSpend(
     preimage,
     script,
   );
-  final fee = pricedVSize(t) * feeRate;
-  if (feeRate <= 0) {
+  if (feeRateShorsPerVB <= 0) {
     throw SwapException(
       SwapErrorKind.txInvalidAmount,
-      'fee rate $feeRate shors/vB',
+      'fee rate $feeRateShorsPerVB shors/vB',
     );
   }
-  _checkSpendFee(fee, feeRate, bulk, limits);
+  final vsize = pricedVSize(t);
+  _checkSpendFee(vsize, feeRateShorsPerVB, bulk, limits);
+  final fee = vsize * feeRateShorsPerVB;
   final value = funded.value - fee;
   if (value <= 0) {
     throw SwapException(
@@ -267,28 +270,39 @@ SoqTransaction _buildSpend(
 /// checkSpendFee (htlc/spend.go:218-232): the ceiling of a claim, a refund
 /// or a raise. With [bulk], a rate up to [bulkFeeRate], the fee then held
 /// by that rate for the size measured; without it, the limits of package
-/// tx.
-void _checkSpendFee(int fee, int feeRate, bool bulk, FeeLimits limits) {
+/// tx. Go checks the fee after the product; here the fee ceiling is held as
+/// a rate for [vsize] before it, so limits a caller raises cannot let the
+/// product pass the range of an int.
+void _checkSpendFee(
+  int vsize,
+  int feeRateShorsPerVB,
+  bool bulk,
+  FeeLimits limits,
+) {
   if (bulk) {
-    if (feeRate > bulkFeeRate) {
+    if (feeRateShorsPerVB > bulkFeeRate) {
       throw SwapException(
         SwapErrorKind.txFeeTooHigh,
-        'fee rate $feeRate shors/vB exceeds bulkFeeRate $bulkFeeRate',
+        'fee rate $feeRateShorsPerVB shors/vB exceeds bulkFeeRate '
+        '$bulkFeeRate',
       );
     }
     return;
   }
-  if (feeRate > limits.maxFeeRateShorsPerVB) {
+  if (feeRateShorsPerVB > limits.maxFeeRateShorsPerVB) {
     throw SwapException(
       SwapErrorKind.txFeeTooHigh,
-      'fee rate $feeRate shors/vB exceeds maxFeeRateShorsPerVB '
+      'fee rate $feeRateShorsPerVB shors/vB exceeds maxFeeRateShorsPerVB '
       '${limits.maxFeeRateShorsPerVB}',
     );
   }
-  if (fee > limits.maxFeeShors) {
+  // For a positive rate and size, the rate is above maxFeeShors ~/ vsize
+  // exactly when the product is above maxFeeShors.
+  if (feeRateShorsPerVB > limits.maxFeeShors ~/ vsize) {
     throw SwapException(
       SwapErrorKind.txFeeTooHigh,
-      'fee $fee shors exceeds maxFeeShors ${limits.maxFeeShors}',
+      'fee rate $feeRateShorsPerVB shors/vB for $vsize vbytes exceeds '
+      'maxFeeShors ${limits.maxFeeShors}',
     );
   }
 }
@@ -410,7 +424,8 @@ int pricedVSize(SoqTransaction spend) =>
 /// [SwapErrorKind.txHashType] inside it. A preimage that does not hash to
 /// the contract's hash is [SwapErrorKind.preimage], a key that is not the
 /// branch's [SwapErrorKind.wrongKey], a key the node refuses
-/// [SwapErrorKind.invalidPublicKey] inside [SwapErrorKind.spendForm], and a
+/// [SwapErrorKind.invalidPublicKey] inside [SwapErrorKind.spendForm], whatever
+/// [verifier] throws the cause of a [SwapErrorKind.spendForm] refusal, and a
 /// signature that does not verify [SwapErrorKind.txSignature].
 ///
 /// The key item and the trailer are outside the signature. Anyone who holds
@@ -540,7 +555,7 @@ void verifySpend(SoqTransaction tx, V6Params p, int value, Verifier verifier) {
       digest,
       Uint8List.sublistView(signatureItem, 0, signatureSize),
     );
-  } on SwapException catch (e) {
+  } on Object catch (e) {
     throw SwapException(
       SwapErrorKind.spendForm,
       'the verifier refused the key',

@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:soq_swap/soq_swap.dart';
 import 'package:test/test.dart';
 
+import 'support/inputs.dart';
 import 'support/mldsa.dart';
 import 'support/vectors.dart';
 
@@ -218,7 +219,7 @@ void main() {
         [0],
         false,
       ),
-      ('input 1 outpoint vout', (tx) => tx.inputs[1].vout++, [0, 1], false),
+      ('input 1 outpoint vout', (tx) => bumpVout(tx, 1), [0, 1], false),
       (
         'input 0 outpoint txid',
         (tx) => tx.inputs[0].txid[0] ^= 0x01,
