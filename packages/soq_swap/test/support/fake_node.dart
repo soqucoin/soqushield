@@ -16,6 +16,10 @@ final class FakeNode implements SoqNode {
   BlockchainInfo info;
   Object? infoErr;
   TxOut? out;
+
+  /// When set, answers gettxout in place of [out] from the second ask on:
+  /// one outpoint read at one value and then at another. Not in Go's fake.
+  TxOut? outAgain;
   Object? outErr;
   Object? broadcastErr;
 
@@ -91,8 +95,10 @@ final class FakeNode implements SoqNode {
     calls++;
     withMempool.add(includeMempool);
     if (outErr != null) throw outErr!;
-    if (out == null || (includeMempool && mempoolSpends)) return null;
-    return out;
+    // withMempool holds one entry an ask.
+    final reply = outAgain != null && withMempool.length > 1 ? outAgain : out;
+    if (reply == null || (includeMempool && mempoolSpends)) return null;
+    return reply;
   }
 
   @override

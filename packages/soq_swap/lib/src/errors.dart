@@ -151,7 +151,9 @@ enum SwapErrorKind {
   notFunded,
 
   /// htlc.ErrFundedOutput (htlc/node.go:176): an output that is not the
-  /// agreed contract: another script, or a value below the amount.
+  /// agreed contract: another script, or a value below the amount. Also,
+  /// not in Go: a later read of the output in a claim that gives another
+  /// value or script than the read the claim was built on.
   fundedOutput,
 
   /// htlc.ErrShallow (htlc/node.go:179): a funding with fewer confirmations

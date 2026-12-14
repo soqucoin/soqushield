@@ -649,4 +649,89 @@ void main() {
       b.quiet(name);
     }
   });
+
+  // Not in the Go tests: claimPublicSecret reads the output from the
+  // blocks alone, then with the mempool to find a waiting spend, and builds
+  // its claim on the first read. An outpoint's value and script are fixed
+  // by its transaction id, so a second read that gives another value or
+  // another script is refused with fundedOutput before the signer is
+  // asked: nothing is signed, recorded or sent. A second read at another
+  // depth is no refusal.
+  test('TestAPublicSecretClaimSignsNothingWhenTheSecondReadDiffers', () async {
+    TxOut same(TxOut o) => o;
+    TxOut more(TxOut o) => o.copyWith(value: testFundedValue + 7);
+    final cases =
+        <(String, TxOut Function(TxOut), TxOut Function(TxOut), bool)>[
+          ('the first read is 7 shors above the second', more, same, false),
+          ('the second read is 7 shors above the first', same, more, false),
+          (
+            'the second read is another contract',
+            same,
+            (o) => o.copyWith(scriptPubKeyHex: '5620${'00' * 32}'),
+            false,
+          ),
+          (
+            'the second read is one confirmation deeper',
+            same,
+            (o) => o.copyWith(confirmations: o.confirmations + 1),
+            true,
+          ),
+        ];
+    for (final (name, first, second, sent) in cases) {
+      final b = await Bench.create();
+      b.at(testLockHeight + 1);
+      final once = first(b.node.out!);
+      final again = second(b.node.out!);
+      b.node
+        ..out = once
+        ..outAgain = again;
+      final call = claimPublicSecret(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        b.funded.txid,
+        b.funded.vout,
+        b.preimage,
+        SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
+        b.keep,
+      );
+      if (sent) {
+        final claim = await call;
+        expect(
+          () => verifySpend(claim, b.p, once.value, b.verifier),
+          returnsNormally,
+          reason: '$name: the claim verifies',
+        );
+        expect(b.node.sent, [
+          claim.serializeHex(),
+        ], reason: '$name: the claim is sent');
+        continue;
+      }
+      final e = await refusal(call);
+      expect(
+        e.isKind(SwapErrorKind.fundedOutput) && e.transaction == null,
+        isTrue,
+        reason:
+            '$name: got $e (transaction returned: ${e.transaction != null}), '
+            'want fundedOutput',
+      );
+      b.quiet(name);
+      expect(
+        b.node.withMempool,
+        [false, true],
+        reason:
+            '$name: the output is read from the blocks alone, then with the '
+            'mempool',
+      );
+      if (once.value != again.value) {
+        final text = e.toString();
+        expect(
+          text.contains('${once.value}') && text.contains('${again.value}'),
+          isTrue,
+          reason: '$name: the refusal names both values: $e',
+        );
+      }
+      holdsNoItem(name, e, [b.preimage]);
+    }
+  });
 }

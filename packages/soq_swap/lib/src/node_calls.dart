@@ -372,6 +372,16 @@ Future<Funded> _audit(
 /// caller; a payee whose secret is already public calls
 /// [claimPublicSecret]. A refusal of the record or of the broadcast
 /// carries the signed claim too.
+///
+/// The second audit must also read the value the claim was built on: the
+/// claim's signature commits to it, an outpoint holds one value, and a
+/// node refuses a claim of another. A second read of another value is
+/// refused as the second audit refuses, [SwapErrorKind.lockTooNear] with
+/// [SwapErrorKind.fundedOutput] inside and the signed claim beside it;
+/// this comparison is not in htlc.Claim (htlc/node.go:626-631). The script
+/// is held to the one derived from the parameters at both reads. The
+/// height of the output's block is not compared: it may differ after a
+/// reorganisation, and the claim does not commit to it.
 Future<SoqTransaction> claimContract(
   SoqNode node,
   SwapParty party,
@@ -418,7 +428,7 @@ Future<SoqTransaction> claimContract(
   );
   await keepTransaction(t, record);
   try {
-    await _audit(
+    final again = await _audit(
       node,
       party.network,
       terms,
@@ -429,6 +439,15 @@ Future<SoqTransaction> claimContract(
       depth + inclusion,
       mempool: true,
     );
+    // Both audits hold the script to the one derived from the parameters.
+    // The claim's signature commits to the value of the first.
+    if (again.output.value != funded.output.value) {
+      throw SwapException(
+        SwapErrorKind.fundedOutput,
+        'value ${again.output.value} at $txid:$vout at the second audit, '
+        'the claim spends ${funded.output.value}',
+      );
+    }
   } on Object catch (e) {
     throwBeside(
       e,
@@ -457,19 +476,22 @@ Future<SoqTransaction> claimContract(
 ///
 /// Every check of [claimContract] but the margin comes before the signer
 /// is asked, the output read from the blocks alone: a spend the mempool
-/// holds does not stop it. The waiting spend is read from the node
-/// ([SoqNode.mempoolSpender]). A node replaces a waiting spend that
-/// signals replacement, and from node 2.7.0 one with a lock time, whatever
-/// its sequence, as a refund has; the claim then pays at least
-/// [replacementFloor] over it. Refused with [SwapErrorKind.noReplacement]
-/// before anything is sent: a waiting spend that neither signals
-/// replacement nor sets a lock time, as a claim this package built does
-/// not, and a claim that cannot pay the floor within its ceiling and keep
-/// [minPaymentValue] in its output. A spend the node names that is not one
-/// of the output is [SwapErrorKind.transient]. A node before 2.7.0 keeps a
-/// refund that does not signal, and a node with replacement off keeps
-/// every waiting spend: the answer is then the node's refusal with the
-/// claim beside it.
+/// holds does not stop it. The output is then read with the mempool; when
+/// the mempool does not spend it, that read must give the value and the
+/// script the blocks gave, on which the claim is built
+/// ([SwapErrorKind.fundedOutput] before the signer is asked). The waiting
+/// spend is read from the node ([SoqNode.mempoolSpender]). A node replaces
+/// a waiting spend that signals replacement, and from node 2.7.0 one with
+/// a lock time, whatever its sequence, as a refund has; the claim then
+/// pays at least [replacementFloor] over it. Refused with
+/// [SwapErrorKind.noReplacement] before anything is sent: a waiting spend
+/// that neither signals replacement nor sets a lock time, as a claim this
+/// package built does not, and a claim that cannot pay the floor within
+/// its ceiling and keep [minPaymentValue] in its output. A spend the node
+/// names that is not one of the output is [SwapErrorKind.transient]. A
+/// node before 2.7.0 keeps a refund that does not signal, and a node with
+/// replacement off keeps every waiting spend: the answer is then the
+/// node's refusal with the claim beside it.
 ///
 /// There is no second audit: the secret is public, so a send after the tip
 /// moves shows nothing new, and a node refuses a claim of a spent output.
@@ -505,7 +527,7 @@ Future<SoqTransaction> claimPublicSecret(
     mempool: false,
   );
   final rate = await stepFeeRate(node, s.feeRate, bulk: s.bulk, limits: limits);
-  final waiting = await _waitingSpend(node, txid, vout);
+  final waiting = await _waitingSpend(node, txid, vout, funded.output, script);
   SoqTransaction build(int rate) => buildSpend(
     terms.params,
     funded.output,
@@ -557,9 +579,37 @@ Future<SoqTransaction> claimPublicSecret(
 /// [SwapErrorKind.noReplacement]: a node replaces it with no other spend.
 /// A spend the node does not give, or gives as one that does not spend the
 /// output or has no size, is [SwapErrorKind.transient].
-Future<MempoolSpend?> _waitingSpend(SoqNode node, String txid, int vout) async {
+///
+/// The claim is built on [built], the output as the blocks hold it, of
+/// [script]. An outpoint holds one value and one script, so an output read
+/// here with another value or another script is refused with
+/// [SwapErrorKind.fundedOutput] before the signer is asked; Go's
+/// waitingSpend makes no such comparison (htlc/node.go:719-722).
+Future<MempoolSpend?> _waitingSpend(
+  SoqNode node,
+  String txid,
+  int vout,
+  Utxo built,
+  Uint8List script,
+) async {
   final out = await node.getTxOut(txid, vout, true);
-  if (out != null) return null;
+  if (out != null) {
+    if (out.scriptPubKeyHex != bytesToHex(script)) {
+      throw SwapException(
+        SwapErrorKind.fundedOutput,
+        'the script at $txid:$vout read with the mempool is not the one '
+        'derived from the parameters',
+      );
+    }
+    if (out.value != built.value) {
+      throw SwapException(
+        SwapErrorKind.fundedOutput,
+        'value ${out.value} at $txid:$vout read with the mempool, the claim '
+        'spends ${built.value}',
+      );
+    }
+    return null;
+  }
   final w = await node.mempoolSpender(txid, vout, leastSpendVSize);
   if (w == null) {
     throw SwapException(

@@ -1482,6 +1482,120 @@ void main() {
     );
   });
 
+  // Not in the Go tests: an outpoint's value and script are fixed by its
+  // transaction id, so a node gives one of each at every read.
+  // claimContract builds the claim on the output of the first audit, and
+  // the claim's signature commits to its value. A second audit that reads
+  // another value, or another script, ends the call with lockTooNear and
+  // the refusal inside it, the signed claim beside it: the signer was asked
+  // once, the record holds the claim, and nothing was sent. A second read
+  // at another depth is no refusal: the claim does not commit to the
+  // height of the output's block.
+  test('TestClaimSendsNothingWhenTheSecondAuditReadsAnotherOutput', () async {
+    TxOut same(TxOut o) => o;
+    TxOut more(TxOut o) => o.copyWith(value: testFundedValue + 7);
+    final cases =
+        <(String, TxOut Function(TxOut), TxOut Function(TxOut), bool)>[
+          ('the first read is 7 shors above the second', more, same, false),
+          ('the second read is 7 shors above the first', same, more, false),
+          (
+            'the second read is another contract',
+            same,
+            (o) => o.copyWith(scriptPubKeyHex: '5620${'00' * 32}'),
+            false,
+          ),
+          (
+            'the second read is one confirmation deeper',
+            same,
+            (o) => o.copyWith(confirmations: o.confirmations + 1),
+            true,
+          ),
+        ];
+    for (final (name, first, second, sent) in cases) {
+      final b = await Bench.create();
+      final once = first(b.node.out!);
+      final again = second(b.node.out!);
+      b.node
+        ..out = once
+        ..outAgain = again;
+      SoqTransaction? tr;
+      SwapException? err;
+      try {
+        tr = await claimContract(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          b.funded.vout,
+          b.preimage,
+          SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
+          6,
+          b.keep,
+        );
+      } on SwapException catch (e) {
+        err = e;
+        tr = e.transaction;
+      }
+      if (tr == null || b.signer.signs != 1 || b.record.length != 1) {
+        fail(
+          '$name: got $err, transaction returned ${tr != null}, '
+          '${b.signer.signs} signatures, ${b.record.length} records; want '
+          'the claim signed and recorded once',
+        );
+      }
+      expect(
+        b.record[0],
+        '${tr.txid()} ${tr.serializeHex()}',
+        reason: '$name: the record holds the claim',
+      );
+      expect(
+        () => verifySpend(tr!, b.terms.params, once.value, b.verifier),
+        returnsNormally,
+        reason: '$name: the claim is built on the value of the first audit',
+      );
+      expect(b.node.withMempool, [
+        true,
+        true,
+      ], reason: '$name: the output is read twice with the mempool');
+      if (sent) {
+        expect(
+          err == null && b.node.sent.length == 1,
+          isTrue,
+          reason:
+              '$name: got $err and ${b.node.sent.length} broadcasts, want '
+              'the claim sent',
+        );
+        expect(b.node.sent[0], tr.serializeHex(), reason: '$name: the claim');
+        continue;
+      }
+      expect(
+        err != null &&
+            err.kind == SwapErrorKind.lockTooNear &&
+            err.isKind(SwapErrorKind.fundedOutput) &&
+            b.node.sent.isEmpty,
+        isTrue,
+        reason:
+            '$name: got $err and ${b.node.sent.length} broadcasts, want '
+            'lockTooNear with fundedOutput inside and none',
+      );
+      if (err == null) continue;
+      final text = err.toString();
+      expect(
+        text,
+        contains('nothing was sent'),
+        reason: '$name: the refusal says that nothing was sent',
+      );
+      if (once.value != again.value) {
+        expect(
+          text.contains('${once.value}') && text.contains('${again.value}'),
+          isTrue,
+          reason: '$name: the refusal names both values: $err',
+        );
+      }
+      holdsNoItem(name, err, [b.preimage]);
+    }
+  });
+
   // refundContract sends from the lock height on and refuses below it.
   test('TestRefundFromTheLockHeightOn', () async {
     SwapSpend spend(Bench b) =>
