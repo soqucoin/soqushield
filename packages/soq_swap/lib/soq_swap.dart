@@ -34,15 +34,22 @@ export 'src/bytes.dart'
         sha256Of,
         sha256d,
         u32le;
+export 'src/deserialize.dart';
 export 'src/errors.dart';
 export 'src/fees.dart';
+export 'src/funding.dart' show buildFunding, minDepth;
 export 'src/network.dart';
+export 'src/node.dart';
+export 'src/node_calls.dart';
+export 'src/party.dart';
+export 'src/payment.dart';
+export 'src/raise.dart';
 export 'src/script_number.dart';
 export 'src/secret.dart';
 export 'src/sighash.dart';
 export 'src/signer.dart';
 export 'src/sizes.dart';
-export 'src/spend.dart';
+export 'src/spend.dart' hide buildSpend;
 export 'src/transaction.dart';
 export 'src/utxo.dart';
 export 'src/v6_template.dart';

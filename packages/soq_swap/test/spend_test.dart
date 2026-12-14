@@ -70,8 +70,12 @@ void main() {
       returnsNormally,
       reason: "verifySpend refuses the builder's claim",
     );
-    // The Go test also checks that the payment verifier (tx.VerifyAll)
-    // keeps refusing the contract's spend; that verifier comes with task 6.
+    // The payment verifier keeps refusing the contract's spend.
+    expect(
+      () => verifyAll(tr, w.verifier),
+      throwsKind(SwapErrorKind.txWitnessForm),
+      reason: 'verifyAll on a claim',
+    );
   });
 
   test('TestRefundHasTheRuledShape', () {
