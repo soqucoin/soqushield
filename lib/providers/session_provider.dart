@@ -177,6 +177,7 @@ class SessionNotifier extends Notifier<SessionConfig> {
     _transactionInProgress = false;
     _pausedDuringTransaction = false;
     _lockAfterTransaction = false;
+    _keyClearedAtPause = false;
     _systemUiDepth = 0;
     _pausedBehindSystemUi = false;
     _pausedAt = null;
@@ -326,9 +327,15 @@ class SessionNotifier extends Notifier<SessionConfig> {
     if (state.lockOnBackground) {
       _inactivityTimer?.cancel();
       ref.read(walletProvider.notifier).clearKeyCache();
+      _keyClearedAtPause = true;
       // Lock will be triggered by onAppForeground
     }
   }
+
+  /// Whether the last pause cleared the cached key. A pause behind the app's
+  /// own UI skips the clear, and so does one whose guard was raised again
+  /// while the app was away, which resets [_pausedBehindSystemUi].
+  bool _keyClearedAtPause = false;
 
   /// Called when the app is resumed. Only a resume that follows a pause is a
   /// return from a departure (the first resume at launch, and a resume after
@@ -341,6 +348,8 @@ class SessionNotifier extends Notifier<SessionConfig> {
     _pausedAt = null;
     final behindOwnUi = _pausedBehindSystemUi;
     _pausedBehindSystemUi = false;
+    final clearedAtPause = _keyClearedAtPause;
+    _keyClearedAtPause = false;
     final away =
         pausedAt == null ? Duration.zero : clock().difference(pausedAt);
     // A credential prompt asks with stickyAuth, so the platform keeps it
@@ -353,11 +362,16 @@ class SessionNotifier extends Notifier<SessionConfig> {
       if (_transactionInProgress) {
         // Never under a send. A departure that outlasted the grace locks
         // when the send ends; a short one continues.
-        if (away > systemUiGrace) _lockAfterTransaction = true;
+        // A pause behind the app's own UI returned before it marked the
+        // send, so the clear waits for the send's end here as well.
+        if (away > systemUiGrace) {
+          _lockAfterTransaction = true;
+          _pausedDuringTransaction = true;
+        }
       } else {
-        // A pause behind the app's own UI skipped the clear; a departure
-        // that outlasted the grace clears here.
-        if (behindOwnUi) ref.read(walletProvider.notifier).clearKeyCache();
+        // A pause that skipped the clear, behind the app's own UI, is
+        // cleared here.
+        if (!clearedAtPause) ref.read(walletProvider.notifier).clearKeyCache();
         ref.read(authProvider.notifier).lock();
       }
     }
