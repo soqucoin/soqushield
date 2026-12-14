@@ -2209,4 +2209,64 @@ void main() {
     final least = b.terms.copyWith(amount: minAmount);
     await fundContract(b.node, b.party(b.payer), least, f, null);
   });
+
+  // Not in the Go tests: a tip below zero is a chain no node holds. A call
+  // that reads the tip refuses it with nodeReply once the chain and the sync
+  // are read, before the signer is asked and before anything is sent.
+  test('TestANodeCallReadsNoTipBelowZero', () async {
+    for (final tip in [-1, -maxInt64 - 1]) {
+      final b = await Bench.create();
+      b.at(tip);
+      final audit = await failureOf(
+        auditFunding(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          b.funded.vout,
+          1,
+        ),
+      );
+      expect(
+        audit is SwapException && audit.isKind(SwapErrorKind.nodeReply),
+        isTrue,
+        reason: 'tip $tip: auditFunding got $audit, want nodeReply',
+      );
+      final public = await failureOf(
+        claimPublicSecret(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          b.funded.vout,
+          b.preimage,
+          SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
+          b.keep,
+        ),
+      );
+      expect(
+        public is SwapException && public.isKind(SwapErrorKind.nodeReply),
+        isTrue,
+        reason: 'tip $tip: claimPublicSecret got $public, want nodeReply',
+      );
+      final claim = b.claim();
+      b.waiting(claim, testClaimFee);
+      final raise = await failureOf(
+        raiseSpend(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          claim,
+          const Raising(feeRate: 20000),
+          b.keep,
+        ),
+      );
+      expect(
+        raise is SwapException && raise.isKind(SwapErrorKind.nodeReply),
+        isTrue,
+        reason: 'tip $tip: raiseSpend got $raise, want nodeReply',
+      );
+      b.quiet('tip $tip');
+    }
+  });
 }

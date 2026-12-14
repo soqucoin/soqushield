@@ -49,7 +49,10 @@ import 'verifier.dart';
 /// fee. Here both are held before the product, the fee ceiling as a rate
 /// for the size measured, so limits a caller raises cannot let the product
 /// pass the range of an int; the answer is Go's for every product that
-/// fits.
+/// fits. Go's change, the inputs less the amount and the fee
+/// (tx/builder.go:1021), is taken here as the fee against the inputs less
+/// the amount, so a fee near the end of the range under such limits is
+/// refused and never leaves a change past it.
 SoqTransaction buildSendTransaction(
   List<Utxo> inputs,
   List<int> recipientScript,
@@ -113,13 +116,14 @@ SoqTransaction buildSendTransaction(
   final fee = t.estimateFee(feeRate);
   t.outputs.removeLast();
 
-  final change = total - amount - fee;
-  if (change < 0) {
+  final left = total - amount;
+  if (fee > left) {
     throw SwapException(
       SwapErrorKind.txInsufficientFunds,
       'inputs $total, amount $amount, fee $fee',
     );
   }
+  final change = left - fee;
   // A peer asks softDustLimit more fee for an output below it, so a
   // smaller remainder is left to the fee.
   if (change >= minPaymentValue(changeScript)) {

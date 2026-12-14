@@ -243,7 +243,10 @@ enum SwapErrorKind {
   /// A reply of the node the package cannot read: the JSON of a block that
   /// does not parse into the fields read, or a witness item that is not
   /// hex (the unnamed decode errors of htlc.FindSecret, htlc/node.go:874-876
-  /// and :888-891). What the decoder threw is the cause.
+  /// and :888-891). What the decoder threw is the cause. Not in Go: also a
+  /// figure no node holds, a tip below zero, or an output value, a mempool
+  /// entry's size or fee outside the range a node keeps them in, which the
+  /// raise refuses before any fee is computed from it.
   nodeReply,
 }
 

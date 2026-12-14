@@ -24,6 +24,12 @@ const int maxInt64 = 0x7fffffffffffffff;
 /// math.MinInt64.
 const int minInt64 = -maxInt64 - 1;
 
+/// 2^32 virtual bytes, far past any transaction or package a node holds. A
+/// size the node reports at or past it is refused. Below it the sizes the
+/// raise adds and the products of [replacementFloor] stay in the range of
+/// an int.
+const int vsizeLimit = 1 << 32;
+
 /// The node's names of the three height-gated deployments the contract
 /// needs: the witness version 6 script path, the key hash opcode and the
 /// control flow opcodes (htlc/node.go:240).
@@ -118,6 +124,10 @@ Uint8List partyKeyHash(SwapParty party) {
 /// another chain than [network]'s ([SwapErrorKind.wrongChain]) and for one
 /// in initial block download or behind its headers
 /// ([SwapErrorKind.nodeSyncing]). What the node throws passes as it is.
+///
+/// Not in Go: a tip below zero, which no chain has, is refused after those
+/// with [SwapErrorKind.nodeReply]. From zero up, the heights and depths
+/// the calls subtract from the tip stay in the range of an int.
 Future<BlockchainInfo> readChain(SoqNode node, SoqNetwork network) async {
   final info = await node.getBlockchainInfo();
   if (info.chain != network.chainId) {
@@ -131,6 +141,12 @@ Future<BlockchainInfo> readChain(SoqNode node, SoqNetwork network) async {
       SwapErrorKind.nodeSyncing,
       'blocks ${info.blocks}, headers ${info.headers}, '
       'initialblockdownload ${info.initialSync}',
+    );
+  }
+  if (info.blocks < 0) {
+    throw SwapException(
+      SwapErrorKind.nodeReply,
+      'the node reports its tip at ${info.blocks}',
     );
   }
   return info;
@@ -375,15 +391,36 @@ String displayId(List<int> internalId) =>
 /// refuses. Go's `%` keeps the sign of the dividend, and so does
 /// [int.remainder]: a fee lowered below zero by a delta is read as Go
 /// reads it.
+///
+/// Not in Go: a size at [vsizeLimit] or past it gives [maxInt64] too. A
+/// waiting rate below -[bulkFeeRate], which only a delta sets, takes the
+/// rate term through [BigInt]: its products pass the range of an int there.
+/// The floor is the value the formula gives with no bound on its products,
+/// there as for every other input that does not give [maxInt64].
 int replacementFloor(int conflicting, int fee, int size, int priced, int own) {
   if (size < 1 ||
       priced < 1 ||
       own < 1 ||
+      size >= vsizeLimit ||
+      priced >= vsizeLimit ||
+      own >= vsizeLimit ||
       conflicting > maxMoney ||
       fee ~/ size > bulkFeeRate) {
     return maxInt64;
   }
   final floor = (conflicting + priced - 1) ~/ priced + incrementalRelayRate;
+  if (fee ~/ size < -bulkFeeRate) {
+    // fee ~/ size * 1000 + fee.remainder(size) * 1000 ~/ size is
+    // fee * 1000 ~/ size: both round toward zero. The rate term is at most
+    // zero here, and the result at least the floor, which an int holds.
+    final k = BigInt.from(1000);
+    final p = BigInt.from(priced);
+    final old = BigInt.from(fee) * k ~/ BigInt.from(size);
+    final byRate =
+        ((old + BigInt.one) * BigInt.from(own) + BigInt.from(999)) ~/ k;
+    final term = (byRate + p - BigInt.one) ~/ p;
+    return term > BigInt.from(floor) ? term.toInt() : floor;
+  }
   final old = fee ~/ size * 1000 + fee.remainder(size) * 1000 ~/ size;
   final byRate = ((old + 1) * own + 999) ~/ 1000; // the least fee above old
   return max(floor, (byRate + priced - 1) ~/ priced);

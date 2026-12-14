@@ -92,15 +92,29 @@ final class Raising {
 /// exactly one input and one output ([SwapErrorKind.spendForm]); what
 /// [partyKeyHash] refuses; a party whose key the spend's branch does not
 /// name ([SwapErrorKind.wrongKey]); terms [checkTerms] refuses; what
-/// [readChain] refuses; the output and the spend as above; a rate of zero
-/// or below once the estimate is read ([SwapErrorKind.txInvalidAmount]) or
-/// above the ceiling, [bulkFeeRate] with bulk and
-/// [FeeLimits.maxFeeRateShorsPerVB] of [limits] without
-/// ([SwapErrorKind.txFeeTooHigh]), both held before any fee is computed; a
-/// destination as above; a waiting spend that already pays the rate
-/// ([SwapErrorKind.raised]); and a child its inputs cannot pay
-/// ([SwapErrorKind.txInsufficientFunds]). What the node throws passes as it
-/// is.
+/// [readChain] refuses; the output and the spend as above; a figure no node
+/// holds ([SwapErrorKind.nodeReply], below); a rate of zero or below once
+/// the estimate is read ([SwapErrorKind.txInvalidAmount]) or above the
+/// ceiling, [bulkFeeRate] with bulk and [FeeLimits.maxFeeRateShorsPerVB] of
+/// [limits] without ([SwapErrorKind.txFeeTooHigh]), both held before any
+/// fee is computed; a destination as above; a waiting spend that already
+/// pays the rate ([SwapErrorKind.raised]); and a child its inputs cannot
+/// pay ([SwapErrorKind.txInsufficientFunds]). What the node throws passes
+/// as it is.
+///
+/// Not in Go, whose ceilings are constants: whatever [limits] a caller
+/// raises, the rate is held to the range of an int before it multiplies a
+/// size. A rate whose fee passes that range asks a fee above every bound,
+/// and the raise pays the most it may, as for any fee above that: a child
+/// what the claim and it may pay together less the claim's fee, a refund
+/// the most its output pays at its size. The limits then refuse what they
+/// refuse of any fee. The node's figures are read only within the range a
+/// node holds them in, and any other is refused with
+/// [SwapErrorKind.nodeReply] once the mempool is read: the output's value
+/// outside 0 to [maxMoney]; a waiting spend that keeps less than zero or
+/// more than its input holds; a size below one virtual byte, a size with
+/// descendants below that, and either at [vsizeLimit] or past it; and a
+/// fee past [maxMoney] either way.
 ///
 /// [record], when set, receives the signed transaction before it is sent.
 /// A refusal of the record or of the broadcast carries the signed
@@ -162,15 +176,19 @@ Future<SoqTransaction> raiseSpend(
   if (entry == null) {
     throw SwapException(SwapErrorKind.notWaiting, spend.txid());
   }
+  _checkWaiting(out.value, spend.outputs[0].value, entry);
   // At no rate the spend and any child pay at most the contract amount
   // together, and never more than the output holds.
   var limit = maxInt64;
   if (r.feeRate == 0) limit = min(terms.amount, out.value);
   var given = r.feeRate;
   var bulk = r.bulk;
+  // Go's lockHeight - tip - depth <= bulkBlocks, with no difference past
+  // the range of an int: the tip is zero or above, the depth one or above.
+  final last = terms.params.lockHeight - bulkBlocks;
   if (claim &&
       given == 0 &&
-      terms.params.lockHeight - info.blocks - depth <= bulkBlocks) {
+      (info.blocks >= last || last - info.blocks <= depth)) {
     given = bulkFeeRate;
     bulk = true;
   }
@@ -239,6 +257,42 @@ Future<SoqTransaction> raiseSpend(
   return t;
 }
 
+/// Refuses, with [SwapErrorKind.nodeReply], figures of the node no node
+/// holds (not in Go, which reads them as they come): the output's [value]
+/// outside 0 to [maxMoney]; a waiting spend that keeps, in [kept], less
+/// than zero or more than [value]; the spend's size in [entry] below one
+/// virtual byte or at [vsizeLimit] or past it; its size with what the
+/// mempool holds below it below its own size or at [vsizeLimit] or past
+/// it; and its fee or its fees with what the mempool holds below it past
+/// [maxMoney] either way. A delta can move a fee the node counts below
+/// zero; one past [maxMoney] is not read. Within these, the sums and
+/// differences of the raise stay in the range of an int.
+void _checkWaiting(int value, int kept, MempoolEntry entry) {
+  final String figure;
+  if (value < 0 || value > maxMoney) {
+    figure = 'the output holds $value';
+  } else if (kept < 0 || kept > value) {
+    figure = 'the waiting spend keeps $kept of $value';
+  } else if (entry.size < 1 || entry.size >= vsizeLimit) {
+    figure = 'the waiting spend is ${entry.size} virtual bytes';
+  } else if (entry.descendantSize < entry.size ||
+      entry.descendantSize >= vsizeLimit) {
+    figure =
+        'the waiting spend is ${entry.size} virtual bytes, '
+        '${entry.descendantSize} with what is below it';
+  } else if (entry.modifiedFee < -maxMoney ||
+      entry.modifiedFee > maxMoney ||
+      entry.descendantFees < -maxMoney ||
+      entry.descendantFees > maxMoney) {
+    figure =
+        'the waiting spend pays ${entry.modifiedFee}, '
+        '${entry.descendantFees} with what is below it';
+  } else {
+    return;
+  }
+  throw SwapException(SwapErrorKind.nodeReply, figure);
+}
+
 /// Builds and signs the payment that raises a waiting claim (child,
 /// htlc/raise.go:252-346). [children] and [childrenSize] are the fees and
 /// virtual size of what the mempool holds below the claim, [size] the
@@ -250,6 +304,15 @@ Future<SoqTransaction> raiseSpend(
 /// passes the ceiling or leaves its output below [minPaymentValue]. Without
 /// [bulk] the fee is held to [FeeLimits.maxFeeShors] of [limits], and with
 /// it to [nodeMaxTxFee] alone.
+///
+/// Not in Go: the rate and the ceiling are held to [maxInt64] ~/ the size
+/// of the two before they multiply it. A rate past that asks a fee no int
+/// holds, above every bound: the fee is held at [maxInt64], and [limit]
+/// brings it to [limit] less [paid] as it would the fee itself. A ceiling
+/// past that holds every fee within [limit]. The least fee of a
+/// replacement is taken through [BigInt], and one past [maxInt64], which
+/// is past [limit] less [paid] too, is refused with
+/// [SwapErrorKind.raiseCap] as Go's order of checks would refuse it.
 SoqTransaction _child(
   SwapParty party,
   SoqTransaction claim,
@@ -265,11 +328,15 @@ SoqTransaction _child(
   bool bulk,
   FeeLimits limits,
 ) {
-  if (paid + children >= rate * (size + childrenSize)) {
+  // [_checkWaiting] holds paid, children, size and childrenSize, so the
+  // sums stay in the range of an int, and a rate past maxInt64 ~/ both asks
+  // more than the claim and its children pay.
+  final both = size + childrenSize;
+  if (rate <= maxInt64 ~/ both && paid + children >= rate * both) {
     throw SwapException(
       SwapErrorKind.raised,
-      'the claim and its children pay ${paid + children} for '
-      '${size + childrenSize} virtual bytes, $rate shors a vB asked',
+      'the claim and its children pay ${paid + children} for $both virtual '
+      'bytes, $rate shors a vB asked',
     );
   }
   final payTo = claim.outputs[0].scriptPubKey;
@@ -334,14 +401,34 @@ SoqTransaction _child(
         '$maxTxLaneWeight',
       );
     }
-    var fee = rate * (size + own) - paid;
+    final priced = size + own;
+    // A rate past maxInt64 ~/ priced asks a fee no int holds: it is held at
+    // maxInt64, above every bound below, and the limit takes it as it would
+    // take the fee.
+    var fee = rate > maxInt64 ~/ priced ? maxInt64 : rate * priced - paid;
     var least = 1;
     if (childrenSize > 0) {
       // A replacement pays the fees it replaces and the relay increment for
-      // its own size, at a higher rate than the child it replaces.
+      // its own size, at a higher rate than the child it replaces. The
+      // second is taken through BigInt: children * own can pass the range
+      // of an int.
+      final byRate =
+          BigInt.from(children) *
+              BigInt.from(own) ~/
+              BigInt.from(childrenSize) +
+          BigInt.one;
+      if (byRate > BigInt.from(maxInt64)) {
+        // Above any limit less what the claim pays: Go's fee then passes
+        // limit and its least is above limit - paid.
+        throw SwapException(
+          SwapErrorKind.raiseCap,
+          'the claim and its child may pay $limit, the claim pays $paid and '
+          'the node takes a child of $own virtual bytes at $byRate or more',
+        );
+      }
       least = max(
         children + incrementalRelayRate * own,
-        children * own ~/ childrenSize + 1,
+        byRate.isValidInt ? byRate.toInt() : minInt64,
       );
       fee = max(fee, least);
     }
@@ -356,7 +443,7 @@ SoqTransaction _child(
     // A node relays no child below the relay floor for its own size.
     least = max(least, minRelayFeeRate * own);
     fee = max(fee, least);
-    if (paid + fee > limit) {
+    if (fee > limit - paid) {
       if (limit - paid < least) {
         throw SwapException(
           SwapErrorKind.raiseCap,
@@ -368,19 +455,20 @@ SoqTransaction _child(
     }
     // Past the ceiling a child with a further input can still be within
     // it: the fee a replacement owes grows with the child's size more
-    // slowly than the ceiling does.
-    if (paid + fee > ceiling * (size + own)) {
+    // slowly than the ceiling does. paid + fee is at most limit here, and a
+    // ceiling past maxInt64 ~/ priced holds it.
+    if (ceiling <= maxInt64 ~/ priced && paid + fee > ceiling * priced) {
       if (n < more.length) continue;
       throw SwapException(
         SwapErrorKind.txFeeTooHigh,
-        'a child fee of $fee for ${size + own} virtual bytes with the claim, '
+        'a child fee of $fee for $priced virtual bytes with the claim, '
         'above $ceiling shors a vB with every input named',
       );
     }
     if ((!bulk && fee > limits.maxFeeShors) || fee > nodeMaxTxFee) {
       throw SwapException(
         SwapErrorKind.txFeeTooHigh,
-        'a child fee of $fee for ${size + own} virtual bytes with the claim',
+        'a child fee of $fee for $priced virtual bytes with the claim',
       );
     }
     final value = total - fee;
@@ -421,7 +509,8 @@ SoqTransaction _replacement(
   bool bulk,
   FeeLimits limits,
 ) {
-  if (paid >= rate * size) {
+  // A rate past maxInt64 ~/ size asks more than the refund pays.
+  if (rate <= maxInt64 ~/ size && paid >= rate * size) {
     throw SwapException(
       SwapErrorKind.raised,
       'the refund pays $paid for $size virtual bytes, $rate shors a vB '

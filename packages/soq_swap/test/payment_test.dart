@@ -4,6 +4,7 @@
 // The Go test of the fee limit sets the package variable tx.MaxFeeShors;
 // here the limit is passed as FeeLimits.
 import 'package:soq_swap/soq_swap.dart';
+import 'package:soq_swap/src/node_steps.dart' show maxInt64;
 import 'package:test/test.dart';
 
 import 'support/matchers.dart';
@@ -341,6 +342,54 @@ void main() {
       ),
       throwsKind(SwapErrorKind.txTooHeavy),
       reason: 'utxo.MaxInputsPerTX + 1 inputs',
+    );
+  });
+
+  // Not in the Go tests: under limits a caller raises to the end of the
+  // range, a fee above what the inputs hold beyond the amount is refused
+  // with txInsufficientFunds whatever its size, and below that the change
+  // is the inputs less the amount and the fee.
+  test('TestASendWhoseFeePassesItsInputsIsRefused', () {
+    const most = FeeLimits(
+      maxFeeShors: maxInt64,
+      maxFeeRateShorsPerVB: maxInt64,
+    );
+    final spk = scriptP2wpkh(hash32(0x02));
+    final change = scriptP2wpkh(hash32(0x03));
+    const amount = 1000000000;
+    // One input and two outputs are priced at 1,074 virtual bytes.
+    const highest = maxInt64 ~/ 1074;
+    for (final (rate, input) in [
+      (highest, shorsPerSoq),
+      (highest, amount),
+      (highest, maxMoney),
+      (5000, amount + 1074 * 5000 - 1),
+    ]) {
+      expect(
+        () => buildSendTransaction(
+          [realUtxo(0x10, 0, input)],
+          spk,
+          amount,
+          change,
+          rate,
+          limits: most,
+        ),
+        throwsKind(SwapErrorKind.txInsufficientFunds),
+        reason: 'an input of $input at $rate shors a vB',
+      );
+    }
+    final tr = buildSendTransaction(
+      [realUtxo(0x10, 0, amount + 1074 * 5000 + 2 * shorsPerSoq)],
+      spk,
+      amount,
+      change,
+      5000,
+      limits: most,
+    );
+    expect(
+      tr.outputs.length == 2 && tr.outputs[1].value == 2 * shorsPerSoq,
+      isTrue,
+      reason: 'the change of a send at 5,000 shors a vB',
     );
   });
 }

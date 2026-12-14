@@ -96,4 +96,67 @@ void main() {
       );
     }
   });
+
+  // Not in the Go test: the floor of a waiting spend whose fee a delta
+  // holds far below zero is the value the formula gives with no bound on
+  // its products, the higher of the fees' floor and the rate term; and a
+  // size of 2^32 virtual bytes or more, which no node holds, gives
+  // maxInt64, as a size below one does.
+  test('TestTheReplacementFloorHoldsItsProductsToTheRangeOfAnInt', () {
+    // replacementFloor computed with no bound on its products.
+    int unbounded(int conflicting, int fee, int size, int priced, int own) {
+      final p = BigInt.from(priced);
+      final k = BigInt.from(1000);
+      final floor =
+          (BigInt.from(conflicting) + p - BigInt.one) ~/ p +
+          BigInt.from(incrementalRelayRate);
+      final old = BigInt.from(fee) * k ~/ BigInt.from(size);
+      final byRate =
+          ((old + BigInt.one) * BigInt.from(own) + BigInt.from(999)) ~/ k;
+      final term = (byRate + p - BigInt.one) ~/ p;
+      return (floor > term ? floor : term).toInt();
+    }
+
+    const least = -maxInt64 - 1;
+    for (final (name, conflicting, fee, size, priced, own) in [
+      ('a refund held at -maxMoney', -maxMoney, -maxMoney, 1389, 1667, 1389),
+      ('fees at the least int', least, least, 1, 1667, 1389),
+      ('a spend of one byte at -maxMoney', -maxMoney, -maxMoney, 1, 1, 1),
+      ('a rate below -bulkFeeRate', 1000, -2000000000, 1389, 1676, 1397),
+      (
+        'a rate just below -bulkFeeRate',
+        -maxMoney,
+        -1000001 * 1389,
+        1389,
+        1667,
+        1389,
+      ),
+      (
+        'sizes just below 2^32',
+        1667000,
+        1667000,
+        (1 << 32) - 1,
+        (1 << 32) - 1,
+        (1 << 32) - 1,
+      ),
+    ]) {
+      expect(
+        replacementFloor(conflicting, fee, size, priced, own),
+        unbounded(conflicting, fee, size, priced, own),
+        reason: '$name: the floor',
+      );
+    }
+    for (final (name, size, priced, own) in [
+      ('a waiting size of 2^32', 1 << 32, 1676, 1397),
+      ('a priced size of 2^32', 1389, 1 << 32, 1397),
+      ('an own size of 2^32', 1389, 1676, 1 << 32),
+      ('the largest sizes', maxInt64, maxInt64, maxInt64),
+    ]) {
+      expect(
+        replacementFloor(1667000, 1667000, size, priced, own),
+        maxInt64,
+        reason: '$name: the floor',
+      );
+    }
+  });
 }
