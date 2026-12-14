@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 import 'support/matchers.dart';
 import 'support/mldsa.dart';
 import 'support/payments.dart';
+import 'support/vectors.dart';
 import 'support/world.dart';
 
 void main() {
@@ -257,5 +258,85 @@ void main() {
       ),
       reason: 'a script length of 2^64 - 1',
     );
+  });
+
+  // Not in the Go tests: a refusal of digits that are not hex prints none
+  // of the digits it was given, as Go's encoding/hex errors print none. A
+  // claim's bytes hold the secret, and a waiting claim is read back from
+  // its record with deserializeTransactionHex. The claim the node mined is
+  // given with one character that is not a hex digit, in either case: at
+  // each place from the length of the preimage's item to the length of
+  // the item after it, and at the first, middle and last digit of every
+  // other item. It is also given cut short, with a digit more, and with a
+  // character put before the preimage, and the preimage's digits are given
+  // with a digit more. Each refusal is txMalformed with the decoder's
+  // FormatException as the cause, which keeps no source; its offset names
+  // the pair that holds the character, and no text in the chain holds a
+  // run of eight digits of what was given.
+  test('TestDeserializeHexRefusalPrintsNoDigitOfTheClaim', () async {
+    final claim = (await loadMinedSpends())[0];
+    final hex = claim.raw;
+    final preimage = bytesToHex(claim.witness[2]);
+    final at = hex.indexOf(preimage);
+    expect(
+      at > 0 && hex.lastIndexOf(preimage) == at,
+      isTrue,
+      reason: "the preimage's digits stand once in the claim",
+    );
+    final read = {
+      'the preimage': preimage,
+      for (final (i, item) in claim.witness.indexed)
+        if (item.length >= 8) 'witness item $i': bytesToHex(item),
+    };
+
+    SwapException refusal(String given) {
+      try {
+        deserializeTransactionHex(given);
+      } on SwapException catch (e) {
+        return e;
+      }
+      fail('the digits were read as a transaction');
+    }
+
+    final places = <int>{
+      for (var i = at - 2; i < at + preimage.length + 2; i++) i,
+      for (final item in claim.witness)
+        if (item.length >= 8)
+          for (final i in [0, item.length, 2 * item.length - 1])
+            hex.indexOf(bytesToHex(item)) + i,
+    };
+    for (final place in places) {
+      for (final given in [hex, hex.toUpperCase()]) {
+        final name = 'a character that is not hex at $place';
+        final e = refusal(given.replaceRange(place, place + 1, 'g'));
+        expect(e.kind, SwapErrorKind.txMalformed, reason: name);
+        expect(
+          e.cause,
+          isA<FormatException>().having(
+            (c) => c.offset,
+            'offset',
+            place - place % 2,
+          ),
+          reason: name,
+        );
+        printsNoRunOf(name, e, {...read, 'the claim': given});
+      }
+    }
+
+    for (final (name, given) in [
+      ('the claim cut short by a digit', hex.substring(0, hex.length - 1)),
+      ('the claim and a digit more', '${hex}0'),
+      ('a character before the preimage', hex.replaceRange(at, at, 'g')),
+      ("the preimage's digits and a digit more", '${preimage}0'),
+    ]) {
+      final e = refusal(given);
+      expect(e.kind, SwapErrorKind.txMalformed, reason: name);
+      expect(
+        e.cause,
+        isA<FormatException>().having((c) => c.offset, 'offset', isNull),
+        reason: name,
+      );
+      printsNoRunOf(name, e, {...read, 'the digits given': given});
+    }
   });
 }

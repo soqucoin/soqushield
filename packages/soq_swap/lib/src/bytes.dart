@@ -10,22 +10,33 @@ int _nibble(int c) {
 }
 
 /// The bytes a hex string writes, in either case. An odd length or a
-/// character that is no hex digit throws a [FormatException].
+/// character that is no hex digit throws a [FormatException], with the
+/// offset of the pair that holds the first such character. The refusal
+/// keeps no source and prints no digit of [hex], as Go's encoding/hex
+/// errors print none: a hex string here may be a secret or the bytes of a
+/// claim.
 Uint8List hexToBytes(String hex) {
   if (hex.length.isOdd) {
-    throw FormatException('a hex string has an even number of digits', hex);
+    throw const FormatException('a hex string has an even number of digits');
   }
   final out = Uint8List(hex.length ~/ 2);
   for (var i = 0; i < out.length; i++) {
     final hi = _nibble(hex.codeUnitAt(2 * i));
     final lo = _nibble(hex.codeUnitAt(2 * i + 1));
     if (hi < 0 || lo < 0) {
-      throw FormatException('not a hex digit', hex, 2 * i);
+      throw FormatException('not a hex digit', null, 2 * i);
     }
     out[i] = (hi << 4) | lo;
   }
   return out;
 }
+
+/// [e] without the text it read: its message and its offset. A decoder's
+/// refusal enters the chain of a SwapException through this, since the
+/// text it read may hold a witness, and a claim's witness holds the
+/// secret.
+FormatException withoutSource(FormatException e) =>
+    FormatException(e.message, null, e.offset);
 
 const String _hexDigits = '0123456789abcdef';
 

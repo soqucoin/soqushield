@@ -83,7 +83,10 @@ SoqTransaction deserializeTransaction(List<int> bytes) {
 
 /// [deserializeTransaction] of hexadecimal digits, in either case
 /// (tx.DeserializeHex). Digits that are not hex are
-/// [SwapErrorKind.txMalformed] with the decoder's refusal as the cause.
+/// [SwapErrorKind.txMalformed] with the decoder's refusal as the cause: its
+/// message and, for a character that is not a hex digit, the offset of the
+/// pair that holds the first one. Neither holds a digit of [hex], which for
+/// a claim holds the secret.
 SoqTransaction deserializeTransactionHex(String hex) {
   final Uint8List bytes;
   try {
@@ -92,7 +95,7 @@ SoqTransaction deserializeTransactionHex(String hex) {
     throw SwapException(
       SwapErrorKind.txMalformed,
       'not hexadecimal digits',
-      cause: e,
+      cause: withoutSource(e),
     );
   }
   return deserializeTransaction(bytes);

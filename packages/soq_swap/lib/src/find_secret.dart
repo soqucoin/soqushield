@@ -82,7 +82,7 @@ Future<({Uint8List secret, String spender})> findSecret(
       throw SwapException(
         SwapErrorKind.nodeReply,
         'block $height',
-        cause: _withoutSource(e),
+        cause: withoutSource(e),
       );
     }
     var moved = below.isNotEmpty && block.previous != below;
@@ -107,7 +107,7 @@ Future<({Uint8List secret, String spender})> findSecret(
             throw SwapException(
               SwapErrorKind.nodeReply,
               'witness item $i of ${t.txid}',
-              cause: _withoutSource(e),
+              cause: withoutSource(e),
               spender: t.txid,
             );
           }
@@ -175,11 +175,6 @@ bool equalsIgnoringAsciiCase(String a, String b) {
 }
 
 int _upper(int c) => c >= 0x61 && c <= 0x7a ? c - 0x20 : c;
-
-/// The refusal of a decoder without the text it read: a block's text holds
-/// the witness of every spend in it.
-FormatException _withoutSource(FormatException e) =>
-    FormatException(e.message, null, e.offset);
 
 /// The fields of a block that the search reads.
 final class _Block {
