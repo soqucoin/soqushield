@@ -191,8 +191,16 @@ final class V6Params {
   /// refused with [SwapErrorKind.notTemplate], among them a contract with
   /// another hash function, another signature opcode, a relative lock, a key
   /// in place of a key hash, no length check on the secret, a lock height
-  /// written in another form or as a time, and one with a byte more or less.
-  static V6Params parseScript(List<int> script) {
+  /// written in another form or as a time, and one with a byte more or less,
+  /// and a list holding a value outside 0 to 255.
+  static V6Params parseScript(List<int> input) {
+    final script = _byteCopy(input);
+    if (script == null) {
+      throw const SwapException(
+        SwapErrorKind.notTemplate,
+        'script is not the swap contract template: a value outside 0 to 255',
+      );
+    }
     if (script.length < minScriptBytes || script.length > maxScriptBytes) {
       throw SwapException(
         SwapErrorKind.notTemplate,

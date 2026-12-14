@@ -142,11 +142,12 @@ void main() {
       V6Params? p,
       String? payTo,
       String? signerAddress,
+      int feeRateShorsPerVB = testFeeRate,
     }) => buildRefund(
       params: p ?? w.p,
       funded: w.funded,
       payToAddress: payTo ?? w.payer.address,
-      feeRateShorsPerVB: testFeeRate,
+      feeRateShorsPerVB: feeRateShorsPerVB,
       signer: s,
       signerAddress: signerAddress ?? w.payer.address,
       verifier: w.verifier,
@@ -230,6 +231,19 @@ void main() {
       (
         'claim, fee rate below 0',
         (s) => claim(s, feeRateShorsPerVB: -1),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      // At -(2^63 - 1) shors a vbyte the claim's 1,676 vbytes give a product
+      // that wraps to a fee of +1,676 shors, so only the rate check refuses
+      // it.
+      (
+        'claim, fee rate -(2^63 - 1)',
+        (s) => claim(s, feeRateShorsPerVB: -0x7fffffffffffffff),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      (
+        'refund, fee rate -(2^63 - 1)',
+        (s) => refund(s, feeRateShorsPerVB: -0x7fffffffffffffff),
         SwapErrorKind.txInvalidAmount,
       ),
       // One shor a vbyte above tx.MaxFeeRateShorsPerVB, 100,000

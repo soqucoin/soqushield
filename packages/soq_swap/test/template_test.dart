@@ -1,5 +1,5 @@
 // The template, htlc/template_test.go at SDK 6f003755e: one test here per
-// Go test, under the Go test's name. The last three tests have no Go twin:
+// Go test, under the Go test's name. The last four tests have no Go twin:
 // they pin, from the SDK's code, what Go's types hold and Dart's do not.
 import 'dart:typed_data';
 
@@ -425,5 +425,24 @@ void main() {
       () => V6Params.parseScript(script),
       throwsKind(SwapErrorKind.lockHeight),
     );
+  });
+
+  // Go's []byte holds only bytes. A Dart list can hold a value outside 0 to
+  // 255, and parseScript refuses one as it refuses every other script that
+  // is not the template, before it builds the parameters.
+  test('TestParseScriptRefusesAValueThatIsNoByte', () {
+    final v = hexToBytes(nodeVectorHex);
+    final wide = List<int>.of(v)..[7] = 0x1ab;
+    final signed = Int8List.fromList(v);
+    for (final (name, script) in <(String, List<int>)>[
+      ('0x1ab in the hash', wide),
+      ('an Int8List copy of the vector', signed),
+    ]) {
+      expect(
+        () => V6Params.parseScript(script),
+        throwsKind(SwapErrorKind.notTemplate),
+        reason: '$name: parseScript did not refuse with notTemplate',
+      );
+    }
   });
 }

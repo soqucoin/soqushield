@@ -231,12 +231,6 @@ SoqTransaction _buildSpend(
   final vsize = pricedVSize(t);
   _checkSpendFee(vsize, feeRateShorsPerVB, bulk, limits);
   final fee = vsize * feeRateShorsPerVB;
-  if (fee <= 0) {
-    throw SwapException(
-      SwapErrorKind.txInvalidAmount,
-      'fee $fee shors for $vsize vbytes',
-    );
-  }
   final value = funded.value - fee;
   if (value <= 0) {
     throw SwapException(
