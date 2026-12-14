@@ -2190,4 +2190,36 @@ void main() {
       );
     }
   });
+
+  // Not in the Go tests: the low ends of the range a node holds its figures
+  // in are read as they stand. A claim that keeps nothing of its output
+  // already pays the rate and is not raised, and a claim of an output of
+  // zero is refused as a payment of zero is, not as a reply of the node.
+  test('TestARaiseReadsTheLowEndsOfTheRangeAsTheyStand', () async {
+    for (final (name, value, kept, want) in [
+      ('a claim that keeps nothing', testFundedValue, 0, SwapErrorKind.raised),
+      ('a claim of an output of zero', 0, 0, SwapErrorKind.txInvalidAmount),
+    ]) {
+      final b = await Bench.create();
+      b.node.out = b.node.out!.copyWith(value: value);
+      final claim = signedAt(b, value, kept);
+      b.waiting(claim, value - kept);
+      final e = await refused(
+        raiseSpend(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          claim,
+          const Raising(feeRate: 20000),
+          b.keep,
+        ),
+      );
+      expect(
+        e.isKind(want) && !e.isKind(SwapErrorKind.nodeReply),
+        isTrue,
+        reason: '$name: got $e, want $want',
+      );
+      b.quiet(name);
+    }
+  });
 }
