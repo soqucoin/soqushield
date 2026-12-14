@@ -335,6 +335,7 @@ class SessionNotifier extends Notifier<SessionConfig> {
   /// an inactive state, follow none); a pause behind the app's own system UI,
   /// resumed within [systemUiGrace], is not a departure either; and a send in
   /// progress is never interrupted by a lock (its timeout rule holds it).
+  /// Past the grace a resume is a departure even with that UI still up.
   void onAppForeground() {
     final pausedAt = _pausedAt;
     _pausedAt = null;
@@ -342,9 +343,12 @@ class SessionNotifier extends Notifier<SessionConfig> {
     _pausedBehindSystemUi = false;
     final away =
         pausedAt == null ? Duration.zero : clock().difference(pausedAt);
+    // A credential prompt asks with stickyAuth, so the platform keeps it
+    // pending while the app is away and the guard over it stays up. The
+    // guard covers a short absence only: past the grace it holds nothing
+    // open.
     final departure = pausedAt != null &&
-        !_systemUiActive &&
-        (!behindOwnUi || away > systemUiGrace);
+        (away > systemUiGrace || (!behindOwnUi && !_systemUiActive));
     if (departure && state.lockOnBackground) {
       if (_transactionInProgress) {
         // Never under a send. A departure that outlasted the grace locks
