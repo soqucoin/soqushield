@@ -9,7 +9,8 @@
 //
 // It runs only when SOQUCOIND names a soqucoind 2.7.0 binary, and is
 // skipped otherwise, so the suite needs no node. The keys are fresh for
-// each run, from the host library; the signer of the test holds them.
+// each run, from the host library; each party's signer holds its own key
+// alone, so a step signed with the wrong party's key fails.
 //
 // Fee rates: a regtest node has no fee estimate (estimatesmartfee prints a
 // rate of -1), so each step names its rate, recommendedFeeRate. The test
@@ -117,10 +118,9 @@ void main() {
           Uint8List.fromList([for (var i = 0; i < n; i++) random.nextInt(256)]);
       final payer = freshKey(host, random);
       final payee = freshKey(host, random);
-      final signer = HostSigner(host, [payer, payee]);
       SwapParty partyOf(Party who) => SwapParty(
         network: network,
-        signer: signer,
+        signer: HostSigner(host, [who]),
         address: who.address,
         verifier: HostVerifier(host),
       );
@@ -136,8 +136,8 @@ void main() {
         expect(records[step]?.raw, t.serializeHex(), reason: step);
       }
 
-      // Coins for the payer: one block to it, then 61 more so its coinbase
-      // has the maturity of 60.
+      // A coinbase of the payer's, spendable once 60 blocks are mined on it:
+      // the payer mines one block and the payee mines 61.
       final first = (await regtest.mine(1, payer.address)).single;
       final block = await node.request('getblock', [first]);
       final coinbase =
@@ -170,7 +170,7 @@ void main() {
       );
       say('contract with lock height $lock: ${p.address(network.hrp)}');
 
-      // Fund: the payer pays 50 SOQ into the contract from the coinbase.
+      // fundContract: 50 SOQ from the coinbase into the contract, first.
       final inputs = await ownInputs(node, payer.address, [(coinbase, 0)]);
       final fund = await fundContract(
         node,
@@ -198,7 +198,7 @@ void main() {
       expect(entry.size, fund.transaction.vsize());
       say('the mempool holds it: $entry');
 
-      // The audit before any confirmation is refused: 50 SOQ waits 30.
+      // auditFunding at 0 confirmations: 50 SOQ sits under the 30 line.
       final shallow = await refused(
         auditFunding(node, partyOf(payee), terms, fundTxid, 0, depth + 6),
       );
@@ -226,7 +226,7 @@ void main() {
         '${lock - audited.tip} blocks below the lock height',
       );
 
-      // Claim: the payee spends with the secret, six blocks of inclusion.
+      // claimContract by the payee with the secret, inclusion 6.
       final claim = await claimContract(
         node,
         partyOf(payee),
@@ -246,15 +246,15 @@ void main() {
       expect(claimed?.value, claim.outputs.single.value);
       expect(claimed?.scriptPubKeyHex, bytesToHex(scriptFor(payee.address)));
 
-      // The payer reads the secret from the chain.
+      // findSecret by the payer, from the block after the funding's tip.
       final found = await findSecret(node, p, fundTxid, 0, tip + 1);
       expect(found.secret, secret);
       expect(found.spender, claim.txid());
       say('secret ${bytesToHex(found.secret)} read back from a block');
       say('spent by ${found.spender}, the claim');
 
-      // Refund: a second contract, funded from the first funding's change,
-      // never claimed.
+      // refundContract: a second contract on the change output (index 1),
+      // left unclaimed, refused below its lock height and sent at it.
       final tip2 = await regtest.height();
       final lock2 = tip2 + 5;
       final p2 = V6Params(
@@ -333,8 +333,8 @@ void main() {
       expect(noSecret.isKind(SwapErrorKind.noSecret), isTrue);
       expect(noSecret.spender, refund.txid());
       say(
-        "the second contract's output is spent by the refund "
-        '${refund.txid()}, mined at ${lock2 + 1}; it shows no secret',
+        'contract 2 output spent: refund ${refund.txid()} mined at '
+        '${lock2 + 1}, no secret in its witness',
       );
       say('done in ${clock.elapsed}');
     },
