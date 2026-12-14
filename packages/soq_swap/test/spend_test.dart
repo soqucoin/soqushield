@@ -231,9 +231,12 @@ void main() {
         (s) => claim(s, feeRate: -1),
         SwapErrorKind.txInvalidAmount,
       ),
+      // One shor a vbyte above tx.MaxFeeRateShorsPerVB, 100,000
+      // (tx/builder.go:111 at SDK 6f003755e), written as a literal so a
+      // change to the package's limit fails here.
       (
         'claim, fee rate above the limit',
-        (s) => claim(s, feeRate: defaultFeeLimits.maxFeeRateShorsPerVB + 1),
+        (s) => claim(s, feeRate: 100001),
         SwapErrorKind.txFeeTooHigh,
       ),
       // At the default limit no allowed rate brings a spend of the contract
@@ -270,9 +273,11 @@ void main() {
         (s) => claim(s, funded: small(0)),
         SwapErrorKind.txInvalidAmount,
       ),
+      // One shor above types.MaxMoney, 20 billion SOQ
+      // (types/types.go:135 at SDK 6f003755e), written as a literal.
       (
         'claim, value above the money range',
-        (s) => claim(s, funded: small(maxMoney + 1)),
+        (s) => claim(s, funded: small(2000000000000000001)),
         SwapErrorKind.txInvalidAmount,
       ),
     ];
@@ -319,6 +324,128 @@ void main() {
       tr.outputs[0].value,
       softDustLimit,
       reason: 'a value that leaves the floor',
+    );
+  });
+
+  // Each limit of the builders from both sides, as literals. The values are
+  // the SDK's at 6f003755e: tx.MaxFeeShors 2 SOQ and tx.MaxFeeRateShorsPerVB
+  // 100,000 (tx/builder.go:110-111), types.MaxMoney 20 billion SOQ
+  // (types/types.go:135), and the priced size of a claim and of a refund
+  // from a lock height of 32,768, 1,676 and 1,667 virtual bytes with the
+  // margin (htlc/fee_rate_test.go:73-77, 97-104). testLockHeight is 70,000.
+  test('TestBuildersHoldEachLimitAtItsBoundary', () {
+    expect(defaultFeeLimits.maxFeeShors, 200000000, reason: 'tx.MaxFeeShors');
+    expect(
+      defaultFeeLimits.maxFeeRateShorsPerVB,
+      100000,
+      reason: 'tx.MaxFeeRateShorsPerVB',
+    );
+    expect(maxMoney, 2000000000000000000, reason: 'types.MaxMoney');
+
+    SoqTransaction claim({
+      required int feeRate,
+      int value = testFundedValue,
+      FeeLimits limits = defaultFeeLimits,
+    }) => buildClaim(
+      params: w.p,
+      funded: w.funded.copyWith(value: value),
+      preimage: w.preimage,
+      payToAddress: w.payee.address,
+      feeRate: feeRate,
+      signer: w.signer,
+      signerAddress: w.payee.address,
+      verifier: w.verifier,
+      limits: limits,
+    );
+    SoqTransaction refund({required int feeRate}) => buildRefund(
+      params: w.p,
+      funded: w.funded,
+      payToAddress: w.payer.address,
+      feeRate: feeRate,
+      signer: w.signer,
+      signerAddress: w.payer.address,
+      verifier: w.verifier,
+    );
+    int fee(SoqTransaction tr, [int value = testFundedValue]) =>
+        value - tr.outputs[0].value;
+
+    // A rate at the ceiling is accepted and one shor a vbyte above it is
+    // refused, for a claim and for a refund.
+    expect(
+      fee(claim(feeRate: 100000)),
+      167600000,
+      reason: 'a claim at the rate ceiling: 1,676 vbytes at 100,000',
+    );
+    expect(
+      fee(refund(feeRate: 100000)),
+      166700000,
+      reason: 'a refund at the rate ceiling: 1,667 vbytes at 100,000',
+    );
+    expect(
+      () => refund(feeRate: 100001),
+      throwsKind(SwapErrorKind.txFeeTooHigh),
+      reason: 'a refund one shor a vbyte above the rate ceiling',
+    );
+
+    // The fee ceiling at its default, with only the rate ceiling raised so
+    // a fee can reach it: 119,331 shors a vbyte prices a claim at
+    // 199,998,756 shors, under 2 SOQ, and 119,332 at 200,000,432, over.
+    const raised = FeeLimits(maxFeeRateShorsPerVB: 1000000);
+    expect(
+      fee(claim(feeRate: 119331, limits: raised)),
+      199998756,
+      reason: 'a fee under the default fee ceiling',
+    );
+    expect(
+      () => claim(feeRate: 119332, limits: raised),
+      throwsKind(SwapErrorKind.txFeeTooHigh),
+      reason: 'a fee over the default fee ceiling',
+    );
+
+    // A funded value of exactly the money range is accepted.
+    expect(
+      fee(
+        claim(feeRate: testFeeRate, value: 2000000000000000000),
+        2000000000000000000,
+      ),
+      testClaimFee,
+      reason: 'a funded value of types.MaxMoney',
+    );
+  });
+
+  // The secret is 32 bytes. The template asks OP_SIZE 32 before the hash
+  // (htlc/template.go:13 at SDK 6f003755e) and Go's buildSpend takes the
+  // secret as a *[32]byte (htlc/spend.go:113), so no other length reaches
+  // a signature. A contract over the SHA-256 of a 31- or a 33-byte value is
+  // refused as a preimage that does not open it (htlc.ErrPreimage,
+  // htlc/spend.go:118-120) before the signer is asked; 32 bytes over the
+  // hash of their own are claimed.
+  test('TestClaimTakesOnlyA32ByteSecret', () {
+    SoqTransaction claim(List<int> secret, Signer s) => buildClaim(
+      params: w.p.copyWith(hash: sha256Of(secret)),
+      funded: w.funded,
+      preimage: secret,
+      payToAddress: w.payee.address,
+      feeRate: testFeeRate,
+      signer: s,
+      signerAddress: w.payee.address,
+      verifier: w.verifier,
+    );
+    for (final length in [31, 33]) {
+      final secret = List<int>.filled(length, 0x5a);
+      final s = CountingSigner(w.signer);
+      expect(
+        () => claim(secret, s),
+        throwsKind(SwapErrorKind.preimage),
+        reason: 'a secret of $length bytes',
+      );
+      expect(s.signs, 0, reason: 'a secret of $length bytes: signatures');
+    }
+    final secret = List<int>.filled(32, 0x5a);
+    expect(
+      claim(secret, w.signer).inputs[0].witness[2],
+      secret,
+      reason: 'a secret of 32 bytes is item 3 of the claim',
     );
   });
 

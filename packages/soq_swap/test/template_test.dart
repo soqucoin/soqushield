@@ -1,5 +1,6 @@
 // The template, htlc/template_test.go at SDK 6f003755e: one test here per
-// Go test, under the Go test's name.
+// Go test, under the Go test's name. The last three tests have no Go twin:
+// they pin, from the SDK's code, what Go's types hold and Dart's do not.
 import 'dart:typed_data';
 
 import 'package:soq_swap/soq_swap.dart';
@@ -329,5 +330,77 @@ void main() {
     expect(() => v6KeyHash(marker), throwsKind(SwapErrorKind.invalidPublicKey));
     marker[0] = 0xfe;
     expect(() => v6KeyHash(marker), returnsNormally);
+  });
+
+  // tx.ScriptWitnessV6 (tx/witness_v6.go:36-45 at SDK 6f003755e) refuses a
+  // program of 0, 31 or 33 bytes with ErrWitnessProgramSize and writes
+  // OP_6, a 32-byte push and the program for 32 bytes. The expected script
+  // is the one it returns at that commit for the bytes 1 to 32.
+  test('TestScriptWitnessV6TakesOnly32Bytes', () {
+    for (final n in [0, 31, 33]) {
+      expect(
+        () => scriptWitnessV6(Uint8List(n)),
+        throwsKind(SwapErrorKind.witnessProgramSize),
+        reason: 'a program of $n bytes',
+      );
+    }
+    expect(
+      bytesToHex(scriptWitnessV6([for (var i = 1; i <= 32; i++) i])),
+      '5620'
+      '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20',
+    );
+  });
+
+  // Go's Params holds the hash and the two key hashes as [32]byte values
+  // (htlc/template.go:113-119 at SDK 6f003755e): no other length can be
+  // set, and a caller's later write cannot reach them. Here a field of 31
+  // or 33 bytes is refused, and a field cannot be written.
+  test('TestParamsFieldsAre32BytesAndCannotBeWritten', () {
+    for (final n in [31, 33]) {
+      final field = Uint8List(n);
+      for (final (name, build) in <(String, V6Params Function())>[
+        ('hash', () => nodeVectorParams().copyWith(hash: field)),
+        (
+          'payeeKeyHash',
+          () => nodeVectorParams().copyWith(payeeKeyHash: field),
+        ),
+        (
+          'payerKeyHash',
+          () => nodeVectorParams().copyWith(payerKeyHash: field),
+        ),
+      ]) {
+        expect(build, throwsArgumentError, reason: '$name of $n bytes');
+      }
+    }
+    final p = nodeVectorParams();
+    for (final (name, field) in [
+      ('hash', p.hash),
+      ('payeeKeyHash', p.payeeKeyHash),
+      ('payerKeyHash', p.payerKeyHash),
+    ]) {
+      expect(
+        () => field[0] = 0,
+        throwsUnsupportedError,
+        reason: 'a write to $name',
+      );
+    }
+    expect(bytesToHex(p.script()), nodeVectorHex);
+  });
+
+  // A time in place of the lock height: ParseScript wraps the refusal of
+  // the rebuilt script in ErrNotTemplate, so errors.Is holds for both
+  // ErrNotTemplate and ErrLockHeight (htlc/template.go:247-249 at SDK
+  // 6f003755e; both hold on this script at that commit).
+  test('TestParseScriptOfATimeLockIsAlsoALockHeightRefusal', () {
+    final v = hexToBytes(nodeVectorHex);
+    final script = splice(v, 76, 79, [0x04, 0x00, 0x65, 0xcd, 0x1d]);
+    expect(
+      () => V6Params.parseScript(script),
+      throwsKind(SwapErrorKind.notTemplate),
+    );
+    expect(
+      () => V6Params.parseScript(script),
+      throwsKind(SwapErrorKind.lockHeight),
+    );
   });
 }
