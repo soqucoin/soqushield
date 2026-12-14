@@ -97,7 +97,7 @@ SoqTransaction buildClaim({
   required String signerAddress,
   required Verifier verifier,
   FeeLimits limits = defaultFeeLimits,
-}) => _buildSpend(
+}) => buildSpend(
   params,
   funded,
   preimage,
@@ -128,7 +128,7 @@ SoqTransaction buildRefund({
   required String signerAddress,
   required Verifier verifier,
   FeeLimits limits = defaultFeeLimits,
-}) => _buildSpend(
+}) => buildSpend(
   params,
   funded,
   null,
@@ -144,8 +144,10 @@ SoqTransaction buildRefund({
 /// buildSpend (htlc/spend.go:113-213): a claim when [preimage] is set and
 /// a refund when it is null. With [bulk] the fee rate may reach
 /// [bulkFeeRate] and the fee is held by that rate alone; without it the
-/// limits of package tx hold both. Only Raise, task 6, builds with bulk.
-SoqTransaction _buildSpend(
+/// limits of package tx hold both. The node calls build with [bulk] when the
+/// caller's spend or raise asks for it; [buildClaim] and [buildRefund] never
+/// do. The package's export hides it: the node calls reach it from src.
+SoqTransaction buildSpend(
   V6Params p,
   Utxo funded,
   List<int>? preimage,
