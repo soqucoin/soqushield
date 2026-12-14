@@ -1,0 +1,1191 @@
+// htlc/raise_test.go at SDK 6f003755e, and
+// TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks of
+// htlc/public_secret_test.go:361: the raise of a waiting claim by a child
+// and of a waiting refund by a replacement, run against a node that
+// answers from recorded values on the bench of test/support/bench.dart.
+// TestClaimRefusesADestinationItsSignerCannotSpend (raise_test.go:623)
+// calls the claim alone and is in claim_destination_test.dart. Where the Go
+// tests generate a key afresh, these pay the address of a program no key
+// of the fixture hashes to.
+import 'package:soq_swap/soq_swap.dart';
+import 'package:soq_swap/src/node_steps.dart' show maxInt64;
+import 'package:test/test.dart';
+
+import 'support/bench.dart';
+import 'support/matchers.dart';
+import 'support/world.dart';
+
+/// What [call] throws, which must be a [SwapException]: Go's error beside
+/// a nil transaction.
+Future<SwapException> refused(Future<Object?> call) async {
+  final e = await failureOf(call);
+  if (e is! SwapException) fail('not a SwapException: $e');
+  return e;
+}
+
+/// A fee estimate of [rate] at a target of two blocks.
+FeeEstimate estimateOf(int rate) =>
+    FeeEstimate(nodeRate: rate, rate: rate, blocks: 2);
+
+/// Replaces the node's mempool entry of [id] with [edit] of it: Go edits
+/// the entry in place.
+void editEntry(Bench b, String id, MempoolEntry Function(MempoolEntry e) edit) {
+  b.node.entries[id] = edit(b.node.entries[id]!);
+}
+
+/// Puts the contract's value at [value]: the node's output, the bench's
+/// funded output and the terms' amount.
+void valueAt(Bench b, int value) {
+  b.node.out = b.node.out!.copyWith(value: value);
+  b.funded = b.funded.copyWith(value: value);
+  b.terms = b.terms.copyWith(amount: value);
+}
+
+/// The size the child and the claim are priced at together.
+int bothSizes(SoqTransaction claim, SoqTransaction child) =>
+    largestForm(claim).vsize() +
+    feeMarginVBytes +
+    child.vsize() +
+    feeMarginVBytes;
+
+/// tx.MaxFeeRateShorsPerVB.
+final int maxFeeRate = defaultFeeLimits.maxFeeRateShorsPerVB;
+
+void main() {
+  // A claim at a rate a full lane holds out is raised by a child that
+  // spends its output to the same destination. The two together pay the
+  // rate for the child's size and the claim's priced size, so a producer
+  // that selects by package takes them at the rate. The claim is not signed
+  // again.
+  test('TestAWaitingClaimIsRaisedByAChildThatPaysForBoth', () async {
+    const rate = 20000;
+    final b = await Bench.create();
+    final claim = b.claim();
+    final paid = testFundedValue - claim.outputs[0].value;
+    b.waiting(claim, paid);
+    b.node.estimate = estimateOf(rate);
+
+    final child = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      const Raising(),
+      b.keep,
+    );
+    expect(
+      child.inputs.length == 1 &&
+          spends(child, 0, claim.txid(), 0) &&
+          child.inputs[0].sequence == 0xfffffffd,
+      isTrue,
+      reason:
+          'the child does not spend the claim\'s output alone with a '
+          'sequence that signals replacement',
+    );
+    expect(
+      child.outputs.length == 1 &&
+          bytesEqual(
+            child.outputs[0].scriptPubKey,
+            claim.outputs[0].scriptPubKey,
+          ),
+      isTrue,
+      reason: "the child does not pay the claim's destination alone",
+    );
+    expect(
+      () => verifyAll(child, b.verifier),
+      returnsNormally,
+      reason: 'the child verifies',
+    );
+    final fee = claim.outputs[0].value - child.outputs[0].value;
+    final want = rate * bothSizes(claim, child) - paid;
+    expect(
+      fee,
+      want,
+      reason:
+          'the child pays $fee, want $want: the rate for both less what the '
+          'claim pays',
+    );
+    expect(
+      b.record.length == 1 &&
+          b.node.ids.length == 1 &&
+          b.node.ids[0] == child.txid() &&
+          b.record[0].startsWith(child.txid()),
+      isTrue,
+      reason:
+          'records ${b.record.length}, sent ${b.node.ids}: want the child '
+          'recorded, then sent',
+    );
+    expect(
+      b.signer.signs,
+      1,
+      reason:
+          "${b.signer.signs} signatures, want the child's one: the claim is "
+          'not signed again',
+    );
+  });
+
+  // A claim of the smallest amount leaves 0.01 SOQ, too little to pay a
+  // child above the floor. The child then takes another output of the
+  // payee's own, and only as many as it needs.
+  test('TestAChildOfTheSmallestClaimTakesAnotherInputOfThePayee', () async {
+    final b = await Bench.create();
+    valueAt(b, minAmount);
+    final claim = b.claim();
+    b.waiting(claim, minAmount - claim.outputs[0].value);
+    b.node.estimate = estimateOf(20000);
+
+    var e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        const Raising(),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.txInsufficientFunds),
+      isTrue,
+      reason:
+          'a child of the smallest claim with no other input: got $e, want '
+          'txInsufficientFunds',
+    );
+    b.quiet('a child that cannot pay');
+
+    Utxo other(int n) => Utxo(
+      txid: '0123456789abcdef'[n] * 64,
+      vout: 2,
+      value: shorsPerSoq,
+      address: b.payee.address,
+    );
+    final child = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      Raising(inputs: [other(1), other(2)]),
+      b.keep,
+    );
+    expect(
+      child.inputs.length == 2 &&
+          spends(child, 0, claim.txid(), 0) &&
+          spends(child, 1, other(1).txid, 2),
+      isTrue,
+      reason:
+          'the child has ${child.inputs.length} inputs, want the claim\'s '
+          'output and the first other output alone',
+    );
+    expect(
+      () => verifyAll(child, b.verifier),
+      returnsNormally,
+      reason: 'the child verifies',
+    );
+
+    final stranger = other(3).copyWith(address: b.elsewhere.address);
+    e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        Raising(inputs: [stranger]),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.network),
+      isTrue,
+      reason: 'an input of another network: got $e, want network',
+    );
+  });
+
+  // A raise at no rate pays at most the contract amount for the spend and
+  // any child together: a claim of minAmount at the estimate, 1,000, the
+  // tip 40 blocks before the lock height at a depth of 30, so the raise
+  // takes bulkFeeRate, and one other output of 60 SOQ named. The bulk rate
+  // alone asks about 36.8 SOQ of the child; the claim and its child pay the
+  // contract amount. A rate the caller gives keeps the 100 SOQ child limit
+  // alone. A cap below what the node takes over the child it would replace
+  // is refused with raiseCap, before the signer is asked.
+  test('TestARaiseAtNoRatePaysAtMostTheContractAmount', () async {
+    Future<(Bench, SoqTransaction, int, Utxo)> setup() async {
+      final b = await Bench.create();
+      valueAt(b, minAmount);
+      final claim = b.claim();
+      final paid = minAmount - claim.outputs[0].value;
+      b.waiting(claim, paid);
+      b.node.estimate = estimateOf(recommendedFeeRate);
+      b.at(testLockHeight - 40);
+      final aux = Utxo(
+        txid: '1' * 64,
+        vout: 2,
+        value: 60 * shorsPerSoq,
+        address: b.payee.address,
+      );
+      return (b, claim, paid, aux);
+    }
+
+    var (b, claim, paid, aux) = await setup();
+    var child = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      Raising(inputs: [aux]),
+      b.keep,
+    );
+    var spent = claim.outputs[0].value;
+    if (child.inputs.length == 2) spent += aux.value;
+    var fee = spent - child.outputs[0].value;
+    expect(
+      paid + fee,
+      minAmount,
+      reason:
+          'the claim pays $paid and its child $fee at no rate in the last '
+          'blocks: ${paid + fee} together, want the contract amount '
+          '$minAmount',
+    );
+
+    (b, claim, _, aux) = await setup();
+    child = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      Raising(feeRate: bulkFeeRate, bulk: true, inputs: [aux]),
+      b.keep,
+    );
+    fee = claim.outputs[0].value + aux.value - child.outputs[0].value;
+    expect(
+      fee,
+      greaterThan(minAmount),
+      reason:
+          'a child at bulkFeeRate given by the caller pays $fee, want the '
+          "rate's fee, above the contract amount",
+    );
+
+    // Terms that name more than the output holds: the cap is the output's
+    // value.
+    (b, claim, paid, aux) = await setup();
+    b.terms = b.terms.copyWith(amount: 2 * minAmount);
+    child = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      Raising(inputs: [aux]),
+      b.keep,
+    );
+    spent = claim.outputs[0].value;
+    if (child.inputs.length == 2) spent += aux.value;
+    fee = spent - child.outputs[0].value;
+    expect(
+      paid + fee,
+      minAmount,
+      reason:
+          'terms of twice the output: the claim and its child pay '
+          "${paid + fee}, want the output's value $minAmount",
+    );
+
+    // A child already in the mempool pays all but 1,000 shors of the cap:
+    // its replacement must pay its fee and 10 shors a vB more.
+    (b, claim, _, aux) = await setup();
+    editEntry(
+      b,
+      claim.txid(),
+      (e) => e.copyWith(
+        descendantCount: 2,
+        descendantSize: e.size + 1000,
+        descendantFees: minAmount - 1000,
+      ),
+    );
+    var e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        Raising(inputs: [aux]),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.raiseCap),
+      isTrue,
+      reason:
+          "a raise at no rate whose cap is below the replacement's fee: got "
+          '$e, want raiseCap',
+    );
+    b.quiet('a raise past the cap');
+
+    // A claim of an output funded above the amount, already paying all but
+    // 1,104 shors of it: a child below the relay floor of 100 shors a vB
+    // for its own size is refused, not signed.
+    (b, _, _, aux) = await setup();
+    b.node.out = b.node.out!.copyWith(value: 2 * minAmount);
+    b.funded = b.funded.copyWith(value: 2 * minAmount);
+    claim = buildClaim(
+      params: b.p,
+      funded: b.funded,
+      preimage: b.preimage,
+      payToAddress: b.payee.address,
+      feeRateShorsPerVB: 2596,
+      signer: b.m,
+      signerAddress: b.payee.address,
+      verifier: b.verifier,
+    );
+    paid = 2 * minAmount - claim.outputs[0].value;
+    expect(paid, 4350896, reason: 'the claim pays $paid, want 4,350,896');
+    b.waiting(claim, paid);
+    e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        Raising(inputs: [aux]),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.raiseCap),
+      isTrue,
+      reason:
+          'a raise at no rate whose cap leaves the child below the relay '
+          'floor: got $e, want raiseCap',
+    );
+    b.quiet('a child below the relay floor');
+
+    // A refund of an output funded above the amount: at no rate its
+    // replacement pays at most the amount, and refuses when the node asks
+    // more.
+    for (final (name, estimate, want) in <(String, int, SwapErrorKind?)>[
+      ('an estimate past the cap', 10000, null),
+      ('a waiting refund at the cap', 0, SwapErrorKind.raiseCap),
+    ]) {
+      final b = await Bench.create();
+      b.terms = b.terms.copyWith(amount: minAmount);
+      b.at(testLockHeight);
+      final refund = b.refund();
+      final paid = testFundedValue - refund.outputs[0].value;
+      b.waiting(refund, paid);
+      b.node.estimate = estimateOf(estimate);
+      if (want != null) {
+        editEntry(
+          b,
+          refund.txid(),
+          (e) => e.copyWith(
+            fee: minAmount,
+            modifiedFee: minAmount,
+            descendantFees: minAmount,
+          ),
+        );
+        b.node.estimate = estimateOf(10000);
+      }
+      final call = raiseSpend(
+        b.node,
+        b.party(b.payer),
+        b.terms,
+        refund,
+        const Raising(),
+        b.keep,
+      );
+      if (want != null) {
+        final e = await refused(call);
+        expect(e.isKind(want), isTrue, reason: '$name: got $e, want $want');
+        b.quiet(name);
+        continue;
+      }
+      final got = await call;
+      final fee = testFundedValue - got.outputs[0].value;
+      expect(
+        fee <= minAmount &&
+            fee > minAmount - largestForm(got).vsize() - feeMarginVBytes,
+        isTrue,
+        reason:
+            '$name: the replacement pays $fee, want the most within the '
+            'contract amount $minAmount',
+      );
+    }
+  });
+
+  // The second raise of a claim of minAmount whose child took one more
+  // output at 800,000 shors a vB with bulk, raised to bulkFeeRate with the
+  // same outputs named. A child of the claim's output alone owes the first
+  // child's fee and the relay increment, above the ceiling for its size;
+  // one with the other output again is within it. The raise tries the
+  // further input before it refuses at the ceiling.
+  test('TestARaiseTriesMoreInputsBeforeTheCeiling', () async {
+    final b = await Bench.create();
+    valueAt(b, minAmount);
+    final claim = b.claim();
+    final paid = minAmount - claim.outputs[0].value;
+    b.waiting(claim, paid);
+    Utxo other(int n) => Utxo(
+      txid: '0123456789abcdef'[n] * 64,
+      vout: 2,
+      value: 60 * shorsPerSoq,
+      address: b.payee.address,
+    );
+    final ins = [other(1), other(2)];
+    final first = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      Raising(feeRate: 800000, bulk: true, inputs: ins),
+      b.keep,
+    );
+    expect(
+      first.inputs.length,
+      2,
+      reason:
+          'the first child has ${first.inputs.length} inputs, want the '
+          "claim's output and one other",
+    );
+    final firstFee =
+        claim.outputs[0].value + ins[0].value - first.outputs[0].value;
+    editEntry(
+      b,
+      claim.txid(),
+      (e) => e.copyWith(
+        descendantCount: 2,
+        descendantSize: e.size + first.vsize(),
+        descendantFees: paid + firstFee,
+      ),
+    );
+
+    final e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        const Raising(feeRate: bulkFeeRate, bulk: true),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.txFeeTooHigh),
+      isTrue,
+      reason:
+          'a second raise to bulkFeeRate with no other output named: got '
+          '$e, want txFeeTooHigh at the ceiling',
+    );
+    final second = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      Raising(feeRate: bulkFeeRate, bulk: true, inputs: ins),
+      b.keep,
+    );
+    expect(
+      second.inputs.length == 2 && spends(second, 1, ins[0].txid, 2),
+      isTrue,
+      reason:
+          'the second child has ${second.inputs.length} inputs, want the '
+          "claim's output and the first other",
+    );
+    final fee = claim.outputs[0].value + ins[0].value - second.outputs[0].value;
+    final size = bothSizes(claim, second);
+    expect(
+      paid + fee <= bulkFeeRate * size,
+      isTrue,
+      reason:
+          'the claim and the second child pay ${paid + fee} for $size '
+          'virtual bytes, above bulkFeeRate',
+    );
+    expect(
+      fee >=
+          firstFee + incrementalRelayRate * (second.vsize() + feeMarginVBytes),
+      isTrue,
+      reason:
+          "the second child pays $fee, less than the first's $firstFee and "
+          'the relay increment',
+    );
+  });
+
+  // A refund of minAmount waiting at the recommended rate is replaced from
+  // 1,010 shors a vB, the fees it replaces and the relay increment, up to
+  // 2,010, the most that keeps its output at softDustLimit:
+  // (4,352,000 - 1,000,000) / 1,667, rounded down.
+  test('TestARefundOfMinAmountIsRaisedFrom1010To2010', () async {
+    for (final (asked, pays, want) in <(int, int, SwapErrorKind?)>[
+      (1001, 1010, null),
+      (2010, 2010, null),
+      (2011, 0, SwapErrorKind.txBelowDust),
+    ]) {
+      final b = await Bench.create();
+      valueAt(b, minAmount);
+      b.at(testLockHeight);
+      final refund = b.refund();
+      final paid = minAmount - refund.outputs[0].value;
+      expect(
+        paid,
+        1667000,
+        reason:
+            'a refund of minAmount at the recommended rate pays $paid, want '
+            '1,667,000',
+      );
+      b.waiting(refund, paid);
+      final call = raiseSpend(
+        b.node,
+        b.party(b.payer),
+        b.terms,
+        refund,
+        Raising(feeRate: asked),
+        b.keep,
+      );
+      if (want != null) {
+        final e = await refused(call);
+        expect(
+          e.isKind(want),
+          isTrue,
+          reason: 'a raise at $asked: got $e, want $want',
+        );
+        continue;
+      }
+      final got = await call;
+      expect(
+        minAmount - got.outputs[0].value,
+        pays * 1667,
+        reason: 'a raise at $asked pays $pays shors a vB for 1,667',
+      );
+    }
+  });
+
+  // A prioritisetransaction delta below zero on a waiting child can make
+  // the fee a replacement owes negative while the claim alone pays the
+  // rate asked. The raise signs no child of a fee below one shor: the claim
+  // already pays it.
+  test('TestARaiseSignsNoChildOfANegativeFee', () async {
+    final b = await Bench.create();
+    final claim = buildClaim(
+      params: b.p,
+      funded: b.funded,
+      preimage: b.preimage,
+      payToAddress: b.payee.address,
+      feeRateShorsPerVB: 3 * testFeeRate,
+      signer: b.m,
+      signerAddress: b.payee.address,
+      verifier: b.verifier,
+    );
+    final paid = testFundedValue - claim.outputs[0].value;
+    b.waiting(claim, paid);
+    editEntry(
+      b,
+      claim.txid(),
+      (e) => e.copyWith(
+        descendantCount: 2,
+        descendantSize: e.size + 1000,
+        descendantFees: paid - 5 * shorsPerSoq,
+      ),
+    );
+    final e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        const Raising(feeRate: testFeeRate),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.raised),
+      isTrue,
+      reason:
+          'a raise over a child lowered by a delta below zero: got $e, want '
+          'raised',
+    );
+    b.quiet('a child of a negative fee');
+  });
+
+  // A child the mempool holds is replaced by the next raise: the new child
+  // pays the fees it replaces and the relay increment for its own size, at
+  // a higher rate. Asked at the rate the two already pay, the raise sends
+  // nothing.
+  test('TestASecondRaiseReplacesTheChild', () async {
+    final b = await Bench.create();
+    final claim = b.claim();
+    final paid = testFundedValue - claim.outputs[0].value;
+    b.node.estimate = estimateOf(2000);
+    b.waiting(claim, paid);
+    final first = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      const Raising(),
+      b.keep,
+    );
+    final firstFee = claim.outputs[0].value - first.outputs[0].value;
+    final held = b.node.entries[claim.txid()]!;
+    b.node.entries[claim.txid()] = held.copyWith(
+      descendantCount: 2,
+      descendantSize: held.size + first.vsize(),
+      descendantFees: paid + firstFee,
+    );
+
+    final e = await refused(
+      raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        const Raising(),
+        b.keep,
+      ),
+    );
+    expect(
+      e.isKind(SwapErrorKind.raised),
+      isTrue,
+      reason: 'a second raise at the same rate: got $e, want raised',
+    );
+    // The first child's two margin bytes already pay 2,001. At 2,003 the
+    // rate alone would add less than the relay increment, so the increment
+    // sets the fee: the fees replaced and 10 shors a vB for the new child's
+    // size.
+    await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      const Raising(feeRate: 2003),
+      b.keep,
+    );
+    final second = b.node.sent.last;
+    SoqTransaction? got;
+    for (final r in b.record) {
+      if (r.endsWith(second)) got = parseRecorded(r);
+    }
+    expect(got, isNotNull, reason: 'the second child is recorded');
+    final secondFee = claim.outputs[0].value - got!.outputs[0].value;
+    expect(
+      secondFee >=
+          firstFee + incrementalRelayRate * (got.vsize() + feeMarginVBytes),
+      isTrue,
+      reason:
+          "the second child pays $secondFee, want at least the first's "
+          '$firstFee and '
+          '${incrementalRelayRate * (got.vsize() + 1)} for its size',
+    );
+    expect(
+      secondFee * first.vsize() > firstFee * got.vsize(),
+      isTrue,
+      reason:
+          "the second child's rate is not above the first's: $secondFee for "
+          '${got.vsize()} against $firstFee for ${first.vsize()}',
+    );
+
+    // A child of 100 virtual bytes at 30,000 shors a vB, replaced by a
+    // larger one: its fee is set by the rate of the child it replaces,
+    // above both the rate asked and the relay increment.
+    const heldSize = 100, heldRate = 30000;
+    b.node.entries[claim.txid()] = held.copyWith(
+      descendantCount: 2,
+      descendantSize: held.size + heldSize,
+      descendantFees: paid + heldSize * heldRate,
+    );
+    final third = await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      claim,
+      const Raising(feeRate: 5003),
+      b.keep,
+    );
+    final thirdFee = claim.outputs[0].value - third.outputs[0].value;
+    expect(
+      thirdFee * heldSize >
+          heldSize * heldRate * (third.vsize() + feeMarginVBytes),
+      isTrue,
+      reason:
+          'the replacing child pays $thirdFee for '
+          '${third.vsize() + feeMarginVBytes} virtual bytes, not above the '
+          "replaced child's $heldRate shors a vB",
+    );
+  });
+
+  // A waiting refund of the party's own is replaced by a new refund to the
+  // same destination at the rate, and at least at the rate that pays the
+  // fee it replaces and the relay increment.
+  test('TestAWaitingRefundIsReplacedAtAHigherRate', () async {
+    for (final (name, asked, wantRate, wantRaised) in [
+      ('the estimate of a full lane', 5000, 5000, false),
+      (
+        "a rate below the relay increment above the refund's",
+        1005,
+        1010,
+        false,
+      ),
+      ('the rate the refund pays', testFeeRate, 0, true),
+    ]) {
+      final b = await Bench.create();
+      b.at(testLockHeight);
+      final refund = b.refund();
+      final paid = testFundedValue - refund.outputs[0].value;
+      b.waiting(refund, paid);
+      b.node.estimate = estimateOf(asked);
+      final call = raiseSpend(
+        b.node,
+        b.party(b.payer),
+        b.terms,
+        refund,
+        const Raising(),
+        b.keep,
+      );
+      if (wantRaised) {
+        final e = await refused(call);
+        expect(
+          e.isKind(SwapErrorKind.raised),
+          isTrue,
+          reason: '$name: got $e, want raised',
+        );
+        b.quiet(name);
+        continue;
+      }
+      final replaced = await call;
+      expect(
+        () => verifySpend(replaced, b.p, testFundedValue, b.verifier),
+        returnsNormally,
+        reason: '$name: the replacement is a refund of the contract',
+      );
+      expect(
+        spends(replaced, 0, b.funded.txid, b.funded.vout) &&
+            bytesEqual(
+              replaced.outputs[0].scriptPubKey,
+              refund.outputs[0].scriptPubKey,
+            ),
+        isTrue,
+        reason:
+            '$name: the replacement does not spend the same output to the '
+            'same destination',
+      );
+      final fee = testFundedValue - replaced.outputs[0].value;
+      final want = largestForm(replaced).estimateFee(wantRate);
+      expect(
+        fee,
+        want,
+        reason:
+            '$name: the replacement pays $fee, want $want at $wantRate '
+            'shors a vB',
+      );
+    }
+  });
+
+  // The raise refuses before the signer is asked, and sends nothing, when
+  // the spend is not one it may raise.
+  test('TestRaiseRefusesBeforeTheSignerIsAsked', () async {
+    SoqTransaction unheldClaim(Bench b) => buildClaim(
+      params: b.p,
+      funded: b.funded,
+      preimage: b.preimage,
+      payToAddress: unheldAddress(0x5c),
+      feeRateShorsPerVB: testFeeRate,
+      signer: b.m,
+      signerAddress: b.payee.address,
+      verifier: b.verifier,
+    );
+    final cases =
+        <
+          (
+            String,
+            (SwapParty, SoqTransaction, Raising) Function(Bench),
+            SwapErrorKind,
+          )
+        >[
+          (
+            'a claim the mempool does not hold',
+            (b) => (b.party(b.payee), b.claim(), const Raising(feeRate: 5000)),
+            SwapErrorKind.notWaiting,
+          ),
+          (
+            'a contract output a block spends',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              b.node.out = null;
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.spent,
+          ),
+          (
+            'the payer raising the claim',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              return (b.party(b.payer), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.wrongKey,
+          ),
+          (
+            'the payee raising the refund',
+            (b) {
+              final r = b.refund();
+              b.waiting(r, 1);
+              return (b.party(b.payee), r, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.wrongKey,
+          ),
+          (
+            'a claim with another secret',
+            (b) {
+              final c = b.claim().clone();
+              c.inputs[0].witness[2][0] ^= 1;
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.preimage,
+          ),
+          (
+            'a claim of another output',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              b.node.out = b.node.out!.copyWith(
+                scriptPubKeyHex: '5120${'00' * 32}',
+              );
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.fundedOutput,
+          ),
+          (
+            'a spend with two outputs',
+            (b) {
+              final c = b.claim().clone();
+              c.addOutput(1, c.outputs[0].scriptPubKey);
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.spendForm,
+          ),
+          (
+            'a claim already at the rate',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, testFundedValue - c.outputs[0].value);
+              return (b.party(b.payee), c, const Raising(feeRate: testFeeRate));
+            },
+            SwapErrorKind.raised,
+          ),
+          (
+            'a rate above the limits of package tx',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, Raising(feeRate: maxFeeRate + 1));
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            'a child fee above tx.MaxFeeShors at the highest rate without Bulk',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, Raising(feeRate: maxFeeRate));
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            'a rate above BulkFeeRate with Bulk',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              return (
+                b.party(b.payee),
+                c,
+                const Raising(feeRate: bulkFeeRate + 1, bulk: true),
+              );
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            'a refund above the limits of package tx',
+            (b) {
+              b.at(testLockHeight);
+              final r = b.refund();
+              b.waiting(r, 1);
+              return (b.party(b.payer), r, Raising(feeRate: maxFeeRate + 1));
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            'a claim to a destination the signer cannot spend',
+            (b) {
+              final c = unheldClaim(b);
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.destination,
+          ),
+          (
+            'a claim to another key, the signer giving its own key for any '
+                'address',
+            (b) {
+              final c = unheldClaim(b);
+              b.waiting(c, 1);
+              final party = b.party(
+                b.payee,
+                signer: OneKeySigner(b.signer, b.payee.address),
+              );
+              return (party, c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.destination,
+          ),
+          (
+            'a negative rate',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              return (b.party(b.payee), c, const Raising(feeRate: -1));
+            },
+            SwapErrorKind.txInvalidAmount,
+          ),
+          (
+            'a rate that overflows the fee of a claim',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              return (
+                b.party(b.payee),
+                c,
+                const Raising(feeRate: maxInt64 ~/ 1000, bulk: true),
+              );
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            'a rate that overflows the fee of a refund',
+            (b) {
+              b.at(testLockHeight);
+              final r = b.refund();
+              b.waiting(r, 1);
+              return (
+                b.party(b.payer),
+                r,
+                const Raising(feeRate: maxInt64 ~/ 1000),
+              );
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            'a replacement whose floor passes the ceiling without Bulk',
+            (b) {
+              b.at(testLockHeight);
+              final r = b.refund();
+              // One shor below the highest rate for the refund's size: the
+              // floor of the replacement is 10 shors a vB above the
+              // ceiling.
+              b.waiting(
+                r,
+                maxFeeRate * (largestForm(r).vsize() + feeMarginVBytes) - 1,
+              );
+              return (b.party(b.payer), r, Raising(feeRate: maxFeeRate));
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            "a child below the claim's child",
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              editEntry(
+                b,
+                c.txid(),
+                (e) => e.copyWith(
+                  descendantCount: 3,
+                  descendantSize: e.size + 2000,
+                  descendantFees: 1 + 2000 * 5000,
+                ),
+              );
+              return (b.party(b.payee), c, const Raising(feeRate: 20000));
+            },
+            SwapErrorKind.descendants,
+          ),
+          (
+            "a replacing child whose fee passes the node's 100 SOQ",
+            (b) {
+              valueAt(b, 50 * shorsPerSoq);
+              final c = b.claim();
+              final paid = 50 * shorsPerSoq - c.outputs[0].value;
+              b.waiting(c, paid);
+              // The claim held at 20,000 vB keeps the package within the
+              // bulk ceiling; the replacement floor puts the child just
+              // past 100 SOQ.
+              editEntry(
+                b,
+                c.txid(),
+                (e) => e.copyWith(
+                  size: 20000,
+                  descendantCount: 2,
+                  descendantSize: 20000 + 20000,
+                  descendantFees: paid + 100 * shorsPerSoq,
+                ),
+              );
+              return (
+                b.party(b.payee),
+                c,
+                const Raising(feeRate: 300000, bulk: true),
+              );
+            },
+            SwapErrorKind.txFeeTooHigh,
+          ),
+          (
+            "an input of the payee's worth more than tx.MaxMoney with the "
+                'claim',
+            (b) {
+              valueAt(b, minAmount);
+              final c = b.claim();
+              b.waiting(c, minAmount - c.outputs[0].value);
+              final big = Utxo(
+                txid: '5' * 64,
+                vout: 0,
+                value: maxMoney,
+                address: b.payee.address,
+              );
+              return (
+                b.party(b.payee),
+                c,
+                Raising(feeRate: 20000, inputs: [big]),
+              );
+            },
+            SwapErrorKind.txInvalidAmount,
+          ),
+          (
+            "an input of the payee's worth nothing",
+            (b) {
+              valueAt(b, minAmount);
+              final c = b.claim();
+              b.waiting(c, minAmount - c.outputs[0].value);
+              final none = Utxo(
+                txid: '6' * 64,
+                vout: 0,
+                value: 0,
+                address: b.payee.address,
+              );
+              return (
+                b.party(b.payee),
+                c,
+                Raising(feeRate: 20000, inputs: [none]),
+              );
+            },
+            SwapErrorKind.txInvalidAmount,
+          ),
+          (
+            'terms with lines out of order',
+            (b) {
+              final c = b.claim();
+              b.waiting(c, 1);
+              b.terms = b.terms.copyWith(line30: b.terms.line120 + 1);
+              return (b.party(b.payee), c, const Raising(feeRate: 5000));
+            },
+            SwapErrorKind.depth,
+          ),
+        ];
+    for (final (name, setup, want) in cases) {
+      final b = await Bench.create();
+      final (party, spend, r) = setup(b);
+      b.signer.signs = 0;
+      final e = await refused(
+        raiseSpend(b.node, party, b.terms, spend, r, b.keep),
+      );
+      expect(
+        e.isKind(want) && e.transaction == null,
+        isTrue,
+        reason:
+            '$name: got $e (transaction returned: ${e.transaction != null}), '
+            'want $want',
+      );
+      b.quiet(name);
+    }
+
+    // A claim raised to the bulk rate on a contract worth enough pays it.
+    final b = await Bench.create();
+    valueAt(b, 50 * shorsPerSoq);
+    final c = b.claim();
+    b.waiting(c, 50 * shorsPerSoq - c.outputs[0].value);
+    await raiseSpend(
+      b.node,
+      b.party(b.payee),
+      b.terms,
+      c,
+      const Raising(feeRate: bulkFeeRate, bulk: true),
+      b.keep,
+    );
+  });
+
+  // Within the inclusion a raise of a claim at no rate pays the node's
+  // estimate, then bulkFeeRate in the last bulkBlocks blocks before the
+  // claim would lie less than the depth below the lock height, and past
+  // it. A rate the caller gives is paid as given. A refund has no margin
+  // and is raised at the estimate.
+  test('TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks', () async {
+    const estimate = 20000;
+    // The first tip of the last blocks: bulkBlocks is 10.
+    const edge = testLockHeight - testDepth - 10;
+    for (final (name, tip, asked, want) in [
+      ('the block before the last blocks', edge - 1, 0, estimate),
+      ('the first of the last blocks', edge, 0, bulkFeeRate),
+      (
+        'the depth below the lock height',
+        testLockHeight - testDepth,
+        0,
+        bulkFeeRate,
+      ),
+      ('past the lock height', testLockHeight + 1, 0, bulkFeeRate),
+      ('a rate given in the last blocks', edge, 30000, 30000),
+    ]) {
+      final b = await Bench.create();
+      valueAt(b, 50 * shorsPerSoq);
+      final claim = b.claim();
+      final paid = 50 * shorsPerSoq - claim.outputs[0].value;
+      b.waiting(claim, paid);
+      b.node.estimate = estimateOf(estimate);
+      b.at(tip);
+      final child = await raiseSpend(
+        b.node,
+        b.party(b.payee),
+        b.terms,
+        claim,
+        Raising(feeRate: asked),
+        b.keep,
+      );
+      final fee = claim.outputs[0].value - child.outputs[0].value;
+      final wantFee = want * bothSizes(claim, child) - paid;
+      expect(
+        fee,
+        wantFee,
+        reason:
+            '$name (tip $tip): the child pays $fee, want $wantFee at $want '
+            'shors a vB',
+      );
+    }
+
+    final b = await Bench.create();
+    b.at(testLockHeight + 1);
+    final refund = b.refund();
+    final paid = testFundedValue - refund.outputs[0].value;
+    b.waiting(refund, paid);
+    b.node.estimate = estimateOf(estimate);
+    final replaced = await raiseSpend(
+      b.node,
+      b.party(b.payer),
+      b.terms,
+      refund,
+      const Raising(),
+      b.keep,
+    );
+    final fee = testFundedValue - replaced.outputs[0].value;
+    final want = largestForm(replaced).estimateFee(estimate);
+    expect(
+      fee,
+      want,
+      reason:
+          'a refund past the lock height raised at no rate pays $fee, want '
+          '$want at the estimate',
+    );
+  });
+}
