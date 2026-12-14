@@ -123,6 +123,61 @@ void main() {
     }
   });
 
+  // tx/sighash_scriptcode_test.go:135-168 (TestScriptCodeDigestCommitsToThe
+  // HashType): the hash type is the last field of the preimage, so the
+  // digest at 0x00, 0x04 and 0x40 is not the digest at SIGHASH_ALL. The
+  // four digests are those tx.ComputeSigHashWithScriptCode returns at SDK
+  // 6f003755e for input 0 of this transaction, over a script code of 117
+  // bytes of 0x63 as in the Go test.
+  test('TestScriptCodeDigestCommitsToTheHashType', () {
+    final tx = buildNodeVector(v);
+    final code = List<int>.filled(117, 0x63);
+    const want = {
+      0x01: 'ec9fd759c66111ef130cceb208851ca06f668e5f18ee13f6b6537244483e8153',
+      0x00: '4118bb20cabb13aaae17b17ef1dbdf47f7986e111646d6144d93d176006cd398',
+      0x04: 'c74ad74edad8b6f4b33bc31df2e8b56e5cbf9a7fb156ed1b232e18c9e00470b8',
+      0x40: '52cad6ec7b5a323fbcd4f109288d6d154afc16fb40a0ed290811b4039e36e379',
+    };
+    for (final MapEntry(key: hashType, value: digest) in want.entries) {
+      expect(
+        bytesToHex(sigHashWithScriptCode(tx, 0, code, hashType)),
+        digest,
+        reason: 'hash type 0x${hashType.toRadixString(16)}',
+      );
+    }
+  });
+
+  // An input with no witness beside one with a witness (tx/builder.go:
+  // 455-465, 490-498 at SDK 6f003755e): the marker and flag are written,
+  // and the input with none writes a count of zero items. The expected
+  // bytes are tx.Transaction.Serialize's at that commit for this
+  // transaction with a witness of the items aa and bbcc on one input. The
+  // transaction id is the node's either way.
+  test('TestSerializeWritesEveryWitnessWhenOneInputHasOne', () {
+    const prefix =
+        '02000000000102201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a0908'
+        '070605040302010000000000ffffffff00112233445566778899aabbccddeeff'
+        '00102030405060708090a0b0c0d0e0f00300000000ffffffff0200286bee0000'
+        '0000225120333333333333333333333333333333333333333333333333333333'
+        '33333333330285118500000000225120ec671f444afa19d8ee919c21c76fd2fb'
+        'da2d17dc173fe75e94c2fdbea5ef366b';
+    const want = [
+      // The witness on input 0, none on input 1.
+      '${prefix}0201aa02bbcc0000000000',
+      // None on input 0, the witness on input 1.
+      '${prefix}000201aa02bbcc00000000',
+    ];
+    for (final (i, hex) in want.indexed) {
+      final tx = buildNodeVector(v);
+      tx.inputs[i].witness = [
+        Uint8List.fromList([0xaa]),
+        Uint8List.fromList([0xbb, 0xcc]),
+      ];
+      expect(tx.serializeHex(), hex, reason: 'the witness on input $i');
+      expect(tx.txid(), v.txid, reason: 'the witness on input $i: txid');
+    }
+  });
+
   test('TestNodeVectorKeyIsTheSeedKey', () {
     expect(v.seed, sha256Of(utf8.encode('soqucoin')), reason: v.seedLabel);
     final (pk, sk) = host.keypairFromSeed(v.seed);
