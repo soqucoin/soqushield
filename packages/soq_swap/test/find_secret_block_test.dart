@@ -6,12 +6,15 @@
 // that leaves a string or a number as it was and empties a list, an array
 // read into the elements of the one before it, and a value of another type
 // refused. A refusal of the text never prints the text.
+import 'dart:convert';
+
 import 'package:soq_swap/soq_swap.dart';
 import 'package:test/test.dart';
 
 import 'support/bench.dart';
 import 'support/fake_node.dart';
 import 'support/funding.dart';
+import 'support/matchers.dart';
 
 /// A spend of the bench's outpoint, 'spender-a', whose witness shows the
 /// secret. `{F}` is the outpoint's id and `{S}` the secret in hex.
@@ -230,6 +233,74 @@ void main() {
         isNot(contains(shown)),
         reason: '$name: the refusal prints what it read',
       );
+    }
+  });
+
+  // Not in the Go tests: a refusal of a block's text or of a witness item
+  // has the decoder's refusal as its cause, with the decoder's message and
+  // offset and without the text it read. The text is cut short, gives an
+  // object for the transactions, or holds a witness item with a character
+  // that is not a hex digit or with a digit more.
+  test('TestFindSecretRefusalKeepsTheDecodersMessage', () async {
+    final b = await Bench.create();
+    b.at(8);
+    final secret = bytesToHex(b.preimage);
+    // A space after the brace: the fake node serves this text as it is.
+    const cut = '{ "tx":[{"txid":"marker-of-the-block"';
+    FormatException decoder() {
+      try {
+        jsonDecode(cut);
+      } on FormatException catch (e) {
+        return e;
+      }
+      fail('the text cut short was read');
+    }
+
+    final json = decoder();
+    String item(String digits) => oneInput(
+      '{"txid":"${b.funded.txid}","vout":1,"txinwitness":["$digits"]}',
+    );
+    for (final (name, text, spender, message, offset) in [
+      ('a block cut short', cut, '', json.message, json.offset),
+      (
+        'an object for the transactions',
+        '{"tx":{}}',
+        '',
+        'json: cannot read a object as tx',
+        null,
+      ),
+      (
+        'a witness item that is not hex',
+        item('${secret}zz'),
+        'spender-a',
+        'not a hex digit',
+        secret.length,
+      ),
+      (
+        'a witness item with a digit more',
+        item('${secret}0'),
+        'spender-a',
+        'a hex string has an even number of digits',
+        null,
+      ),
+    ]) {
+      b.node.blocks = {7: text, 8: blockJson()};
+      final e = await refusal(
+        findSecret(b.node, b.p, b.funded.txid, b.funded.vout, 7),
+      );
+      expect(
+        e.isKind(SwapErrorKind.nodeReply) && e.spender == spender,
+        isTrue,
+        reason: '$name: got "${e.spender}" and $e',
+      );
+      expect(
+        e.cause,
+        isA<FormatException>()
+            .having((c) => c.message, 'message', message)
+            .having((c) => c.offset, 'offset', offset),
+        reason: name,
+      );
+      printsNoRunOf(name, e, {'the secret': secret, 'the block': text});
     }
   });
 }

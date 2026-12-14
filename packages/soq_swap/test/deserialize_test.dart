@@ -270,9 +270,9 @@ void main() {
   // other item. It is also given cut short, with a digit more, and with a
   // character put before the preimage, and the preimage's digits are given
   // with a digit more. Each refusal is txMalformed with the decoder's
-  // FormatException as the cause, which keeps no source; its offset names
-  // the pair that holds the character, and no text in the chain holds a
-  // run of eight digits of what was given.
+  // FormatException as the cause, which keeps the decoder's message and no
+  // source; its offset names the pair that holds the character, and no
+  // text in the chain holds a run of eight digits of what was given.
   test('TestDeserializeHexRefusalPrintsNoDigitOfTheClaim', () async {
     final claim = (await loadMinedSpends())[0];
     final hex = claim.raw;
@@ -312,11 +312,9 @@ void main() {
         expect(e.kind, SwapErrorKind.txMalformed, reason: name);
         expect(
           e.cause,
-          isA<FormatException>().having(
-            (c) => c.offset,
-            'offset',
-            place - place % 2,
-          ),
+          isA<FormatException>()
+              .having((c) => c.message, 'message', 'not a hex digit')
+              .having((c) => c.offset, 'offset', place - place % 2),
           reason: name,
         );
         printsNoRunOf(name, e, {...read, 'the claim': given});
@@ -333,7 +331,13 @@ void main() {
       expect(e.kind, SwapErrorKind.txMalformed, reason: name);
       expect(
         e.cause,
-        isA<FormatException>().having((c) => c.offset, 'offset', isNull),
+        isA<FormatException>()
+            .having(
+              (c) => c.message,
+              'message',
+              'a hex string has an even number of digits',
+            )
+            .having((c) => c.offset, 'offset', isNull),
         reason: name,
       );
       printsNoRunOf(name, e, {...read, 'the digits given': given});
