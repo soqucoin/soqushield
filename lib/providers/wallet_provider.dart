@@ -1071,6 +1071,8 @@ class WalletNotifier extends Notifier<WalletState> {
     final generation = _refreshGeneration;
     // True once a network switch has happened since this refresh started.
     bool stale() => generation != _refreshGeneration;
+    // True once this refresh has written the indexer's two figures.
+    var indexerAnswered = false;
     try {
       debugPrint('REFRESH: address="${state.address.isEmpty ? "(empty)" : state.address.substring(0, 20)}..."');
       // Primary: ElectrumX-backed balance via Cloudflare Worker
@@ -1095,6 +1097,7 @@ class WalletNotifier extends Notifier<WalletState> {
             balance: balResult.confirmedSoq,
             pendingBalance: balResult.unconfirmedSoq,
           );
+          indexerAnswered = true;
 
           // Get block height from ElectrumX
           final tip = await _balanceService.getChainTip();
@@ -1142,18 +1145,23 @@ class WalletNotifier extends Notifier<WalletState> {
 
         await _utxoService.refresh(cancelled: stale);
         if (stale()) return;
-        // The tracker's own pair. Its balance has the coins this wallet's
-        // sends spent off already and counts no unconfirmed coin, so the
-        // figure beside it is the coins not yet confirmed, a send's change
-        // among them. The indexer's pending figure left there would take
-        // the send off a second time.
-        final unconfirmed = _utxoService.utxos
-            .where((u) => u.isSoq && !u.locked && u.confirmations < 1)
-            .toList();
-        state = state.copyWith(
-          balance: _utxoService.soqBalance,
-          pendingBalance: Utxo.totalValue(unconfirmed),
-        );
+        // When the indexer's balance answered and a later step failed, its
+        // pair stays: it counts a payment on its way in, which the tracker
+        // learns only from the indexer's coin list.
+        if (!indexerAnswered) {
+          // The tracker's own pair. Its balance has the coins this wallet's
+          // sends spent off already and counts no unconfirmed coin, so the
+          // figure beside it is the coins not yet confirmed, a send's change
+          // among them. The indexer's pending figure left there would take
+          // the send off a second time.
+          final unconfirmed = _utxoService.utxos
+              .where((u) => u.isSoq && !u.locked && u.confirmations < 1)
+              .toList();
+          state = state.copyWith(
+            balance: _utxoService.soqBalance,
+            pendingBalance: Utxo.totalValue(unconfirmed),
+          );
+        }
       } catch (e) {
         debugPrint('Node fallback also failed: $e');
       }
