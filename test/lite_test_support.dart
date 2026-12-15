@@ -248,8 +248,8 @@ class MockWalletNotifier extends Notifier<WalletState> implements WalletNotifier
   Future<double> refreshFeeRate() async =>
       TxBuilder.minRelayFeeSatPerKb / 100000000;
   @override
-  FeeQuote? quoteFee(double amount) => FeeQuote(
-        amountSat: (amount * 100000000).round(),
+  FeeQuote? quoteFee({required int amountSat}) => FeeQuote(
+        amountSat: amountSat,
         feePerKb: TxBuilder.minRelayFeeSatPerKb / 100000000,
         inputCount: 2,
         feeSat: 500000,

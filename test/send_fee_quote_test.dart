@@ -91,7 +91,7 @@ Future<String> _send(TxBuilder b, double amountSoq,
         {double? feePerKb, int? maxFeeSat}) =>
     b.sendTransaction(
       toAddress: _address,
-      amountSoq: amountSoq,
+      amountSat: (amountSoq * _koinu).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
@@ -320,8 +320,8 @@ class _ApprovingWallet extends MockWalletNotifier {
   Future<double> refreshFeeRate() async => 0.002;
 
   @override
-  FeeQuote? quoteFee(double amount) => FeeQuote(
-        amountSat: (amount * _koinu).round(),
+  FeeQuote? quoteFee({required int amountSat}) => FeeQuote(
+        amountSat: amountSat,
         feePerKb: 0.002,
         inputCount: 3,
         feeSat: feeSat,
@@ -330,7 +330,7 @@ class _ApprovingWallet extends MockWalletNotifier {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {

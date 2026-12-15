@@ -167,7 +167,7 @@ void main() {
       try {
         await (await _wallet(reported)).sendTransaction(
           toAddress: _address,
-          amountSoq: 10.0,
+          amountSat: 10 * _k,
           secretKey: sk,
           publicKey: pk,
           myAddress: _address,

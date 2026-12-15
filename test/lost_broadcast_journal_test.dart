@@ -136,7 +136,7 @@ class _Wallet {
     try {
       await builder.sendTransaction(
         toAddress: _address,
-        amountSoq: 50,
+        amountSat: 50 * _koinu,
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,

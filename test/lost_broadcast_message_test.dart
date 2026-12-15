@@ -174,8 +174,8 @@ class _ThrowingWallet extends MockWalletNotifier {
   Future<double> refreshFeeRate() async => 0.002;
 
   @override
-  FeeQuote? quoteFee(double amount) => FeeQuote(
-        amountSat: (amount * 100000000).round(),
+  FeeQuote? quoteFee({required int amountSat}) => FeeQuote(
+        amountSat: amountSat,
         feePerKb: 0.002,
         inputCount: 1,
         feeSat: 1234567,
@@ -184,7 +184,7 @@ class _ThrowingWallet extends MockWalletNotifier {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async =>
@@ -201,7 +201,7 @@ class _BuilderWallet extends _ThrowingWallet {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {
@@ -238,7 +238,7 @@ class _BuilderWallet extends _ThrowingWallet {
     ));
     return TxBuilder(rpc, utxos).sendTransaction(
       toAddress: toAddress,
-      amountSoq: amount,
+      amountSat: amountSat,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,

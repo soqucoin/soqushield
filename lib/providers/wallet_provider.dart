@@ -1261,25 +1261,23 @@ class WalletNotifier extends Notifier<WalletState> {
     return _feePerKb!;
   }
 
-  /// The fee a send of [amount] SOQ pays right now, from the coins this
+  /// The fee a send of [amountSat] koinu pays right now, from the coins this
   /// wallet holds at the rate [refreshFeeRate] fetched: the figure the send
   /// screen shows, and the bound [sendTransaction] holds the send to. Null
   /// before a rate is fetched, or when the coins do not cover the send.
-  FeeQuote? quoteFee(double amount) {
+  FeeQuote? quoteFee({required int amountSat}) {
     final rate = _feePerKb;
     if (rate == null) return null;
-    return _txBuilder.quoteSoqFee(
-      amountSat: (amount * 100000000).round(),
-      feePerKb: rate,
-    );
+    return _txBuilder.quoteSoqFee(amountSat: amountSat, feePerKb: rate);
   }
 
   /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
   ///
-  /// Sends [amount] SOQ to [toAddress], paying no more than [maxFeeSat] at
-  /// [feePerKb]: the figure and the rate the screen showed, taken before
-  /// the credential and handed through unchanged. A caller that shows no
-  /// figure is held to [TxBuilder.defaultMaxFeeSat].
+  /// Sends [amountSat] koinu to [toAddress], paying no more than [maxFeeSat]
+  /// at [feePerKb]: the amount, the figure and the rate the screen showed,
+  /// taken before the credential and handed through unchanged. The amount
+  /// is a whole number of koinu from the screen to the payee output. A
+  /// caller that shows no figure is held to [TxBuilder.defaultMaxFeeSat].
   ///
   /// Returns the transaction ID on success.
   /// Throws [FeeAboveQuoteException], before anything is signed, when the
@@ -1287,7 +1285,7 @@ class WalletNotifier extends Notifier<WalletState> {
   /// [RpcException] on other failures.
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) =>
@@ -1296,14 +1294,14 @@ class WalletNotifier extends Notifier<WalletState> {
       // and must not land in the cache after a switch has cleared it.
       _walletOp(() => _sendLocked(
             toAddress: toAddress,
-            amount: amount,
+            amountSat: amountSat,
             feePerKb: feePerKb,
             maxFeeSat: maxFeeSat,
           ));
 
   Future<String> _sendLocked({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     required double? feePerKb,
     required int? maxFeeSat,
   }) async {
@@ -1347,7 +1345,7 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('SEND[4/6] Building transaction...');
       final txid = await _txBuilder.sendTransaction(
         toAddress: toAddress,
-        amountSoq: amount,
+        amountSat: amountSat,
         secretKey: secretKey,
         publicKey: publicKey,
         myAddress: state.address,
@@ -1361,6 +1359,10 @@ class WalletNotifier extends Notifier<WalletState> {
         assetType: AssetType.soq,
         confidential: false,
       );
+
+      // The history row and the balance are display figures, in SOQ: this
+      // send's is its koinu, divided once.
+      final amount = amountSat / 100000000;
 
       // A send settled from an earlier broadcast may already be in the
       // history (the refresh found it at the indexer and listed it), and so

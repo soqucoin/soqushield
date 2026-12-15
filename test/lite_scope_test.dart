@@ -620,7 +620,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.textContaining('most you can send is 4.99506 SOQ'),
           findsOneWidget);
-      expect(exceedsBalance(4.99506, 0.005, 5.00006), isFalse,
+      expect(exceedsBalance(499506000, 0.005, 5.00006), isFalse,
           reason: 'following the message does not produce another refusal');
       await _tearDownTree(tester);
     });

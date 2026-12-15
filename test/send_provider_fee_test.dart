@@ -173,7 +173,7 @@ void main() {
 
     // The screen: one rate request when it opens, then the quote at the tap.
     expect(await wallet.refreshFeeRate(), _floor);
-    final quote = wallet.quoteFee(1.0)!;
+    final quote = wallet.quoteFee(amountSat: _koinu)!;
     expect(quote.feeSat, 382800, reason: 'one input, two outputs, the floor');
 
     // The gateway answers every later request a hundred times higher.
@@ -182,7 +182,7 @@ void main() {
 
     await wallet.sendTransaction(
       toAddress: address,
-      amount: 1.0,
+      amountSat: _koinu,
       feePerKb: quote.feePerKb,
       maxFeeSat: quote.feeSat,
     );
@@ -199,10 +199,10 @@ void main() {
     expect(container.read(walletProvider).balance, 10.0);
 
     await wallet.refreshFeeRate();
-    final quote = wallet.quoteFee(1.0)!;
+    final quote = wallet.quoteFee(amountSat: _koinu)!;
     await wallet.sendTransaction(
       toAddress: address,
-      amount: 1.0,
+      amountSat: _koinu,
       feePerKb: quote.feePerKb,
       maxFeeSat: quote.feeSat,
     );
@@ -218,7 +218,7 @@ void main() {
       () async {
     final wallet = container.read(walletProvider.notifier);
     expect(await wallet.refreshFeeRate(), _floor);
-    final quote = wallet.quoteFee(1.0)!;
+    final quote = wallet.quoteFee(amountSat: _koinu)!;
     expect(quote.feeSat, 382800);
 
     // At the send the quoted coin is gone and the gateway reports another,
@@ -231,7 +231,7 @@ void main() {
     await expectLater(
       wallet.sendTransaction(
         toAddress: address,
-        amount: 1.0,
+        amountSat: _koinu,
         feePerKb: quote.feePerKb,
         maxFeeSat: quote.feeSat,
       ),
@@ -251,7 +251,7 @@ void main() {
 
     final txid = await wallet.sendTransaction(
       toAddress: address,
-      amount: 40000000.00003988,
+      amountSat: 4000000000003988,
       feePerKb: _floor,
       maxFeeSat: 382800,
     );

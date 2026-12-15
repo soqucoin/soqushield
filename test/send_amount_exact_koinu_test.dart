@@ -46,12 +46,7 @@ const _tooManyDecimals =
 
 /// The koinu a send of the amount field's [text] carries, or null when the
 /// send screen refuses the text.
-int? _koinuOf(String text) {
-  if (amountRefusal(text) != null) return null;
-  final amount = parseAmount(text) ?? 0;
-  if (amount <= 0 || amount > 20000000000.0) return null;
-  return toKoinu(amount);
-}
+int? _koinuOf(String text) => readAmount(text).koinu;
 
 /// [text], digits around one separator at most and no more than eight of
 /// them after it, in koinu: the digits, with the decimals filled to eight,
@@ -104,19 +99,19 @@ class _RecordingWallet extends MockWalletNotifier {
   final sent = <int>[];
 
   @override
-  FeeQuote? quoteFee(double amount) {
-    quoted.add(toKoinu(amount));
-    return super.quoteFee(amount);
+  FeeQuote? quoteFee({required int amountSat}) {
+    quoted.add(amountSat);
+    return super.quoteFee(amountSat: amountSat);
   }
 
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {
-    sent.add(toKoinu(amount));
+    sent.add(amountSat);
     return 'ab' * 32;
   }
 }
@@ -223,11 +218,12 @@ class _Builder {
     ));
   }
 
-  /// Hands the builder [amount] to send, held to [quote] when one is given.
-  Future<String> send(double amount, {FeeQuote? quote}) =>
+  /// Hands the builder [amountSat] to send, held to [quote] when one is
+  /// given.
+  Future<String> send(int amountSat, {FeeQuote? quote}) =>
       builder.sendTransaction(
         toAddress: _own,
-        amountSoq: amount,
+        amountSat: amountSat,
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _own,
@@ -440,7 +436,7 @@ void main() {
         await w.fund();
         final quote =
             w.builder.quoteSoqFee(amountSat: _koinuOf(text)!, feePerKb: 0.001)!;
-        await w.send(parseAmount(text)!, quote: quote);
+        await w.send(_koinuOf(text)!, quote: quote);
         expect(w.paid, _exactKoinu(text).toInt());
         expect(quote.amountSat, w.paid);
       });
