@@ -708,11 +708,13 @@ void main() {
   });
 
   // The stand-in prices with the fee source it was given, through the
-  // rate of a step: a claim under a source of 3,000 shors a virtual byte
-  // pays it, and the source is asked once, for two blocks.
+  // rate of a step: a claim, a refund and a funding under a source of
+  // 3,000 shors a virtual byte each pay it, and the source is asked once,
+  // for two blocks.
   test('TestTheStandInPricesWithItsFeeSource', () async {
+    const estimate = FeeEstimate(rate: 3000, nodeRate: 3000, blocks: 2);
     final b = await Bench.create();
-    b.node.estimate = const FeeEstimate(rate: 3000, nodeRate: 3000, blocks: 2);
+    b.node.estimate = estimate;
     final id = await legOf(
       b,
       b.payee,
@@ -725,5 +727,30 @@ void main() {
       3000 * pricedVSize(claim),
     );
     expect(b.node.targets, [estimateTarget]);
+
+    final r = await Bench.create();
+    r.at(testLockHeight);
+    r.node.estimate = estimate;
+    final refunded = await legOf(r, r.payer, fees: r.node).refund(lockOf(r));
+    final refund = deserializeTransactionHex(r.node.sent.single);
+    expect(refund.txid(), refunded);
+    expect(
+      testFundedValue - refund.outputs.single.value,
+      3000 * pricedVSize(refund),
+    );
+    expect(r.node.targets, [estimateTarget]);
+
+    final f = await Bench.create();
+    f.node.estimate = estimate;
+    await legOf(f, f.payer, fees: f.node).fundFirst(
+      contractOf(f.p.copyWith(lockHeight: testTip + 600)),
+      testFundedValue,
+    );
+    final funding = deserializeTransactionHex(f.node.sent.single);
+    expect(
+      2 * testFundedValue - funding.outputs[0].value - funding.outputs[1].value,
+      3000 * (funding.vsize() + feeMarginVBytes),
+    );
+    expect(f.node.targets, [estimateTarget]);
   });
 }
