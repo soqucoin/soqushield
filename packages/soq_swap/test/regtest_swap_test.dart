@@ -30,6 +30,7 @@ import 'package:test/test.dart';
 import 'support/matchers.dart';
 import 'support/mldsa.dart';
 import 'support/regtest.dart';
+import 'support/regtest_keys.dart';
 import 'support/world.dart';
 
 const SoqNetwork network = SoqNetwork.regtest;
@@ -42,19 +43,6 @@ const int depth = 30;
 
 /// The rate every step names, in shors a virtual byte.
 const int rate = recommendedFeeRate;
-
-/// A key of the run: a fresh seed, passed over when its key starts with the
-/// node's invalid-key marker.
-Party freshKey(HostMlDsa44 host, Random random) {
-  while (true) {
-    final seed = Uint8List.fromList([
-      for (var i = 0; i < 32; i++) random.nextInt(256),
-    ]);
-    final (pk, sk) = host.keypairFromSeed(seed);
-    if (pk[0] == 0xff) continue;
-    return Party(encodeBech32m(network.hrp, 1, sha256Of(pk)), pk, sk);
-  }
-}
 
 /// ownInputs (cmd/soq-htlc/main.go:619-652): each outpoint read from the
 /// node, its mempool counted, as an input of [address]. It must be
