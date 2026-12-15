@@ -413,7 +413,9 @@ Future<Funded> _audit(
 /// bounded in time, so every check of the audit runs a second time after
 /// the record and just before the broadcast; when it refuses, the refusal
 /// is [SwapErrorKind.lockTooNear] with the audit's refusal inside it and
-/// the signed claim beside it. Nothing was sent. A claim that shows the
+/// the signed claim beside it. Nothing was sent, so an adapter's
+/// [SwapErrorKind.unknownOutcome] from a read of that audit is kept as
+/// text alone and the refusal is never of that kind. A claim that shows the
 /// secret for the first time is not sent later, by this call or by the
 /// caller; a payee whose secret is already public calls
 /// [claimPublicSecret]. A refusal of the record or of the broadcast
@@ -496,8 +498,15 @@ Future<SoqTransaction> claimContract(
       );
     }
   } on Object catch (e) {
+    // Not in Go, whose client gives rpc.ErrUnknownOutcome from a broadcast
+    // alone: an adapter may throw unknownOutcome from a read. Nothing was
+    // sent and the audit did not run at the new tip, so that is no outcome
+    // to send again. It is kept as text alone so that no isKind finds it
+    // beside the signed claim, as after the funding's second read.
+    final unknown =
+        e is SwapException && e.isKind(SwapErrorKind.unknownOutcome);
     throwBeside(
-      e,
+      unknown ? StateError('$e') : e,
       t,
       kind: SwapErrorKind.lockTooNear,
       message: e is SwapException && e.isKind(SwapErrorKind.lockTooNear)

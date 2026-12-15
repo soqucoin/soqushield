@@ -1516,6 +1516,80 @@ void main() {
     );
   });
 
+  // Not in the Go tests, whose client gives rpc.ErrUnknownOutcome from a
+  // broadcast alone: an adapter may throw unknownOutcome from a read. A
+  // second audit that fails so is no outcome to send again: nothing was
+  // sent, and the audit did not run at the new tip. The refusal is
+  // lockTooNear beside the signed claim, and unknownOutcome is nowhere in
+  // it, at the read of the chain and at the read of the output alike. Any
+  // other kind an adapter throws is still found in the refusal.
+  test('TestClaimSecondAuditFailingAfterTheRecordIsNoOutcomeToSend', () async {
+    const inclusion = 6;
+    const unknown = SwapException(SwapErrorKind.unknownOutcome, 'no reply');
+    const down = SwapException(SwapErrorKind.transient, 'connection refused');
+    final cases = <(String, void Function(Bench), SwapErrorKind?)>[
+      (
+        "the adapter's unknownOutcome at the read of the chain",
+        (b) => b.node.infoErr = unknown,
+        null,
+      ),
+      (
+        "the adapter's unknownOutcome at the read of the output",
+        (b) => b.node.outErr = unknown,
+        null,
+      ),
+      (
+        "the adapter's transient at the read of the chain",
+        (b) => b.node.infoErr = down,
+        SwapErrorKind.transient,
+      ),
+    ];
+    for (final (name, meanwhile, kept) in cases) {
+      final b = await Bench.create();
+      void failing(String txid, String rawHex) {
+        meanwhile(b);
+        b.keep(txid, rawHex);
+      }
+
+      final e = await refusal(
+        claimContract(
+          b.node,
+          b.party(b.payee),
+          b.terms,
+          b.funded.txid,
+          b.funded.vout,
+          b.preimage,
+          SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
+          inclusion,
+          failing,
+          fees: b.node,
+        ),
+      );
+      expect(
+        e.isKind(SwapErrorKind.lockTooNear) &&
+            !e.isKind(SwapErrorKind.unknownOutcome) &&
+            (kept == null || e.isKind(kept)) &&
+            e.transaction != null &&
+            b.signer.signs == 1 &&
+            b.record.length == 1 &&
+            b.node.sent.isEmpty,
+        isTrue,
+        reason:
+            '$name: got $e, transaction returned ${e.transaction != null}, '
+            '${b.signer.signs} signatures, ${b.record.length} records, '
+            '${b.node.sent.length} broadcasts; want lockTooNear and no '
+            'unknownOutcome beside the claim signed and recorded once, '
+            'nothing sent',
+      );
+      expect(
+        e.toString(),
+        contains('nothing was sent'),
+        reason: '$name: the refusal says that nothing was sent',
+      );
+      holdsNoItem(name, e, [b.preimage]);
+    }
+  });
+
   // Not in the Go tests: an outpoint's value and script are fixed by its
   // transaction id, so a node gives one of each at every read.
   // claimContract builds the claim on the output of the first audit, and
