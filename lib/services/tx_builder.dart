@@ -83,10 +83,14 @@ class TxBuilder {
   /// minrelaytxfee, in koinu per kB: 0.001 SOQ/kB.
   static const int minRelayFeeSatPerKb = 100000;
 
-  /// Change at or under this, in koinu, is not paid out: it stays in the
+  /// The node's soft dust limit, in koinu: 0.01 SOQ. A node takes a
+  /// transaction from a peer only when its fee covers this much more for
+  /// each output under the limit, which the fee here is not priced for, and
+  /// it refuses an address output under 279,500 koinu as non-standard.
+  /// Change under the limit is therefore not paid out: it stays in the
   /// transaction as fee. The quote counts it, as the builder's check of the
   /// fee paid does.
-  static const int dustSat = 100000;
+  static const int softDustSat = 1000000;
 
   /// The fee, in koinu, a transaction of [inputCount] inputs and
   /// [outputCount] outputs pays at [feeRateSatPerKb], floored at
@@ -140,7 +144,7 @@ class TxBuilder {
     // Change under the dust threshold is dropped into the fee below, so the
     // quote counts it, as the builder's check of the fee paid does.
     final changeSat = Utxo.totalValueSat(selected) - amountSat - feeSat;
-    final droppedSat = changeSat > 0 && changeSat <= dustSat ? changeSat : 0;
+    final droppedSat = changeSat > 0 && changeSat < softDustSat ? changeSat : 0;
     return FeeQuote(
       amountSat: amountSat,
       feePerKb: feePerKb,
@@ -344,7 +348,7 @@ class TxBuilder {
           ));
         }
         // SOQ fee change (subject to dust).
-        if (soqChange > dustSat) {
+        if (soqChange >= softDustSat) {
           outputs.add(_RawOutput(
             valueSat: soqChange,
             scriptPubKey: changeSpk,
@@ -367,7 +371,7 @@ class TxBuilder {
           visibility: outputVisibility,
           assetType: kAssetTypeSoq,
         ));
-        if (changeSat > dustSat) {
+        if (changeSat >= softDustSat) {
           outputs.add(_RawOutput(
             valueSat: changeSat,
             scriptPubKey: changeSpk,
