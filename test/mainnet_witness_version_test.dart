@@ -13,7 +13,6 @@ import 'dart:typed_data';
 import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:soqushield/models/utxo.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/services/rpc_service.dart';
@@ -27,12 +26,17 @@ import 'witness_version_pin_test.dart' show craftAddress;
 /// Sends 1 SOQ from a wallet of one 10 SOQ coin to [to] on [network] and
 /// returns the scriptPubKey, in hex, of the first output of the transaction
 /// the gateway was asked to broadcast, or null when nothing was broadcast.
+/// The gateway serves the coin's parent, so a send the builder accepts is
+/// signed and broadcast.
 Future<String?> _firstOutputOfSend(SoqNetwork network, String to) async {
   String? raw;
+  final parents = TestParents();
   final rpc = RpcService(
-    client: MockClient((req) async {
-      final body = json.decode(req.body) as Map<String, dynamic>;
+    client: rpcMock((body) async {
       switch (body['method']) {
+        case 'getrawtransaction':
+          return http.Response(
+              json.encode(parents.answer(body['params'] as List)), 200);
         case 'estimatesmartfee':
           return http.Response(
               json.encode({
@@ -53,12 +57,13 @@ Future<String?> _firstOutputOfSend(SoqNetwork network, String to) async {
   );
   final own = craftAddress(network.hrp, 1);
   final utxos = UtxoService(rpc, network: network);
+  final spk = '5120${'bb' * 32}';
   await utxos.addUtxo(Utxo(
-    txid: '1'.padLeft(64, '0'),
+    txid: parents.pay(1000000000, spk),
     vout: 0,
     value: 10.0,
     valueSat: 1000000000,
-    scriptPubKey: '5120${'bb' * 32}',
+    scriptPubKey: spk,
     address: own,
     confirmations: 6,
   ));
@@ -97,6 +102,14 @@ void main() {
               craftAddress('ssq', v), SoqNetwork.stagenet),
           isNull);
     }
+  });
+
+  test('a mainnet SOQ send to a version 1 address is broadcast', () async {
+    // The same gateway carries an accepted send to the broadcast, so the
+    // null below for versions 5 and 7 is the builder's refusal.
+    final script =
+        await _firstOutputOfSend(SoqNetwork.mainnet, craftAddress('sq', 1));
+    expect(script, startsWith('5120'));
   });
 
   for (final v in [5, 7]) {
