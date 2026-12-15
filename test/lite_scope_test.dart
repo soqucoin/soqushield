@@ -988,8 +988,8 @@ void main() {
   group('version', () {
     test('is the lite release', () {
       expect(kAppVersion, 'v2.8.0');
-      expect(RegExp(r'^version:\s*2\.8\.0\+38\s*$', multiLine: true).hasMatch(_read('pubspec.yaml')),
-          isTrue, reason: 'pubspec version must be 2.8.0+38, the build that carries the 2.7.0 set, the POOLS card on the Network tab, the Forged Q-Spur identity (the icon, the splash mark, the SOQ mark and the brand palette) and the fixes of the December wallet review, which build 37 predates; Info.plist carries ITSAppUsesNonExemptEncryption false, so the upload answers export compliance as it lands');
+      expect(RegExp(r'^version:\s*2\.8\.0\+39\s*$', multiLine: true).hasMatch(_read('pubspec.yaml')),
+          isTrue, reason: 'pubspec version must be 2.8.0+39, the build that carries the 2.7.0 set, the POOLS card on the Network tab, the Forged Q-Spur identity (the icon, the splash mark, the SOQ mark and the brand palette), the fixes of the December wallet review, and the native key clear and the lock past the grace with a prompt pending, which build 38 predates; Info.plist carries ITSAppUsesNonExemptEncryption false, so the upload answers export compliance as it lands');
     });
   });
 }
