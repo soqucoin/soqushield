@@ -240,4 +240,28 @@ void main() {
     expect(gateway.broadcast, isNull,
         reason: 'the screen showed ${quote.feeSat} koinu');
   });
+
+  test('a send carries the amount it was handed, to the koinu, at any size',
+      () async {
+    final wallet = container.read(walletProvider.notifier);
+    // One coin of 50,000,000 SOQ. From 33,554,432 SOQ (2^25) a binary
+    // fraction no longer holds every koinu.
+    gateway.coinSat = 50000000 * _koinu;
+    gateway.coinTxid = gateway.parents.pay(gateway.coinSat, gateway.parentSpk);
+
+    final txid = await wallet.sendTransaction(
+      toAddress: address,
+      amount: 40000000.00003988,
+      feePerKb: _floor,
+      maxFeeSat: 382800,
+    );
+
+    expect(TxParser.parse(gateway.broadcast!).outputs.first.valueSat,
+        4000000000003988,
+        reason: 'the value of the payee output, in koinu');
+    final row = container.read(walletProvider).recentTransactions.first;
+    expect(row.txid, txid);
+    expect(row.amount, 40000000.00003988,
+        reason: 'the Activity row reads the amount sent');
+  });
 }
