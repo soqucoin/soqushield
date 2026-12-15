@@ -796,6 +796,13 @@ class WalletNotifier extends Notifier<WalletState> {
           error: 'Set a screen lock on this device to switch wallets');
       return false;
     }
+    // A lock that landed during the checks above has ended this switch.
+    // It found no guard to lower, so none is raised now and no credential
+    // is asked for under the lock screen.
+    if (_locksSeen != locksBefore) {
+      debugPrint('WALLETS: switch ended by a lock');
+      return false;
+    }
     // The device-credential screen pauses the activity on Android; that
     // pause is the app's own prompt, not the owner leaving, and must neither
     // lock the app nor clear the key of the wallet still open. The guard is
