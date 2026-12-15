@@ -45,6 +45,15 @@ const int kOpWitnessV7 = 0x57; // USDSOQ holding (0x50 + 7)
 /// active on stagenet and not on mainnet, so on mainnet nothing makes a v5 or
 /// v7 output require an authorization to spend and the set is v1 alone.
 ///
+/// A set is a constant and follows no deployment. If the USDSOQ deployment is
+/// ever scheduled on mainnet, the mainnet set stays v1 alone until the rule is
+/// active there: between the schedule and the activation a v5 or v7 output is
+/// still anyone's to spend. 5 and 7 join the mainnet set in a release made
+/// after the activation, and the sets pinned in
+/// test/witness_version_pin_test.dart change with it. Nodes refuse to relay
+/// an output at a version with no active rule, but that is their policy and
+/// not consensus, so the wallet does not count on it.
+///
 /// ⛔ Do NOT widen a set because a version "exists" or because an opcode for
 /// it is active. Add one only when its consensus rule, on THAT network, makes
 /// outputs of that version require a real authorization to spend. v2 (PAT
