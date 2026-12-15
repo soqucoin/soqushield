@@ -1369,20 +1369,12 @@ class WalletNotifier extends Notifier<WalletState> {
       // added or deducted twice. The one row is the send's own, at the time
       // and count it was listed with; a sync that could not read the raw
       // transaction lists it as a receipt of its change.
-      final at = state.recentTransactions.indexWhere((t) => t.txid == txid);
-      if (at >= 0) {
-        final listed = state.recentTransactions[at];
-        if (listed.type != TxType.sent || listed.amount != amount) {
-          final updatedHistory = [...state.recentTransactions]
-            ..[at] = WalletTransaction(
-              txid: txid,
-              type: TxType.sent,
-              amount: amount,
-              timestamp: listed.timestamp,
-              confirmations: listed.confirmations,
-            );
-          state = state.copyWith(recentTransactions: updatedHistory);
-          await TxHistoryService.save(updatedHistory);
+      final rows = state.recentTransactions;
+      final listed = _withOwnSendRow(rows, txid, amount);
+      if (listed != null) {
+        if (!identical(listed, rows)) {
+          state = state.copyWith(recentTransactions: listed);
+          await TxHistoryService.save(listed);
         }
         state = state.copyWith(isLoading: false);
         _startFastRefresh();
@@ -1428,7 +1420,8 @@ class WalletNotifier extends Notifier<WalletState> {
     } on EarlierSendSettledException catch (e) {
       // The send tried before this one, whose reply was lost, is on the
       // network, and it is not this send. It joins the history as the send
-      // it was; this one was not made, and the screen says so.
+      // it was, in the place of a row a history sync listed under its id;
+      // this one was not made, and the screen says so.
       debugPrint('SEND[ERROR] $e');
       final earlier = WalletTransaction(
         txid: e.earlier.txid,
@@ -1437,11 +1430,9 @@ class WalletNotifier extends Notifier<WalletState> {
         timestamp: e.earlier.createdAt,
         confirmations: 0,
       );
-      final updatedHistory = [
-        if (!state.recentTransactions.any((t) => t.txid == earlier.txid))
-          earlier,
-        ...state.recentTransactions,
-      ];
+      final updatedHistory = _withOwnSendRow(
+              state.recentTransactions, earlier.txid, earlier.amount) ??
+          [earlier, ...state.recentTransactions];
       state = state.copyWith(
         isLoading: false,
         error: 'Transaction failed: $e',
@@ -1461,6 +1452,31 @@ class WalletNotifier extends Notifier<WalletState> {
     // NOTE: the secret key is the session-scoped _cachedSk. It is NOT zeroed
     // here — the cache is cleared in wipeWallet() and clearKeyCache() when the
     // session ends. Zeroing on every TX would defeat the purpose of caching.
+  }
+
+  /// [rows] with the row of [txid] as the row of a send this wallet made:
+  /// type sent and [amount], at the time and confirmations it was listed
+  /// with. A history sync that finds the send in the address history first
+  /// lists the amount with the fee, or, when it cannot read the raw
+  /// transaction, a receipt of the change coin. No row is added, dropped or
+  /// moved. Null when no row has the id; [rows] itself when its row is
+  /// already the send's own, so that a caller writes nothing.
+  ///
+  /// The caller holds [txid] as a send of this wallet: the id its send
+  /// returned, or the id a broadcast's record holds.
+  static List<WalletTransaction>? _withOwnSendRow(
+      List<WalletTransaction> rows, String txid, double amount) {
+    final at = rows.indexWhere((t) => t.txid == txid);
+    if (at < 0) return null;
+    final listed = rows[at];
+    if (listed.type == TxType.sent && listed.amount == amount) return rows;
+    return [...rows]..[at] = WalletTransaction(
+        txid: txid,
+        type: TxType.sent,
+        amount: amount,
+        timestamp: listed.timestamp,
+        confirmations: listed.confirmations,
+      );
   }
 
   /// Switch network — propagates to ALL services.
@@ -1623,7 +1639,18 @@ class WalletNotifier extends Notifier<WalletState> {
       await _utxoService.markPendingFound(record.txid, scope);
       if (stale()) return;
     }
-    if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
+    // A history sync may have listed the id before this, and not as the
+    // send it is: that row becomes the send's own, and none is added.
+    final rows = state.recentTransactions;
+    final listed =
+        _withOwnSendRow(rows, record.txid, record.amountSat / 100000000);
+    if (listed != null) {
+      if (!identical(listed, rows)) {
+        state = state.copyWith(recentTransactions: listed);
+        await TxHistoryService.save(listed);
+      }
+      return;
+    }
     final updatedHistory = [
       WalletTransaction(
         txid: record.txid,
