@@ -48,6 +48,41 @@ class _SettingsPilotScreenState extends ConsumerState<SettingsPilotScreen> {
     _loadBiometricState();
   }
 
+  @override
+  void dispose() {
+    // A prompt still up as this screen goes may never answer: its guard
+    // comes down here, as the lock screen's does.
+    for (final guard in _promptGuards) {
+      guard.release();
+    }
+    _promptGuards.clear();
+    super.dispose();
+  }
+
+  /// The guards over this screen's pending prompts and share sheet. A return
+  /// past the grace locks the wallet with one still up and the lock disposes
+  /// this screen; a prompt that then never answers would hold its guard up
+  /// for the rest of the process, and every later departure within the
+  /// grace would read as the app's own UI. [dispose] releases them.
+  final _promptGuards = <SystemUiGuard>{};
+
+  /// Run [prompt], the app's own system UI, under a guard this screen holds.
+  Future<T> _underPrompt<T>(Future<T> Function() prompt) async {
+    final guard = ref.read(sessionProvider.notifier).raiseSystemUi();
+    _promptGuards.add(guard);
+    try {
+      return await prompt();
+    } finally {
+      guard.release();
+      _promptGuards.remove(guard);
+    }
+  }
+
+  /// Whether the wallet is still unlocked: a prompt that answers after the
+  /// lock acts on nothing.
+  bool get _unlocked =>
+      ref.read(authProvider).asData?.value == AuthStatus.authenticated;
+
   Future<void> _loadBiometricState() async {
     final service = ref.read(authServiceProvider);
     final available = await service.isBiometricAvailable();
@@ -188,12 +223,11 @@ class _SettingsPilotScreenState extends ConsumerState<SettingsPilotScreen> {
   Future<void> _toggleBiometric(bool enabled) async {
     final service = ref.read(authServiceProvider);
     if (enabled) {
-      final success = await ref
-          .read(sessionProvider.notifier)
-          .whileSystemUi(service.authenticateWithBiometrics);
-      if (!success) return;
+      final success = await _underPrompt(service.authenticateWithBiometrics);
+      if (!mounted || !_unlocked || !success) return;
     }
     await service.setBiometricEnabled(enabled);
+    if (!mounted) return;
     setState(() => _biometricEnabled = enabled);
     HapticFeedback.mediumImpact();
   }
@@ -218,12 +252,18 @@ class _SettingsPilotScreenState extends ConsumerState<SettingsPilotScreen> {
     // unavailable credential, or a prompt that fails, exports nothing. It is
     // asked outside the try below, whose fallback exports again.
     final service = ref.read(authServiceProvider);
-    final allowed = await ref
-        .read(sessionProvider.notifier)
-        .whileSystemUi(service.authenticateWithBiometrics)
+    final allowed = await _underPrompt(service.authenticateWithBiometrics)
         .catchError((Object _) => false);
+    // A credential that answers after the lock exports nothing: the lock
+    // disposes this screen, and one still up under a locked wallet stops
+    // here too.
+    if (!mounted) return;
+    if (!_unlocked) {
+      setState(() => _exporting = false);
+      return;
+    }
     if (!allowed) {
-      if (mounted) setState(() => _exporting = false);
+      setState(() => _exporting = false);
       _showSnack('Authentication required to export a backup');
       return;
     }
@@ -240,12 +280,11 @@ class _SettingsPilotScreenState extends ConsumerState<SettingsPilotScreen> {
       // The share sheet pauses the app on Android; it is the app's own UI
       // and must not lock the wallet when it closes. The temporary copy
       // that feeds the sheet is removed once the sheet has closed.
-      await ref.read(sessionProvider.notifier).whileSystemUi(() =>
-          handOffBackup(bytes,
-              folder: tempDir,
-              share: (file) => Share.shareXFiles([file],
-                  text: 'SoquShield Encrypted Wallet Backup',
-                  sharePositionOrigin: shareOrigin)));
+      await _underPrompt(() => handOffBackup(bytes,
+          folder: tempDir,
+          share: (file) => Share.shareXFiles([file],
+              text: 'SoquShield Encrypted Wallet Backup',
+              sharePositionOrigin: shareOrigin)));
       if (!mounted) return;
       _showSnack('Backup file shared');
       HapticFeedback.mediumImpact();
@@ -269,7 +308,7 @@ class _SettingsPilotScreenState extends ConsumerState<SettingsPilotScreen> {
         _showSnack('Export failed: $e');
       }
     } finally {
-      setState(() => _exporting = false);
+      if (mounted) setState(() => _exporting = false);
     }
   }
 

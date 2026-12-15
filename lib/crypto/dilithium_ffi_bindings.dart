@@ -14,6 +14,8 @@ import 'dart:ffi';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 /// ML-DSA-44 (FIPS 204) public key size in bytes.
 const int dilithiumPkBytes = 1312;
 
@@ -49,6 +51,12 @@ typedef _VerifyDart = int Function(Pointer<Uint8> sig, int siglen,
 /// byte-for-byte compatibility in key generation, signing, and verification.
 class DilithiumNative {
   static DilithiumNative? _instance;
+
+  /// The allocator of the native buffers that hold key material: the secret
+  /// key and the seed in [keypairFromSeed], the secret key in [sign]. A test
+  /// replaces it with one that reads each buffer as it is freed.
+  @visibleForTesting
+  static Allocator keyAllocator = calloc;
 
   final _KeypairFromSeedDart _keypairFromSeed;
   final _SignDart _sign;
@@ -131,8 +139,8 @@ class DilithiumNative {
     }
 
     final pkPtr = calloc<Uint8>(dilithiumPkBytes);
-    final skPtr = calloc<Uint8>(dilithiumSkBytes);
-    final seedPtr = calloc<Uint8>(32);
+    final skPtr = keyAllocator<Uint8>(dilithiumSkBytes);
+    final seedPtr = keyAllocator<Uint8>(32);
 
     try {
       // Copy seed to native memory
@@ -158,12 +166,16 @@ class DilithiumNative {
       return (pk, sk);
     } finally {
       calloc.free(pkPtr);
-      calloc.free(skPtr);
+      // Zeroize secret key in native memory, as sign() does
+      for (var i = 0; i < dilithiumSkBytes; i++) {
+        skPtr[i] = 0;
+      }
+      keyAllocator.free(skPtr);
       // Zeroize seed in native memory
       for (var i = 0; i < 32; i++) {
         seedPtr[i] = 0;
       }
-      calloc.free(seedPtr);
+      keyAllocator.free(seedPtr);
     }
   }
 
@@ -182,7 +194,7 @@ class DilithiumNative {
     final sigPtr = calloc<Uint8>(dilithiumSigBytes);
     final siglenPtr = calloc<Size>(1);
     final msgPtr = calloc<Uint8>(message.length);
-    final skPtr = calloc<Uint8>(dilithiumSkBytes);
+    final skPtr = keyAllocator<Uint8>(dilithiumSkBytes);
 
     try {
       // Copy message and secret key to native memory
@@ -219,7 +231,7 @@ class DilithiumNative {
       for (var i = 0; i < dilithiumSkBytes; i++) {
         skPtr[i] = 0;
       }
-      calloc.free(skPtr);
+      keyAllocator.free(skPtr);
     }
   }
 

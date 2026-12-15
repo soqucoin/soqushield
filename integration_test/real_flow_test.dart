@@ -68,6 +68,17 @@ void main() {
     expect(finder, findsWidgets, reason: 'timed out waiting for $finder');
   }
 
+  /// Pump until [finder] matches nothing, up to [limit].
+  Future<void> untilGone(WidgetTester t, Finder finder,
+      {Duration limit = const Duration(seconds: 30)}) async {
+    final end = DateTime.now().add(limit);
+    while (DateTime.now().isBefore(end)) {
+      await t.pump(const Duration(milliseconds: 100));
+      if (finder.evaluate().isEmpty) return;
+    }
+    expect(finder, findsNothing, reason: 'timed out waiting for $finder to go');
+  }
+
   // Four seconds on every mark: the host's capture (about a second on the
   // simulator) plus the log's latency must fit inside the pause, or the loop
   // falls behind and captures the next step.
@@ -382,6 +393,16 @@ void main() {
     // re-derives is the known answer again — this time from the stored seed
     // rather than from the words.
     await t.pumpWidget(const ProviderScope(child: SoquShieldApp()));
+
+    // A returning holder's boot opens on the lock screen: while the wallet
+    // is locked, every route lands there, the launch's own included.
+    // On iOS Home builds under it, so waiting for SEND alone would aim a tap
+    // through the lock. The drive crosses no biometric prompt, so it takes
+    // the debug build's bypass, which unlocks and goes home.
+    await until(t, find.text('Welcome back'), limit: const Duration(seconds: 60));
+    await mark(t, 'locked-on-reopen');
+    await tapText(t, 'debug bypass');
+    await untilGone(t, find.text('Welcome back'));
     await until(t, find.text('SEND'), limit: const Duration(seconds: 60));
     await until(t, find.text('MAINNET'));
     await tapText(t, 'RECEIVE');
