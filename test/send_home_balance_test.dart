@@ -69,6 +69,13 @@ class _Gateway {
   /// While true the node answers every request with a 502.
   bool nodeDown = false;
 
+  /// While true the bridge answers the unspent list alone with a 502.
+  bool coinListDown = false;
+
+  /// A payment on its way to [address], in koinu, that the balance counts
+  /// as unconfirmed.
+  int incoming = 0;
+
   /// The requests received, answered or not.
   int requests = 0;
 
@@ -175,9 +182,9 @@ class _Gateway {
           return _ok({
             'soq': {
               'confirmed': sat,
-              'unconfirmed': _unconfirmed,
+              'unconfirmed': _unconfirmed + incoming,
               'confirmed_soq': sat / _koinu,
-              'unconfirmed_soq': _unconfirmed / _koinu,
+              'unconfirmed_soq': (_unconfirmed + incoming) / _koinu,
             }
           });
         }
@@ -191,6 +198,7 @@ class _Gateway {
           return _ok({'height': 777});
         }
         if (p == '/api/v2/utxos/$address') {
+          if (coinListDown) return http.Response('bad gateway', 502);
           final spent = _spent;
           return _ok({
             'utxos': [
@@ -480,5 +488,35 @@ void main() {
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
     expect(_sat(s.pendingBalance), 0, reason: 'nothing is left to settle');
+  });
+
+  test('a refresh whose balance answered and whose coin list failed keeps '
+      'the balance service\'s figures, a payment on its way in among them',
+      () async {
+    await open([10 * _koinu]);
+    // 5 SOQ on its way in. The balance counts it. The tracker learns a coin
+    // from the coin list, which fails, so the node fallback runs without it.
+    gateway.incoming = 5 * _koinu;
+    gateway.coinListDown = true;
+
+    await wallet().refreshBalance();
+    final s = state();
+    expect(_sat(s.displayBalance), 15 * _koinu,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+    expect(_sat(s.pendingBalance), 5 * _koinu);
+  });
+
+  test('the same refresh after a send leaves the home figure where the send '
+      'put it', () async {
+    await open([10 * _koinu]);
+    final out = await send(1.0);
+    gateway.coinListDown = true;
+
+    await wallet().refreshBalance();
+    final s = state();
+    expect(_sat(s.displayBalance), 10 * _koinu - out,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
   });
 }
