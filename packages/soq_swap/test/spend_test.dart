@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:soq_swap/soq_swap.dart';
 import 'package:test/test.dart';
 
+import 'support/inputs.dart';
 import 'support/matchers.dart';
 import 'support/world.dart';
 
@@ -69,8 +70,12 @@ void main() {
       returnsNormally,
       reason: "verifySpend refuses the builder's claim",
     );
-    // The Go test also checks that the payment verifier (tx.VerifyAll)
-    // keeps refusing the contract's spend; that verifier comes with task 6.
+    // The payment verifier keeps refusing the contract's spend.
+    expect(
+      () => verifyAll(tr, w.verifier),
+      throwsKind(SwapErrorKind.txWitnessForm),
+      reason: 'verifyAll on a claim',
+    );
   });
 
   test('TestRefundHasTheRuledShape', () {
@@ -122,7 +127,7 @@ void main() {
       Utxo? funded,
       List<int>? preimage,
       String? payTo,
-      int feeRate = testFeeRate,
+      int feeRateShorsPerVB = testFeeRate,
       String? signerAddress,
       FeeLimits limits = defaultFeeLimits,
     }) => buildClaim(
@@ -130,7 +135,7 @@ void main() {
       funded: funded ?? w.funded,
       preimage: preimage ?? w.preimage,
       payToAddress: payTo ?? w.payee.address,
-      feeRate: feeRate,
+      feeRateShorsPerVB: feeRateShorsPerVB,
       signer: s,
       signerAddress: signerAddress ?? w.payee.address,
       verifier: w.verifier,
@@ -141,11 +146,12 @@ void main() {
       V6Params? p,
       String? payTo,
       String? signerAddress,
+      int feeRateShorsPerVB = testFeeRate,
     }) => buildRefund(
       params: p ?? w.p,
       funded: w.funded,
       payToAddress: payTo ?? w.payer.address,
-      feeRate: testFeeRate,
+      feeRateShorsPerVB: feeRateShorsPerVB,
       signer: s,
       signerAddress: signerAddress ?? w.payer.address,
       verifier: w.verifier,
@@ -223,17 +229,33 @@ void main() {
       ),
       (
         'claim, fee rate 0',
-        (s) => claim(s, feeRate: 0),
+        (s) => claim(s, feeRateShorsPerVB: 0),
         SwapErrorKind.txInvalidAmount,
       ),
       (
         'claim, fee rate below 0',
-        (s) => claim(s, feeRate: -1),
+        (s) => claim(s, feeRateShorsPerVB: -1),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      // At -(2^63 - 1) shors a vbyte the claim's 1,676 vbytes give a product
+      // that wraps to a fee of +1,676 shors, so only the rate check refuses
+      // it.
+      (
+        'claim, fee rate -(2^63 - 1)',
+        (s) => claim(s, feeRateShorsPerVB: -0x7fffffffffffffff),
         SwapErrorKind.txInvalidAmount,
       ),
       (
+        'refund, fee rate -(2^63 - 1)',
+        (s) => refund(s, feeRateShorsPerVB: -0x7fffffffffffffff),
+        SwapErrorKind.txInvalidAmount,
+      ),
+      // One shor a vbyte above tx.MaxFeeRateShorsPerVB, 100,000
+      // (tx/builder.go:111 at SDK 6f003755e), written as a literal so a
+      // change to the package's limit fails here.
+      (
         'claim, fee rate above the limit',
-        (s) => claim(s, feeRate: defaultFeeLimits.maxFeeRateShorsPerVB + 1),
+        (s) => claim(s, feeRateShorsPerVB: 100001),
         SwapErrorKind.txFeeTooHigh,
       ),
       // At the default limit no allowed rate brings a spend of the contract
@@ -270,9 +292,11 @@ void main() {
         (s) => claim(s, funded: small(0)),
         SwapErrorKind.txInvalidAmount,
       ),
+      // One shor above types.MaxMoney, 20 billion SOQ
+      // (types/types.go:135 at SDK 6f003755e), written as a literal.
       (
         'claim, value above the money range',
-        (s) => claim(s, funded: small(maxMoney + 1)),
+        (s) => claim(s, funded: small(2000000000000000001)),
         SwapErrorKind.txInvalidAmount,
       ),
     ];
@@ -322,6 +346,128 @@ void main() {
     );
   });
 
+  // Each limit of the builders from both sides, as literals. The values are
+  // the SDK's at 6f003755e: tx.MaxFeeShors 2 SOQ and tx.MaxFeeRateShorsPerVB
+  // 100,000 (tx/builder.go:110-111), types.MaxMoney 20 billion SOQ
+  // (types/types.go:135), and the priced size of a claim and of a refund
+  // from a lock height of 32,768, 1,676 and 1,667 virtual bytes with the
+  // margin (htlc/fee_rate_test.go:73-77, 97-104). testLockHeight is 70,000.
+  test('TestBuildersHoldEachLimitAtItsBoundary', () {
+    expect(defaultFeeLimits.maxFeeShors, 200000000, reason: 'tx.MaxFeeShors');
+    expect(
+      defaultFeeLimits.maxFeeRateShorsPerVB,
+      100000,
+      reason: 'tx.MaxFeeRateShorsPerVB',
+    );
+    expect(maxMoney, 2000000000000000000, reason: 'types.MaxMoney');
+
+    SoqTransaction claim({
+      required int feeRateShorsPerVB,
+      int value = testFundedValue,
+      FeeLimits limits = defaultFeeLimits,
+    }) => buildClaim(
+      params: w.p,
+      funded: w.funded.copyWith(value: value),
+      preimage: w.preimage,
+      payToAddress: w.payee.address,
+      feeRateShorsPerVB: feeRateShorsPerVB,
+      signer: w.signer,
+      signerAddress: w.payee.address,
+      verifier: w.verifier,
+      limits: limits,
+    );
+    SoqTransaction refund({required int feeRateShorsPerVB}) => buildRefund(
+      params: w.p,
+      funded: w.funded,
+      payToAddress: w.payer.address,
+      feeRateShorsPerVB: feeRateShorsPerVB,
+      signer: w.signer,
+      signerAddress: w.payer.address,
+      verifier: w.verifier,
+    );
+    int fee(SoqTransaction tr, [int value = testFundedValue]) =>
+        value - tr.outputs[0].value;
+
+    // A rate at the ceiling is accepted and one shor a vbyte above it is
+    // refused, for a claim and for a refund.
+    expect(
+      fee(claim(feeRateShorsPerVB: 100000)),
+      167600000,
+      reason: 'a claim at the rate ceiling: 1,676 vbytes at 100,000',
+    );
+    expect(
+      fee(refund(feeRateShorsPerVB: 100000)),
+      166700000,
+      reason: 'a refund at the rate ceiling: 1,667 vbytes at 100,000',
+    );
+    expect(
+      () => refund(feeRateShorsPerVB: 100001),
+      throwsKind(SwapErrorKind.txFeeTooHigh),
+      reason: 'a refund one shor a vbyte above the rate ceiling',
+    );
+
+    // The fee ceiling at its default, with only the rate ceiling raised so
+    // a fee can reach it: 119,331 shors a vbyte prices a claim at
+    // 199,998,756 shors, under 2 SOQ, and 119,332 at 200,000,432, over.
+    const raised = FeeLimits(maxFeeRateShorsPerVB: 1000000);
+    expect(
+      fee(claim(feeRateShorsPerVB: 119331, limits: raised)),
+      199998756,
+      reason: 'a fee under the default fee ceiling',
+    );
+    expect(
+      () => claim(feeRateShorsPerVB: 119332, limits: raised),
+      throwsKind(SwapErrorKind.txFeeTooHigh),
+      reason: 'a fee over the default fee ceiling',
+    );
+
+    // A funded value of exactly the money range is accepted.
+    expect(
+      fee(
+        claim(feeRateShorsPerVB: testFeeRate, value: 2000000000000000000),
+        2000000000000000000,
+      ),
+      testClaimFee,
+      reason: 'a funded value of types.MaxMoney',
+    );
+  });
+
+  // The secret is 32 bytes. The template asks OP_SIZE 32 before the hash
+  // (htlc/template.go:13 at SDK 6f003755e) and Go's buildSpend takes the
+  // secret as a *[32]byte (htlc/spend.go:113), so no other length reaches
+  // a signature. A contract over the SHA-256 of a 31- or a 33-byte value is
+  // refused as a preimage that does not open it (htlc.ErrPreimage,
+  // htlc/spend.go:118-120) before the signer is asked; 32 bytes over the
+  // hash of their own are claimed.
+  test('TestClaimTakesOnlyA32ByteSecret', () {
+    SoqTransaction claim(List<int> secret, Signer s) => buildClaim(
+      params: w.p.copyWith(hash: sha256Of(secret)),
+      funded: w.funded,
+      preimage: secret,
+      payToAddress: w.payee.address,
+      feeRateShorsPerVB: testFeeRate,
+      signer: s,
+      signerAddress: w.payee.address,
+      verifier: w.verifier,
+    );
+    for (final length in [31, 33]) {
+      final secret = List<int>.filled(length, 0x5a);
+      final s = CountingSigner(w.signer);
+      expect(
+        () => claim(secret, s),
+        throwsKind(SwapErrorKind.preimage),
+        reason: 'a secret of $length bytes',
+      );
+      expect(s.signs, 0, reason: 'a secret of $length bytes: signatures');
+    }
+    final secret = List<int>.filled(32, 0x5a);
+    expect(
+      claim(secret, w.signer).inputs[0].witness[2],
+      secret,
+      reason: 'a secret of 32 bytes is item 3 of the claim',
+    );
+  });
+
   test('TestBuildersRefuseWhatAFaultySignerReturns', () {
     final boom = StateError('signer unavailable');
     SoqTransaction claim(Signer s, {String? signerAddress}) => buildClaim(
@@ -329,7 +475,7 @@ void main() {
       funded: w.funded,
       preimage: w.preimage,
       payToAddress: w.payee.address,
-      feeRate: testFeeRate,
+      feeRateShorsPerVB: testFeeRate,
       signer: s,
       signerAddress: signerAddress ?? w.payee.address,
       verifier: w.verifier,
@@ -397,7 +543,7 @@ void main() {
         params: w.p,
         funded: w.funded,
         payToAddress: w.payer.address,
-        feeRate: testFeeRate,
+        feeRateShorsPerVB: testFeeRate,
         signer: FaultySigner(w.signer, flipDigest: true),
         signerAddress: w.payer.address,
         verifier: w.verifier,
@@ -585,7 +731,7 @@ void main() {
       ),
       (
         'another outpoint index',
-        (tx) => tx.inputs[0].vout++,
+        (tx) => bumpVout(tx, 0),
         SwapErrorKind.txSignature,
       ),
       (
@@ -874,7 +1020,7 @@ void main() {
       funded: w.funded,
       preimage: w.preimage,
       payToAddress: w.stranger.address,
-      feeRate: 3 * testFeeRate,
+      feeRateShorsPerVB: 3 * testFeeRate,
       signer: w.signer,
       signerAddress: w.payee.address,
       verifier: w.verifier,
@@ -883,7 +1029,7 @@ void main() {
       params: w.p,
       funded: w.funded,
       payToAddress: w.stranger.address,
-      feeRate: 7,
+      feeRateShorsPerVB: 7,
       signer: w.signer,
       signerAddress: w.payer.address,
       verifier: w.verifier,
@@ -926,7 +1072,7 @@ void main() {
         funded: w.funded,
         preimage: w.preimage,
         payToAddress: w.payee.address,
-        feeRate: testFeeRate,
+        feeRateShorsPerVB: testFeeRate,
         signer: s,
         signerAddress: w.payee.address,
         verifier: w.verifier,
@@ -939,7 +1085,7 @@ void main() {
         params: p,
         funded: w.funded,
         payToAddress: w.payer.address,
-        feeRate: testFeeRate,
+        feeRateShorsPerVB: testFeeRate,
         signer: s,
         signerAddress: w.payer.address,
         verifier: w.verifier,
@@ -963,7 +1109,7 @@ void main() {
               funded: w.funded,
               preimage: w.preimage,
               payToAddress: who.address,
-              feeRate: testFeeRate,
+              feeRateShorsPerVB: testFeeRate,
               signer: signer,
               signerAddress: who.address,
               verifier: w.verifier,
@@ -972,7 +1118,7 @@ void main() {
               params: w.p,
               funded: w.funded,
               payToAddress: who.address,
-              feeRate: testFeeRate,
+              feeRateShorsPerVB: testFeeRate,
               signer: signer,
               signerAddress: who.address,
               verifier: w.verifier,
@@ -997,4 +1143,80 @@ void main() {
       );
     }
   });
+
+  // Limits a caller raises to the largest int leave no ceiling on the rate,
+  // and 1,676 vbytes at 11,006,410,545,172,764 shors a vbyte pass 2^64 by
+  // 848 shors. The rate is refused before the product is taken, so no
+  // claim is signed with a fee that wrapped.
+  test('TestBuildersBoundTheRateBeforeTheProduct', () {
+    const most = 0x7fffffffffffffff;
+    const raised = FeeLimits(maxFeeShors: most, maxFeeRateShorsPerVB: most);
+    expect(
+      () => buildClaim(
+        params: w.p,
+        funded: w.funded,
+        preimage: w.preimage,
+        payToAddress: w.payee.address,
+        feeRateShorsPerVB: 11006410545172764,
+        signer: w.signer,
+        signerAddress: w.payee.address,
+        verifier: w.verifier,
+        limits: raised,
+      ),
+      throwsKind(SwapErrorKind.txFeeTooHigh),
+    );
+    expect(
+      () => buildRefund(
+        params: w.p,
+        funded: w.funded,
+        payToAddress: w.payer.address,
+        feeRateShorsPerVB: most,
+        signer: w.signer,
+        signerAddress: w.payer.address,
+        verifier: w.verifier,
+        limits: raised,
+      ),
+      throwsKind(SwapErrorKind.txFeeTooHigh),
+    );
+  });
+
+  // htlc.VerifySpend wraps every error of keys.Verify in ErrSpendForm
+  // (htlc/spend.go:385-388 at SDK 6f003755e). A verifier that throws
+  // something other than a SwapException is refused the same way, with
+  // what it threw as the cause.
+  test('TestVerifySpendWrapsAnyVerifierError', () {
+    final thrown = StateError('verifier broke');
+    expect(
+      () => verifySpend(
+        w.claim(),
+        w.p,
+        testFundedValue,
+        _ThrowingVerifier(thrown),
+      ),
+      throwsA(
+        isA<SwapException>()
+            .having((e) => e.kind, 'kind', SwapErrorKind.spendForm)
+            .having((e) => e.cause, 'cause', same(thrown)),
+      ),
+    );
+  });
+
+  // The outpoint index is checked when the input is built and cannot be
+  // set after: a later value outside 32 bits would serialize as another
+  // output's index.
+  test('TestInputIndexCannotBeSetAfterItIsChecked', () {
+    final dynamic input = w.claim().inputs[0];
+    expect(() => input.vout = 0x100000001, throwsNoSuchMethodError);
+  });
+}
+
+/// A [Verifier] that throws [error] in place of an answer.
+final class _ThrowingVerifier implements Verifier {
+  const _ThrowingVerifier(this.error);
+
+  final Object error;
+
+  @override
+  bool verify(Uint8List publicKey, Uint8List digest, Uint8List signature) =>
+      throw error;
 }

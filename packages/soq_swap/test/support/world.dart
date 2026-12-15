@@ -66,8 +66,13 @@ final class NeverAskedVerifier implements Verifier {
   const NeverAskedVerifier();
 
   @override
-  bool verify(Uint8List publicKey, Uint8List digest, Uint8List signature) =>
-      fail('the verifier was asked');
+  bool verify(Uint8List publicKey, Uint8List digest, Uint8List signature) {
+    // Registered as well as thrown: verifySpend wraps whatever a verifier
+    // throws, and the test must fail even when the wrapped refusal matches.
+    final failure = TestFailure('the verifier was asked');
+    registerException(failure);
+    throw failure;
+  }
 }
 
 /// The keys.Manager of the Go fixture: a [Signer] over the host library
@@ -247,7 +252,7 @@ final class World {
     funded: funded,
     preimage: preimage,
     payToAddress: payee.address,
-    feeRate: testFeeRate,
+    feeRateShorsPerVB: testFeeRate,
     signer: signer,
     signerAddress: payee.address,
     verifier: verifier,
@@ -259,7 +264,7 @@ final class World {
     params: p,
     funded: funded,
     payToAddress: payer.address,
-    feeRate: testFeeRate,
+    feeRateShorsPerVB: testFeeRate,
     signer: signer,
     signerAddress: payer.address,
     verifier: verifier,

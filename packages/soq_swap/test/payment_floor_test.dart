@@ -35,7 +35,7 @@ void main() {
           funded: funded,
           preimage: w.preimage,
           payToAddress: w.payee.address,
-          feeRate: rate,
+          feeRateShorsPerVB: rate,
           signer: s,
           signerAddress: w.payee.address,
           verifier: w.verifier,
@@ -49,7 +49,7 @@ void main() {
           params: w.p,
           funded: funded,
           payToAddress: w.payer.address,
-          feeRate: rate,
+          feeRateShorsPerVB: rate,
           signer: s,
           signerAddress: w.payer.address,
           verifier: w.verifier,
@@ -87,8 +87,9 @@ void main() {
   // the floor.
   test('TestTheFeeOfASpendFollowsTheLockHeight', () {
     const rate = recommendedFeeRate;
-    // The value the guide names for minAmount today (htlc/node_test.go:1210
-    // pins it in task 6's test of the terms).
+    // The value of minAmount today, which the test of the terms
+    // (TestTermsRefuseAnAmountNoClaimCanSpend, htlc/node_test.go:1210) pins
+    // as well.
     expect(minAmount, 4352000);
     expect(minAmountFeeRate, 2 * recommendedFeeRate);
     for (final (lock, claimFee, refundFee) in [
@@ -107,7 +108,7 @@ void main() {
         funded: w.funded,
         preimage: w.preimage,
         payToAddress: w.payee.address,
-        feeRate: rate,
+        feeRateShorsPerVB: rate,
         signer: w.signer,
         signerAddress: w.payee.address,
         verifier: w.verifier,
@@ -121,7 +122,7 @@ void main() {
         params: p,
         funded: w.funded,
         payToAddress: w.payer.address,
-        feeRate: rate,
+        feeRateShorsPerVB: rate,
         signer: w.signer,
         signerAddress: w.payer.address,
         verifier: w.verifier,
@@ -139,7 +140,7 @@ void main() {
         funded: least,
         preimage: w.preimage,
         payToAddress: w.payee.address,
-        feeRate: minAmountFeeRate,
+        feeRateShorsPerVB: minAmountFeeRate,
         signer: w.signer,
         signerAddress: w.payee.address,
         verifier: w.verifier,
@@ -165,7 +166,7 @@ void main() {
         params: p,
         funded: least,
         payToAddress: w.payer.address,
-        feeRate: rate,
+        feeRateShorsPerVB: rate,
         signer: w.signer,
         signerAddress: w.payer.address,
         verifier: w.verifier,

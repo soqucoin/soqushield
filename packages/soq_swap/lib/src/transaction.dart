@@ -74,8 +74,9 @@ final class TxInput {
   /// The spent output's transaction id, 32 bytes in internal order.
   final Uint8List txid;
 
-  /// The spent output's index.
-  int vout;
+  /// The spent output's index, checked once in the constructor and fixed
+  /// from then on.
+  final int vout;
 
   /// The sequence number.
   int sequence;

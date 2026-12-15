@@ -1,14 +1,15 @@
 /// The amounts and the fee rules the builders hold to, each one constant:
-/// the floors and ceilings of package tx (tx/builder.go:62-112, 142-177),
-/// the money range and the recommended rate of package types
-/// (types/types.go:120-145), and the fee values of package htlc
-/// (htlc/node.go:104-111, 217-235). A value that moves with a node or an
-/// SDK release moves here and nowhere else.
+/// the floors and ceilings of package tx (tx/builder.go:62-128, 142-177),
+/// the money range, the fee rates and the reorganisation depth of package
+/// types (types/types.go:120-161), and the fee and block values of package
+/// htlc (htlc/node.go:104-115, 217-235, 562; htlc/raise.go:57-85). A value
+/// that moves with a node or an SDK release moves here and nowhere else.
 library;
 
 import 'dart:math' show max;
 
 import 'bytes.dart';
+import 'sizes.dart';
 
 /// The shors in one SOQ (types.ShorsPerSOQ).
 const int shorsPerSoq = 100000000;
@@ -42,8 +43,10 @@ const int recommendedFeeRate = 1000;
 
 /// The highest rate a claim, a refund or a raise may pay, in shors a
 /// virtual byte: the bulk rate of a default block producer, 10 SOQ a
-/// kilobyte (htlc.BulkFeeRate). Only the bulk branch of the fee ceiling
-/// reads it, and only Raise (task 6) builds with that branch.
+/// kilobyte (htlc.BulkFeeRate). It is the ceiling of a spend that asks for
+/// bulk (SwapSpend.bulk, and a raise in its last [bulkBlocks] blocks): the
+/// ceiling of its rate, which then holds its fee alone, and of the node's
+/// estimate taken for it. buildClaim and buildRefund keep [FeeLimits].
 const int bulkFeeRate = 1000000;
 
 /// The virtual size a claim is priced at from a lock height of 32,768 up to
@@ -62,6 +65,48 @@ const int minAmountFeeRate = 2 * recommendedFeeRate;
 /// claim's one output must hold (htlc.MinAmount). The guide names its value
 /// today, 4,352,000 shors, and it is derived here and written nowhere.
 const int minAmount = largestClaimVSize * minAmountFeeRate + softDustLimit;
+
+/// The node's relay floor, in shors a virtual byte (types.MinRelayFeeRate):
+/// below it a transaction is not relayed at all.
+const int minRelayFeeRate = 100;
+
+/// The node's -incrementalrelayfee in shors a virtual byte
+/// (htlc/raise.go:85): a replacement pays at least the fees it replaces
+/// and this rate for its own size.
+const int incrementalRelayRate = 10;
+
+/// The fee above which a node's sendrawtransaction refuses a transaction
+/// sent without allowhighfees, 100 SOQ (htlc/raise.go:64).
+const int nodeMaxTxFee = 100 * shorsPerSoq;
+
+/// The confirmation target asked of the fee source's estimate: a claim and a
+/// refund each have a deadline (htlc/node.go:115).
+const int estimateTarget = 2;
+
+/// The chain's reorganisation depth limit (types.MaxReorgDepth): the depth
+/// a swap waits for above both value lines, and with none.
+const int maxReorgDepth = 288;
+
+/// The blocks a claim is allowed to get into a block when the caller names
+/// none (htlc.DefaultInclusion, htlc/node.go:562).
+const int defaultInclusion = 30;
+
+/// The last blocks of a claim's inclusion in which a raise at no rate pays
+/// [bulkFeeRate] (htlc.BulkBlocks, htlc/raise.go:75).
+const int bulkBlocks = 10;
+
+/// The sequence of every input of a child that raises a claim: it signals
+/// replacement, so a later raise replaces the child (htlc/raise.go:79).
+const int childSequence = 0xfffffffd;
+
+/// The heaviest transaction the payment builder returns, counted as block
+/// assembly counts the standard lane: four times the virtual size
+/// (tx.MaxTxLaneWeight, tx/builder.go:128).
+const int maxTxLaneWeight = 100000;
+
+/// A bound below the virtual size of every spend of the contract: its
+/// witness holds a signature item and a key (htlc/raise.go:59). 933.
+const int leastSpendVSize = (signatureSize + 1 + publicKeySize) ~/ 4;
 
 /// The fee sanity limits of package tx (tx.MaxFeeShors,
 /// tx.MaxFeeRateShorsPerVB). A fee above either is refused before anything

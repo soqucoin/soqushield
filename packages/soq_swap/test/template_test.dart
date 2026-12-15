@@ -1,5 +1,6 @@
 // The template, htlc/template_test.go at SDK 6f003755e: one test here per
-// Go test, under the Go test's name.
+// Go test, under the Go test's name. The last four tests have no Go twin:
+// they pin, from the SDK's code, what Go's types hold and Dart's do not.
 import 'dart:typed_data';
 
 import 'package:soq_swap/soq_swap.dart';
@@ -329,5 +330,119 @@ void main() {
     expect(() => v6KeyHash(marker), throwsKind(SwapErrorKind.invalidPublicKey));
     marker[0] = 0xfe;
     expect(() => v6KeyHash(marker), returnsNormally);
+    // An Int8List holds the byte 0xff as -1, which a copy into a Uint8List
+    // would turn back into 0xff after the marker check had passed.
+    final signed = Int8List(1312)..fillRange(0, 1312, 0x07);
+    signed[0] = -1;
+    expect(() => v6KeyHash(signed), throwsKind(SwapErrorKind.keySize));
+    expect(
+      () => v6KeyHash([0x107, ...key.sublist(1)]),
+      throwsKind(SwapErrorKind.keySize),
+    );
+    // A plain list of bytes is taken, 0 and 255 included.
+    final plain = <int>[0x00, 0xff, ...key.sublist(2)];
+    expect(v6KeyHash(plain), sha256Of(Uint8List.fromList(plain)));
+  });
+
+  // tx.ScriptWitnessV6 (tx/witness_v6.go:36-45 at SDK 6f003755e) refuses a
+  // program of 0, 31 or 33 bytes with ErrWitnessProgramSize and writes
+  // OP_6, a 32-byte push and the program for 32 bytes. The expected script
+  // is the one it returns at that commit for the bytes 1 to 32.
+  test('TestScriptWitnessV6TakesOnly32Bytes', () {
+    for (final n in [0, 31, 33]) {
+      expect(
+        () => scriptWitnessV6(Uint8List(n)),
+        throwsKind(SwapErrorKind.witnessProgramSize),
+        reason: 'a program of $n bytes',
+      );
+    }
+    expect(
+      bytesToHex(scriptWitnessV6([for (var i = 1; i <= 32; i++) i])),
+      '5620'
+      '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20',
+    );
+  });
+
+  // Go's Params holds the hash and the two key hashes as [32]byte values
+  // (htlc/template.go:113-119 at SDK 6f003755e): no other length can be
+  // set, and a caller's later write cannot reach them. Here a field of 31
+  // or 33 bytes is refused, and a field cannot be written.
+  test('TestParamsFieldsAre32BytesAndCannotBeWritten', () {
+    for (final n in [31, 33]) {
+      final field = Uint8List(n);
+      for (final (name, build) in <(String, V6Params Function())>[
+        ('hash', () => nodeVectorParams().copyWith(hash: field)),
+        (
+          'payeeKeyHash',
+          () => nodeVectorParams().copyWith(payeeKeyHash: field),
+        ),
+        (
+          'payerKeyHash',
+          () => nodeVectorParams().copyWith(payerKeyHash: field),
+        ),
+      ]) {
+        expect(build, throwsArgumentError, reason: '$name of $n bytes');
+      }
+    }
+    // 0x1ab is no byte: a copy into a Uint8List would keep 0xab.
+    final wide = List<int>.filled(32, 0x1ab);
+    for (final (name, build) in <(String, V6Params Function())>[
+      ('hash', () => nodeVectorParams().copyWith(hash: wide)),
+      ('payeeKeyHash', () => nodeVectorParams().copyWith(payeeKeyHash: wide)),
+      ('payerKeyHash', () => nodeVectorParams().copyWith(payerKeyHash: wide)),
+    ]) {
+      expect(build, throwsArgumentError, reason: '$name holding 0x1ab');
+    }
+    final edges = [0x00, 0xff, ...List<int>.filled(30, 0x80)];
+    expect(nodeVectorParams().copyWith(hash: edges).hash, edges);
+    final p = nodeVectorParams();
+    for (final (name, field) in [
+      ('hash', p.hash),
+      ('payeeKeyHash', p.payeeKeyHash),
+      ('payerKeyHash', p.payerKeyHash),
+    ]) {
+      expect(
+        () => field[0] = 0,
+        throwsUnsupportedError,
+        reason: 'a write to $name',
+      );
+    }
+    expect(bytesToHex(p.script()), nodeVectorHex);
+  });
+
+  // A time in place of the lock height: ParseScript wraps the refusal of
+  // the rebuilt script in ErrNotTemplate, so errors.Is holds for both
+  // ErrNotTemplate and ErrLockHeight (htlc/template.go:247-249 at SDK
+  // 6f003755e; both hold on this script at that commit).
+  test('TestParseScriptOfATimeLockIsAlsoALockHeightRefusal', () {
+    final v = hexToBytes(nodeVectorHex);
+    final script = splice(v, 76, 79, [0x04, 0x00, 0x65, 0xcd, 0x1d]);
+    expect(
+      () => V6Params.parseScript(script),
+      throwsKind(SwapErrorKind.notTemplate),
+    );
+    expect(
+      () => V6Params.parseScript(script),
+      throwsKind(SwapErrorKind.lockHeight),
+    );
+  });
+
+  // Go's []byte holds only bytes. A Dart list can hold a value outside 0 to
+  // 255, and parseScript refuses one as it refuses every other script that
+  // is not the template, before it builds the parameters.
+  test('TestParseScriptRefusesAValueThatIsNoByte', () {
+    final v = hexToBytes(nodeVectorHex);
+    final wide = List<int>.of(v)..[7] = 0x1ab;
+    final signed = Int8List.fromList(v);
+    for (final (name, script) in <(String, List<int>)>[
+      ('0x1ab in the hash', wide),
+      ('an Int8List copy of the vector', signed),
+    ]) {
+      expect(
+        () => V6Params.parseScript(script),
+        throwsKind(SwapErrorKind.notTemplate),
+        reason: '$name: parseScript did not refuse with notTemplate',
+      );
+    }
   });
 }
