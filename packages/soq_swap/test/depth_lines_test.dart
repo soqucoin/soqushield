@@ -54,6 +54,7 @@ void main() {
           SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
           1,
           b.keep,
+          fees: b.node,
         ),
       );
       expect(

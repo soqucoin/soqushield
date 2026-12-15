@@ -498,7 +498,7 @@ void main() {
       final c = FundCall(b);
       change(c);
       final e = await refusal(
-        fundContract(b.node, c.party, c.terms, c.f, b.keep),
+        fundContract(b.node, c.party, c.terms, c.f, b.keep, fees: b.node),
       );
       expect(isLike(e, want), isTrue, reason: '$name: got $e, want $want');
       expect(
@@ -546,6 +546,7 @@ void main() {
       terms,
       benchFunding(b),
       record,
+      fees: b.node,
     );
     final tr = funded.transaction;
     expect(
@@ -594,14 +595,14 @@ void main() {
       depth: 100,
     );
     b.heights((_) => testTip - 100);
-    await fundContract(b.node, b.party(b.payer), terms, f, null);
+    await fundContract(b.node, b.party(b.payer), terms, f, null, fees: b.node);
     setHeight(
       b,
       'v6_controlflow',
       b.node.info.activationHeights['v6_controlflow']! + 1,
     );
     await expectLater(
-      fundContract(b.node, b.party(b.payer), terms, f, null),
+      fundContract(b.node, b.party(b.payer), terms, f, null, fees: b.node),
       throwsKind(SwapErrorKind.notActive),
       reason: 'a depth of 100 with one deployment 99 below the tip',
     );
@@ -620,6 +621,7 @@ void main() {
         b.terms,
         benchFunding(b),
         (_, _) => throw full,
+        fees: b.node,
       ),
     );
     expect(
@@ -638,7 +640,14 @@ void main() {
     final unknown = SwapException(SwapErrorKind.unknownOutcome, 'no reply');
     b.node.broadcastErr = unknown;
     e = await refusal(
-      fundContract(b.node, b.party(b.payer), b.terms, benchFunding(b), b.keep),
+      fundContract(
+        b.node,
+        b.party(b.payer),
+        b.terms,
+        benchFunding(b),
+        b.keep,
+        fees: b.node,
+      ),
     );
     expect(
       e.isKind(SwapErrorKind.unknownOutcome) &&
@@ -677,6 +686,7 @@ void main() {
           b.terms,
           benchFunding(b),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -702,7 +712,14 @@ void main() {
     var b = await Bench.create();
     final party = b.party(b.payer, signer: FaultySigner(b.m, flipDigest: true));
     var e = await refusal(
-      fundContract(b.node, party, b.terms, benchFunding(b), b.keep),
+      fundContract(
+        b.node,
+        party,
+        b.terms,
+        benchFunding(b),
+        b.keep,
+        fees: b.node,
+      ),
     );
     expect(
       e.isKind(SwapErrorKind.txSignature) &&
@@ -722,7 +739,14 @@ void main() {
       inputs: [f.inputs[0].copyWith(address: unheldAddress(0x5a))],
     );
     e = await refusal(
-      fundContract(b.node, b.party(b.payer), b.terms, unheld, b.keep),
+      fundContract(
+        b.node,
+        b.party(b.payer),
+        b.terms,
+        unheld,
+        b.keep,
+        fees: b.node,
+      ),
     );
     // keys.ErrNoKey in Go: the world's signer throws a StateError for a key
     // it does not hold.
@@ -1050,6 +1074,7 @@ void main() {
       SwapSpend(payToAddress: b.stranger.address, feeRate: testFeeRate),
       6,
       b.keep,
+      fees: b.node,
     );
     expect(
       () => verifySpend(tr, terms.params, testFundedValue + 7, b.verifier),
@@ -1226,6 +1251,7 @@ void main() {
           c.s,
           c.inclusion,
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -1263,6 +1289,7 @@ void main() {
         SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
         6,
         (_, _) => throw Exception('no'),
+        fees: b.node,
       ),
     );
     expect(
@@ -1378,6 +1405,7 @@ void main() {
             SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
             inclusion,
             record,
+            fees: b.node,
           );
         } on SwapException catch (e) {
           err = e;
@@ -1444,6 +1472,7 @@ void main() {
         SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
         inclusion,
         null,
+        fees: b.node,
       ),
     );
     expect(
@@ -1473,6 +1502,7 @@ void main() {
         SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
         inclusion,
         (_, _) => throw Exception('no'),
+        fees: b.node,
       ),
     );
     expect(
@@ -1535,6 +1565,7 @@ void main() {
           SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
           6,
           b.keep,
+          fees: b.node,
         );
       } on SwapException catch (e) {
         err = e;
@@ -1632,6 +1663,7 @@ void main() {
           spend,
           1,
           b.keep,
+          fees: b.node,
         ),
         'claimPublicSecret': (b) => claimPublicSecret(
           b.node,
@@ -1642,6 +1674,7 @@ void main() {
           b.preimage,
           spend,
           b.keep,
+          fees: b.node,
         ),
         'refundContract': (b) {
           b.at(testLockHeight);
@@ -1653,6 +1686,7 @@ void main() {
             vout,
             SwapSpend(payToAddress: b.stranger.address, feeRate: testFeeRate),
             b.keep,
+            fees: b.node,
           );
         },
         'findSecret': (b) => findSecret(b.node, b.p, b.funded.txid, vout, 5),
@@ -1713,6 +1747,7 @@ void main() {
         b.funded.vout,
         spend(b),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -1736,6 +1771,7 @@ void main() {
       b.funded.vout,
       spend(b),
       b.keep,
+      fees: b.node,
     );
     expect(
       () => verifySpend(tr, b.p, testFundedValue + 7, b.verifier),
@@ -1774,6 +1810,7 @@ void main() {
         b.funded.vout,
         spend(b),
         (_, _) => throw full,
+        fees: b.node,
       ),
     );
     expect(
@@ -1799,6 +1836,7 @@ void main() {
         b.funded.vout,
         SwapSpend(payToAddress: b.elsewhere.address, feeRate: testFeeRate),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -1874,6 +1912,7 @@ void main() {
           b.funded.vout,
           spend(b),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -2177,6 +2216,7 @@ void main() {
             spend(b),
             6,
             b.keep,
+            fees: b.node,
           ),
         );
         expect(
@@ -2194,6 +2234,7 @@ void main() {
             1,
             spend(b),
             b.keep,
+            fees: b.node,
           ),
         );
         expect(
@@ -2281,7 +2322,7 @@ void main() {
     final small = b.terms.copyWith(amount: minAmount - 1);
     final f = benchFunding(b);
     final e = await refusal(
-      fundContract(b.node, b.party(b.payer), small, f, b.keep),
+      fundContract(b.node, b.party(b.payer), small, f, b.keep, fees: b.node),
     );
     expect(
       e.isKind(SwapErrorKind.txBelowDust) &&
@@ -2308,7 +2349,7 @@ void main() {
     );
 
     final least = b.terms.copyWith(amount: minAmount);
-    await fundContract(b.node, b.party(b.payer), least, f, null);
+    await fundContract(b.node, b.party(b.payer), least, f, null, fees: b.node);
   });
 
   // Not in the Go tests: a tip below zero is a chain no node holds. A call
@@ -2345,6 +2386,7 @@ void main() {
           b.preimage,
           SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -2362,6 +2404,7 @@ void main() {
           claim,
           const Raising(feeRate: 20000),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -2402,6 +2445,7 @@ void main() {
       claim,
       const Raising(feeRate: 20000),
       b.keep,
+      fees: b.node,
     );
     expect(b.node.sent, [
       child.serializeHex(),

@@ -10,6 +10,7 @@ import 'bech32m.dart';
 import 'bytes.dart';
 import 'deserialize.dart';
 import 'errors.dart';
+import 'fee_source.dart';
 import 'fees.dart';
 import 'node.dart';
 import 'node_calls.dart';
@@ -27,10 +28,10 @@ final class Raising {
   const Raising({this.feeRate = 0, this.bulk = false, this.inputs = const []});
 
   /// The rate in shors a virtual byte that a claim and its child pay
-  /// together, or that the new refund pays. Zero takes the node's estimate,
-  /// as [SwapSpend.feeRate] does, and for a claim in its last [bulkBlocks]
-  /// blocks [bulkFeeRate] with [bulk]. At zero the spend and any child pay
-  /// at most the contract amount together.
+  /// together, or that the new refund pays. Zero takes the fee source's
+  /// estimate, as [SwapSpend.feeRate] does, and for a claim in its last
+  /// [bulkBlocks] blocks [bulkFeeRate] with [bulk]. At zero the spend and
+  /// any child pay at most the contract amount together.
   final int feeRate;
 
   /// Raises the ceiling to [bulkFeeRate], as [SwapSpend.bulk] does.
@@ -63,7 +64,7 @@ final class Raising {
 /// ([SwapErrorKind.notWaiting]): nothing is sent for a claim the mempool
 /// does not hold.
 ///
-/// At no rate a claim is raised at the node's estimate until the tip is
+/// At no rate a claim is raised at the estimate of [fees] until the tip is
 /// within the depth and [bulkBlocks] blocks of the lock height, and at
 /// [bulkFeeRate] with bulk from there on, past the lock height too. A
 /// refund at no rate is raised at the estimate. At no rate the spend and
@@ -134,6 +135,7 @@ Future<SoqTransaction> raiseSpend(
   SoqTransaction waiting,
   Raising r,
   TransactionRecord? record, {
+  required FeeSource fees,
   FeeLimits limits = defaultFeeLimits,
 }) async {
   final spend = waiting.clone();
@@ -198,7 +200,7 @@ Future<SoqTransaction> raiseSpend(
     given = bulkFeeRate;
     bulk = true;
   }
-  final rate = await stepFeeRate(node, given, bulk: bulk, limits: limits);
+  final rate = await stepFeeRate(fees, given, bulk: bulk, limits: limits);
   // The rate is held before any fee is computed from it.
   final ceiling = bulk ? bulkFeeRate : limits.maxFeeRateShorsPerVB;
   if (rate <= 0) {

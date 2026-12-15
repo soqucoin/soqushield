@@ -26,6 +26,7 @@ void main() {
         s,
         1,
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -55,6 +56,7 @@ void main() {
         s,
         1,
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -74,6 +76,7 @@ void main() {
         b.preimage,
         s,
         b.keep,
+        fees: b.node,
       ),
     );
     expect(

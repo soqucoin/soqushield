@@ -7,6 +7,12 @@
 /// A transaction that was signed and verified and then refused, by the
 /// record, by a check after the record or by the node, rides on the
 /// refusal as [SwapException.transaction].
+///
+/// Each call that prices a transaction takes a [FeeSource] beside the
+/// node, where Go reads the estimate from the node: the funding, the two
+/// claims and the refund here, and the raise. The source is asked only
+/// when the caller names no rate, after the checks that need no rate and
+/// before the signer.
 library;
 
 import 'dart:math' show max;
@@ -16,6 +22,7 @@ import 'bech32m.dart';
 import 'bytes.dart';
 import 'deserialize.dart';
 import 'errors.dart';
+import 'fee_source.dart';
 import 'fees.dart';
 import 'find_secret.dart';
 import 'funding.dart';
@@ -51,7 +58,7 @@ final class Funding {
   /// Receives what the inputs hold above the amount and the fee.
   final String changeAddress;
 
-  /// In shors a virtual byte. Zero takes the node's estimate, as
+  /// In shors a virtual byte. Zero takes the fee source's estimate, as
   /// [SwapSpend.feeRate] does, held to the [FeeLimits] in force.
   final int feeRate;
 
@@ -141,6 +148,7 @@ Future<({Utxo output, SoqTransaction transaction})> fundContract(
   SwapTerms terms,
   Funding f,
   TransactionRecord? record, {
+  required FeeSource fees,
   DateTime Function() now = DateTime.now,
   FeeLimits limits = defaultFeeLimits,
 }) async {
@@ -187,7 +195,7 @@ Future<({Utxo output, SoqTransaction transaction})> fundContract(
       throw SwapException(SwapErrorKind.pair, e.message, cause: e);
     }
   }
-  final rate = await stepFeeRate(node, f.feeRate, bulk: false, limits: limits);
+  final rate = await stepFeeRate(fees, f.feeRate, bulk: false, limits: limits);
   final t = buildFunding(
     terms.params,
     f.inputs,
@@ -430,6 +438,7 @@ Future<SoqTransaction> claimContract(
   SwapSpend s,
   int inclusion,
   TransactionRecord? record, {
+  required FeeSource fees,
   FeeLimits limits = defaultFeeLimits,
 }) async {
   final (:depth, :script) = _claimChecks(party, terms, preimage, s);
@@ -451,7 +460,7 @@ Future<SoqTransaction> claimContract(
     depth + inclusion,
     mempool: true,
   );
-  final rate = await stepFeeRate(node, s.feeRate, bulk: s.bulk, limits: limits);
+  final rate = await stepFeeRate(fees, s.feeRate, bulk: s.bulk, limits: limits);
   final t = buildSpend(
     terms.params,
     funded.output,
@@ -533,9 +542,9 @@ Future<SoqTransaction> claimContract(
 ///
 /// There is no second audit: the secret is public, so a send after the tip
 /// moves shows nothing new, and a node refuses a claim of a spent output.
-/// The fee is the rate of [s], the node's estimate at none, and at least
-/// the replacement floor over a waiting spend. The caller states the fact
-/// this function cannot check: a payee whose secret no chain shows yet,
+/// The fee is the rate of [s], the estimate of [fees] at none, and at
+/// least the replacement floor over a waiting spend. The caller states the
+/// fact this function cannot check: a payee whose secret no chain shows yet,
 /// and that calls it inside the margin, shows the secret at a tip from
 /// which the payer's refund can win.
 Future<SoqTransaction> claimPublicSecret(
@@ -547,6 +556,7 @@ Future<SoqTransaction> claimPublicSecret(
   Uint8List preimage,
   SwapSpend s,
   TransactionRecord? record, {
+  required FeeSource fees,
   FeeLimits limits = defaultFeeLimits,
 }) async {
   final (:depth, :script) = _claimChecks(party, terms, preimage, s);
@@ -564,7 +574,7 @@ Future<SoqTransaction> claimPublicSecret(
     minInt64,
     mempool: false,
   );
-  final rate = await stepFeeRate(node, s.feeRate, bulk: s.bulk, limits: limits);
+  final rate = await stepFeeRate(fees, s.feeRate, bulk: s.bulk, limits: limits);
   final waiting = await _waitingSpend(node, txid, vout, funded.output, script);
   SoqTransaction build(int rate) => buildSpend(
     terms.params,
@@ -764,6 +774,7 @@ Future<SoqTransaction> refundContract(
   int vout,
   SwapSpend s,
   TransactionRecord? record, {
+  required FeeSource fees,
   FeeLimits limits = defaultFeeLimits,
 }) async {
   final own = partyKeyHash(party);
@@ -782,7 +793,7 @@ Future<SoqTransaction> refundContract(
     );
   }
   final out = await readOutput(node, script, txid, vout, true);
-  final rate = await stepFeeRate(node, s.feeRate, bulk: s.bulk, limits: limits);
+  final rate = await stepFeeRate(fees, s.feeRate, bulk: s.bulk, limits: limits);
   final t = buildSpend(
     p,
     Utxo(txid: txid, vout: vout, value: out.value),

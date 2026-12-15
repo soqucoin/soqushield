@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'bech32m.dart';
 import 'bytes.dart';
 import 'errors.dart';
+import 'fee_source.dart';
 import 'fees.dart';
 import 'funding.dart';
 import 'network.dart';
@@ -283,18 +284,24 @@ Never throwBeside(
 
 /// The rate a step pays (feeRate, htlc/node.go:117-136): [given] when it is
 /// not zero, a negative one included, which the builder refuses; else the
-/// node's estimate at [estimateTarget], never below [recommendedFeeRate] and
-/// held to the ceiling in force, [bulkFeeRate] with [bulk] and
-/// [FeeLimits.maxFeeRateShorsPerVB] of [limits] otherwise. What the node
+/// estimate of [fees] at [estimateTarget], never below [recommendedFeeRate]
+/// and held to the ceiling in force, [bulkFeeRate] with [bulk] and
+/// [FeeLimits.maxFeeRateShorsPerVB] of [limits] otherwise. What the source
 /// throws passes as it is.
+///
+/// Go reads the estimate from the node. Here it comes from [fees], and this
+/// function is the only path from a source's answer to a rate: it reads
+/// [FeeEstimate.nodeRate] alone, so the rate an adapter would build with,
+/// a fallback among them, takes no part, and no answer gives a rate below
+/// [recommendedFeeRate]. [fees] is not asked when [given] is not zero.
 Future<int> stepFeeRate(
-  SoqNode node,
+  FeeSource fees,
   int given, {
   required bool bulk,
   FeeLimits limits = defaultFeeLimits,
 }) async {
   if (given != 0) return given;
-  final estimate = await node.feeRateShorsPerVB(estimateTarget);
+  final estimate = await fees.feeRateShorsPerVB(estimateTarget);
   final ceiling = bulk ? bulkFeeRate : limits.maxFeeRateShorsPerVB;
   return min(max(estimate.nodeRate, recommendedFeeRate), ceiling);
 }

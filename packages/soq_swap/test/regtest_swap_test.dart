@@ -183,6 +183,7 @@ void main() {
           first: true,
         ),
         recordAs('fund'),
+        fees: node,
       );
       final fundTxid = fund.transaction.txid();
       recorded('fund', fund.transaction);
@@ -237,6 +238,7 @@ void main() {
         SwapSpend(payToAddress: payee.address, feeRate: rate),
         6,
         recordAs('claim'),
+        fees: node,
       );
       recorded('claim', claim);
       say('claim ${claim.txid()} sent');
@@ -276,6 +278,7 @@ void main() {
           first: true,
         ),
         recordAs('fund2'),
+        fees: node,
       );
       final fund2Txid = fund2.transaction.txid();
       recorded('fund2', fund2.transaction);
@@ -293,6 +296,7 @@ void main() {
           0,
           SwapSpend(payToAddress: payer.address, feeRate: rate),
           recordAs('refund-early'),
+          fees: node,
         ),
       );
       expect(
@@ -315,6 +319,7 @@ void main() {
         0,
         SwapSpend(payToAddress: payer.address, feeRate: rate),
         recordAs('refund'),
+        fees: node,
       );
       recorded('refund', refund);
       expect(refund.lockTime, lock2);

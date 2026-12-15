@@ -104,7 +104,7 @@ final class SwapSpend {
 
   final String payToAddress;
 
-  /// In shors a virtual byte. Zero takes the node's estimate for
+  /// In shors a virtual byte. Zero takes the fee source's estimate for
   /// confirmation within [estimateTarget] blocks, never less than
   /// [recommendedFeeRate] and held to the ceiling in force.
   final int feeRate;

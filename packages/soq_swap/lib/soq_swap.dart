@@ -7,7 +7,8 @@
 /// are the contract: each Dart test is named after the Go test it ports, and
 /// the node-produced vectors under `test/vectors` are pinned by checksum. The
 /// package imports no Flutter, holds no private key and makes no network
-/// call: the signer, the verifier and the node are passed in.
+/// call: the signer, the verifier, the node and the fee source are passed
+/// in.
 library;
 
 export 'src/bech32m.dart'
@@ -36,6 +37,7 @@ export 'src/bytes.dart'
         u32le;
 export 'src/deserialize.dart';
 export 'src/errors.dart';
+export 'src/fee_source.dart';
 export 'src/fees.dart';
 export 'src/funding.dart' show buildFunding, minDepth;
 export 'src/network.dart';

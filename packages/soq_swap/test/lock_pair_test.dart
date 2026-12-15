@@ -33,6 +33,7 @@ void main() {
           f,
           b.keep,
           now: () => b.clock,
+          fees: b.node,
         ),
       );
       expect(
@@ -72,6 +73,7 @@ void main() {
         f,
         b.keep,
         now: () => b.clock,
+        fees: b.node,
       );
       if (want == null) {
         await fund;
@@ -119,6 +121,7 @@ void main() {
         f,
         slow,
         now: () => b.clock,
+        fees: b.node,
       ),
     );
     expect(
@@ -168,6 +171,7 @@ void main() {
           f,
           reorganised,
           now: () => b.clock,
+          fees: b.node,
         ),
       );
       expect(
@@ -208,6 +212,7 @@ void main() {
         f,
         aBlockArrives,
         now: () => b.clock,
+        fees: b.node,
       ),
     );
     expect(
@@ -231,6 +236,7 @@ void main() {
       ),
       c.keep,
       now: () => c.clock,
+      fees: c.node,
     );
     expect(c.node.sent, hasLength(1), reason: 'the margin met: sent');
   });
@@ -268,6 +274,7 @@ void main() {
           f,
           failing,
           now: () => b.clock,
+          fees: b.node,
         ),
       );
       expect(

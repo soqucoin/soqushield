@@ -79,7 +79,7 @@ const int incrementalRelayRate = 10;
 /// sent without allowhighfees, 100 SOQ (htlc/raise.go:64).
 const int nodeMaxTxFee = 100 * shorsPerSoq;
 
-/// The confirmation target asked of the node's fee estimate: a claim and a
+/// The confirmation target asked of the fee source's estimate: a claim and a
 /// refund each have a deadline (htlc/node.go:115).
 const int estimateTarget = 2;
 
