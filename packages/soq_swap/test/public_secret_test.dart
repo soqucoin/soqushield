@@ -48,6 +48,7 @@ void main() {
           s,
           defaultInclusion,
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -68,6 +69,7 @@ void main() {
         b.preimage,
         s,
         b.keep,
+        fees: b.node,
       );
       expect(
         () => verifySpend(claim, b.p, testFundedValue, b.verifier),
@@ -168,6 +170,7 @@ void main() {
         b.preimage,
         SwapSpend(payToAddress: b.payee.address, feeRate: asked),
         b.keep,
+        fees: b.node,
       );
       final entry = spender.entry;
       final fee = testFundedValue - claim.outputs[0].value;
@@ -233,6 +236,7 @@ void main() {
       c.preimage,
       SwapSpend(payToAddress: c.payee.address),
       c.keep,
+      fees: c.node,
     );
     expect(c.node.sent, [
       upper.serializeHex(),
@@ -250,6 +254,7 @@ void main() {
         c.preimage,
         SwapSpend(payToAddress: c.payee.address),
         (_, _) => throw full,
+        fees: c.node,
       ),
     );
     expect(
@@ -277,6 +282,7 @@ void main() {
         SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
         defaultInclusion,
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -370,6 +376,7 @@ void main() {
         b.preimage,
         SwapSpend(payToAddress: b.payee.address, feeRate: asked),
         b.keep,
+        fees: b.node,
       );
       expect(
         () => verifySpend(got, b.p, testFundedValue, b.verifier),
@@ -547,6 +554,7 @@ void main() {
           b.preimage,
           SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -637,6 +645,7 @@ void main() {
           preimage,
           SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -694,6 +703,7 @@ void main() {
         b.preimage,
         SwapSpend(payToAddress: b.payee.address, feeRate: testFeeRate),
         b.keep,
+        fees: b.node,
       );
       if (sent) {
         final claim = await call;

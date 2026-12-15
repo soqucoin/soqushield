@@ -82,6 +82,7 @@ void main() {
       claim,
       const Raising(),
       b.keep,
+      fees: b.node,
     );
     expect(
       child.inputs.length == 1 &&
@@ -153,6 +154,7 @@ void main() {
       read,
       const Raising(),
       c.keep,
+      fees: c.node,
     );
     expect(
       again.txid(),
@@ -182,6 +184,7 @@ void main() {
         claim,
         const Raising(),
         (_, _) => throw full,
+        fees: c.node,
       ),
     );
     expect(
@@ -209,6 +212,7 @@ void main() {
         claim,
         const Raising(),
         c.keep,
+        fees: c.node,
       ),
     );
     expect(
@@ -242,6 +246,7 @@ void main() {
         claim,
         const Raising(),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -266,6 +271,7 @@ void main() {
       claim,
       Raising(inputs: [other(1), other(2)]),
       b.keep,
+      fees: b.node,
     );
     expect(
       child.inputs.length == 2 &&
@@ -291,6 +297,7 @@ void main() {
         claim,
         Raising(inputs: [stranger]),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -334,6 +341,7 @@ void main() {
       claim,
       Raising(inputs: [aux]),
       b.keep,
+      fees: b.node,
     );
     var spent = claim.outputs[0].value;
     if (child.inputs.length == 2) spent += aux.value;
@@ -355,6 +363,7 @@ void main() {
       claim,
       Raising(feeRate: bulkFeeRate, bulk: true, inputs: [aux]),
       b.keep,
+      fees: b.node,
     );
     fee = claim.outputs[0].value + aux.value - child.outputs[0].value;
     expect(
@@ -376,6 +385,7 @@ void main() {
       claim,
       Raising(inputs: [aux]),
       b.keep,
+      fees: b.node,
     );
     spent = claim.outputs[0].value;
     if (child.inputs.length == 2) spent += aux.value;
@@ -408,6 +418,7 @@ void main() {
         claim,
         Raising(inputs: [aux]),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -446,6 +457,7 @@ void main() {
         claim,
         Raising(inputs: [aux]),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -490,6 +502,7 @@ void main() {
         refund,
         const Raising(),
         b.keep,
+        fees: b.node,
       );
       if (want != null) {
         final e = await refused(call);
@@ -536,6 +549,7 @@ void main() {
       claim,
       Raising(feeRate: 800000, bulk: true, inputs: ins),
       b.keep,
+      fees: b.node,
     );
     expect(
       first.inputs.length,
@@ -564,6 +578,7 @@ void main() {
         claim,
         const Raising(feeRate: bulkFeeRate, bulk: true),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -580,6 +595,7 @@ void main() {
       claim,
       Raising(feeRate: bulkFeeRate, bulk: true, inputs: ins),
       b.keep,
+      fees: b.node,
     );
     expect(
       second.inputs.length == 2 && spends(second, 1, ins[0].txid, 2),
@@ -637,6 +653,7 @@ void main() {
         refund,
         Raising(feeRate: asked),
         b.keep,
+        fees: b.node,
       );
       if (want != null) {
         final e = await refused(call);
@@ -691,6 +708,7 @@ void main() {
         claim,
         const Raising(feeRate: testFeeRate),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -742,6 +760,7 @@ void main() {
         claim,
         const Raising(feeRate: testFeeRate),
         c.keep,
+        fees: c.node,
       ),
     );
     expect(
@@ -769,6 +788,7 @@ void main() {
       claim,
       const Raising(),
       b.keep,
+      fees: b.node,
     );
     final firstFee = claim.outputs[0].value - first.outputs[0].value;
     final held = b.node.entries[claim.txid()]!;
@@ -786,6 +806,7 @@ void main() {
         claim,
         const Raising(),
         b.keep,
+        fees: b.node,
       ),
     );
     expect(
@@ -804,6 +825,7 @@ void main() {
       claim,
       const Raising(feeRate: 2003),
       b.keep,
+      fees: b.node,
     );
     final second = b.node.sent.last;
     SoqTransaction? got;
@@ -845,6 +867,7 @@ void main() {
       claim,
       const Raising(feeRate: 5003),
       b.keep,
+      fees: b.node,
     );
     final thirdFee = claim.outputs[0].value - third.outputs[0].value;
     expect(
@@ -885,6 +908,7 @@ void main() {
         refund,
         const Raising(),
         b.keep,
+        fees: b.node,
       );
       if (wantRaised) {
         final e = await refused(call);
@@ -940,6 +964,7 @@ void main() {
       refund,
       const Raising(feeRate: bulkRate, bulk: true),
       b.keep,
+      fees: b.node,
     );
     expect(
       value - replaced.outputs[0].value,
@@ -1331,7 +1356,7 @@ void main() {
       final (party, spend, r) = setup(b);
       b.signer.signs = 0;
       final e = await refused(
-        raiseSpend(b.node, party, b.terms, spend, r, b.keep),
+        raiseSpend(b.node, party, b.terms, spend, r, b.keep, fees: b.node),
       );
       expect(
         e.isKind(want) && e.transaction == null,
@@ -1364,6 +1389,7 @@ void main() {
       c,
       const Raising(feeRate: bulkFeeRate, bulk: true),
       b.keep,
+      fees: b.node,
     );
   });
 
@@ -1386,6 +1412,7 @@ void main() {
         const Raising(),
         b.keep,
         limits: const FeeLimits(maxFeeRateShorsPerVB: 0),
+        fees: b.node,
       ),
       throwsKind(SwapErrorKind.txInvalidAmount),
     );
@@ -1427,6 +1454,7 @@ void main() {
         claim,
         Raising(feeRate: asked),
         b.keep,
+        fees: b.node,
       );
       final fee = claim.outputs[0].value - child.outputs[0].value;
       final wantFee = want * bothSizes(claim, child) - paid;
@@ -1452,6 +1480,7 @@ void main() {
       refund,
       const Raising(),
       b.keep,
+      fees: b.node,
     );
     final fee = testFundedValue - replaced.outputs[0].value;
     final want = largestForm(replaced).estimateFee(estimate);
@@ -1565,6 +1594,7 @@ void main() {
           r,
           b.keep,
           limits: limits,
+          fees: b.node,
         ),
       );
       expect(
@@ -1629,6 +1659,7 @@ void main() {
         r,
         b.keep,
         limits: limits,
+        fees: b.node,
       );
       final fee = c.outputs[0].value - child.outputs[0].value;
       final want = wantRate * bothSizes(c, child) - cPaid;
@@ -1666,6 +1697,7 @@ void main() {
       Raising(inputs: [other]),
       b.keep,
       limits: most,
+      fees: b.node,
     );
     final fee = claim.outputs[0].value + other.value - child.outputs[0].value;
     expect(
@@ -1740,6 +1772,7 @@ void main() {
         r,
         b.keep,
         limits: limits,
+        fees: b.node,
       );
       if (want != null) {
         final e = await refused(call);
@@ -1919,6 +1952,7 @@ void main() {
           spend,
           const Raising(feeRate: 20000),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(
@@ -2027,6 +2061,7 @@ void main() {
         Raising(feeRate: rate),
         b.keep,
         limits: limits,
+        fees: b.node,
       );
       if (want != null) {
         final e = await refused(call);
@@ -2060,6 +2095,7 @@ void main() {
       refund,
       const Raising(feeRate: 2000),
       b.keep,
+      fees: b.node,
     );
     expect(
       testFundedValue - replaced.outputs[0].value,
@@ -2086,6 +2122,7 @@ void main() {
         claim,
         const Raising(feeRate: 20000),
         b.keep,
+        fees: b.node,
       );
       final fee = claim.outputs[0].value - child.outputs[0].value;
       final wantFee = 20000 * bothSizes(claim, child) - paid;
@@ -2135,6 +2172,7 @@ void main() {
         const Raising(feeRate: maxInt64),
         z.keep,
         limits: most,
+        fees: z.node,
       ),
     );
     expect(
@@ -2203,6 +2241,7 @@ void main() {
         claim,
         const Raising(),
         b.keep,
+        fees: b.node,
       );
       final fee = claim.outputs[0].value - child.outputs[0].value;
       final wantFee = want * bothSizes(claim, child) - paid;
@@ -2237,6 +2276,7 @@ void main() {
           claim,
           const Raising(feeRate: 20000),
           b.keep,
+          fees: b.node,
         ),
       );
       expect(

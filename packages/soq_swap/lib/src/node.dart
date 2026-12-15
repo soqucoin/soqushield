@@ -2,6 +2,10 @@
 /// the replies they read (rpc/client.go). The app passes in its own
 /// adapter; the package opens no connection and names no host.
 ///
+/// One method of htlc.Node is not here: FeeRateShorsPerVB. The rate of a
+/// step comes from a `FeeSource` (fee_source.dart), which the calls that
+/// price take beside the node.
+///
 /// The node is the party's own: its answers on the state of the chain are
 /// taken as given once it reports the party's network and that it is
 /// synchronised.
@@ -41,9 +45,6 @@ abstract interface class SoqNode {
 
   /// getblock: the raw JSON text of the block [hash] at [verbosity].
   Future<String> getBlock(String hash, int verbosity);
-
-  /// The node's fee estimate for confirmation within [confTarget] blocks.
-  Future<FeeEstimate> feeRateShorsPerVB(int confTarget);
 
   /// getmempoolentry. Null where the mempool does not hold [txid].
   Future<MempoolEntry?> getMempoolEntry(String txid);
@@ -157,54 +158,6 @@ final class TxOut {
   String toString() =>
       'TxOut($value shors, $confirmations confirmations at $bestBlock, '
       'script $scriptPubKeyHex, coinbase $coinbase)';
-}
-
-/// rpc.FeeEstimate (rpc/client.go:724). The node calls read [nodeRate]
-/// alone.
-final class FeeEstimate {
-  const FeeEstimate({
-    this.rate = 0,
-    this.nodeRate = 0,
-    this.blocks = 0,
-    this.fallback = false,
-    this.clamped = false,
-  });
-
-  /// The rate the adapter builds with, in shors a virtual byte.
-  final int rate;
-
-  /// The node's estimate in shors a virtual byte, rounded up, before any
-  /// clamp; 0 when the node had none.
-  final int nodeRate;
-
-  /// The target the node's estimate was found at; 0 when it had none.
-  final int blocks;
-
-  /// Whether the node had no estimate.
-  final bool fallback;
-
-  /// Whether [nodeRate] lay outside the adapter's range.
-  final bool clamped;
-
-  /// This estimate with the given fields replaced.
-  FeeEstimate copyWith({
-    int? rate,
-    int? nodeRate,
-    int? blocks,
-    bool? fallback,
-    bool? clamped,
-  }) => FeeEstimate(
-    rate: rate ?? this.rate,
-    nodeRate: nodeRate ?? this.nodeRate,
-    blocks: blocks ?? this.blocks,
-    fallback: fallback ?? this.fallback,
-    clamped: clamped ?? this.clamped,
-  );
-
-  @override
-  String toString() =>
-      'FeeEstimate(rate $rate, nodeRate $nodeRate, blocks $blocks, '
-      'fallback $fallback, clamped $clamped)';
 }
 
 /// rpc.MempoolEntry (rpc/client.go:429): what the mempool holds of one

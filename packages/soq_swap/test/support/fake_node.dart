@@ -7,7 +7,10 @@ import 'package:soq_swap/soq_swap.dart';
 
 /// replies: every field a test sets is a reply, every list what the node
 /// was asked or sent. Every method counts in [calls].
-final class FakeNode implements SoqNode {
+///
+/// It is the fee source of the tests too, as Go's fake node answers the
+/// estimate: a test passes it as the node and as `fees`.
+final class FakeNode implements SoqNode, FeeSource {
   FakeNode({required this.info, this.out});
 
   /// A spend of the output that the mempool holds and no block: gettxout

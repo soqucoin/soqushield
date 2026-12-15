@@ -1,6 +1,7 @@
 // The SDK's JSON-RPC client (rpc/client.go at SDK 6f003755e) for the methods
-// SoqNode asks, as a node of the tests: the regtest run reaches a node this
-// process started on the loopback address through it. It lives under test/
+// SoqNode asks and the estimate a FeeSource gives, as a node of the tests:
+// the regtest run reaches a node this process started on the loopback
+// address through it. It lives under test/
 // so that lib/ makes no network call and names no host. It connects to the
 // loopback address and nowhere else, so the remote guard of rpc.Client.Call
 // (rpc/client.go:258-263) has nothing to refuse.
@@ -84,7 +85,7 @@ final class RpcTxIdMismatch implements Exception {
 /// text no node prints: a key is read by the name the node prints, where
 /// Go also takes it in another case, and an amount must be a JSON number,
 /// where json.Number also takes one quoted.
-final class RpcNode implements SoqNode {
+final class RpcNode implements SoqNode, FeeSource {
   RpcNode(
     this.port,
     String user,

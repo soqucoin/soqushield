@@ -67,6 +67,7 @@ void main() {
         SwapSpend(payToAddress: b.payee.address),
         1,
         b.keep,
+        fees: b.node,
       );
       expect(
         testFundedValue - claim.outputs[0].value,
@@ -85,6 +86,7 @@ void main() {
         b.funded.vout,
         SwapSpend(payToAddress: b.payer.address),
         b.keep,
+        fees: b.node,
       );
       expect(
         testFundedValue - refund.outputs[0].value,
@@ -101,6 +103,7 @@ void main() {
         b.terms,
         f,
         b.keep,
+        fees: b.node,
       );
       expect(
         paidBy(f.inputs, funding.transaction),
@@ -144,6 +147,7 @@ void main() {
           SwapSpend(payToAddress: b.payee.address, feeRate: rate, bulk: bulk),
           1,
           b.keep,
+          fees: b.node,
         );
         return (b, tr, null);
       } on SwapException catch (e) {
@@ -163,6 +167,7 @@ void main() {
         b.funded.vout,
         SwapSpend(payToAddress: b.payer.address, feeRate: rate, bulk: bulk),
         b.keep,
+        fees: b.node,
       );
     }
 
@@ -253,6 +258,7 @@ void main() {
         b.preimage,
         SwapSpend(payToAddress: b.payee.address, bulk: bulk),
         b.keep,
+        fees: b.node,
       );
       expect(
         fee(tr),
@@ -274,6 +280,7 @@ void main() {
         b.funded.vout,
         SwapSpend(payToAddress: b.payer.address, bulk: bulk),
         b.keep,
+        fees: b.node,
       );
       expect(
         fee(refunded),
@@ -301,6 +308,7 @@ void main() {
         SwapSpend(payToAddress: b.payee.address),
         1,
         b.keep,
+        fees: b.node,
       ),
       throwsKind(SwapErrorKind.transient),
       reason: "a claim whose estimate fails: the node's error",
@@ -373,6 +381,7 @@ void main() {
       b.terms,
       atEstimate,
       b.keep,
+      fees: b.node,
     );
     final paid = paidBy(atEstimate.inputs, funding.transaction);
     expect(
@@ -404,6 +413,7 @@ void main() {
       atRaised,
       c.keep,
       limits: raised,
+      fees: c.node,
     );
     expect(
       paidBy(atRaised.inputs, paidRaised.transaction),
