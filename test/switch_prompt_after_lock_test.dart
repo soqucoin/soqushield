@@ -240,6 +240,29 @@ void main() {
         reason: 'the open wallet changed under a locked wallet');
   });
 
+  test('a lock that lands before the switch has asked for its credential '
+      'raises no prompt and leaves no guard up', () async {
+    prompt.screenLockCheck = Completer<void>();
+    switching = wallet.openWallet(second.id);
+    await _settle(5);
+
+    await auth.lock();
+    prompt.screenLockCheck!.complete();
+    await _settle(5);
+    expect(prompt.prompts, 0,
+        reason: 'a switch the lock ended asked for the credential');
+    expect(await switching, isFalse);
+
+    auth.unlock(); // the person unlocks on the lock screen
+    cacheKey(); // and sends: the key is cached again
+    // A later departure, within the grace, behind no prompt of the app's.
+    leaveFor(const Duration(seconds: 10));
+    expect(auth.locks, 2,
+        reason: 'the ended switch raised a guard, so the departure read as '
+            'the app\'s own UI');
+    expect(wallet.hasCachedKeypair, isFalse);
+  });
+
   test('a switch prompt answered yes after the lock and the unlock that '
       'followed it opens nothing', () async {
     await tapOpen();
