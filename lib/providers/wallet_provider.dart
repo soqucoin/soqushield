@@ -2051,6 +2051,13 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('[wipeWallet] history not cleared: $e');
     }
     await _wipeResidualPrefsData(); // SS-10: clear residual SharedPreferences data
+    // ⛔ Every service back on the primary slot, after the deletes above
+    // that name the open wallet. This notifier outlives the wipe: the create
+    // or restore that follows stores its phrase in the slot that is open,
+    // and a device with no wallet list opens the primary slot at launch.
+    // Left on an added wallet's id, that phrase would be stored where no
+    // launch reads it.
+    _applyWallet(WalletRecord.primaryId);
     state = const WalletState();
   }
 
