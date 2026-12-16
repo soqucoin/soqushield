@@ -52,6 +52,12 @@ const _most = 25;
 /// reads to word its refusal.
 const _refusal = 'TooManyInputs';
 
+/// What the send screen says over 30 coins of 1 SOQ: 25 of them less the fee
+/// of spending them, 24.906172 SOQ.
+const _mostMessage =
+    'This amount takes more of the payments this wallet received than one '
+    'transaction can spend. The most you can send at once is 24.906172 SOQ.';
+
 /// The fee the builder prices for [inputs] inputs and two outputs at the
 /// relay floor, in koinu.
 int _feeAtFloor(int inputs) => ((10 + inputs * 3750 + 2 * 34) * 100).ceil();
@@ -208,6 +214,7 @@ void main() {
       expect(w.sent.outputs.first.valueSat, 245 * _koinu ~/ 10);
       expect(_laneWeight(w.broadcast!), lessThanOrEqualTo(_bound));
       expect(_laneWeight(w.broadcast!), 98012);
+      expect(TxBuilder.laneWeightFor(inputCount: _most, outputCount: 2), 98012);
     });
 
     test('one coin more than the control spends would be over the bound',
@@ -285,6 +292,127 @@ void main() {
       expect(quote!.inputCount, _most);
       expect(quote.feeSat, _feeAtFloor(_most));
     });
+
+    test('the most one send carries is the 25 largest coins less their fee, '
+        'the largest amount the wallet quotes', () async {
+      final w = await wallet();
+
+      final ceiling = w.builder.soqSendCeiling(feePerKb: _floor);
+
+      expect(ceiling.mostSat, _most * _koinu - _feeAtFloor(_most));
+      expect(ceiling.mostSat, 2490617200);
+      expect(ceiling.heldToWeight, isTrue,
+          reason: 'the 30 coins would carry more in a heavier transaction');
+      final atMost = w.builder
+          .quoteSoqFee(amountSat: ceiling.mostSat, feePerKb: _floor);
+      expect(atMost?.inputCount, _most);
+      expect(
+          w.builder
+              .quoteSoqFee(amountSat: ceiling.mostSat + 1, feePerKb: _floor),
+          isNull);
+    });
+
+    test('a send of the most goes out, the amount as handed and no change',
+        () async {
+      final w = await wallet();
+      final most = w.builder.soqSendCeiling(feePerKb: _floor).mostSat;
+      final quote = w.builder.quoteSoqFee(amountSat: most, feePerKb: _floor)!;
+
+      await w.send(most, maxFeeSat: quote.feeSat);
+
+      expect(w.sent.inputs, hasLength(_most));
+      expect(w.sent.outputs.map((o) => o.valueSat), [most]);
+    });
+  });
+
+  group('the most one send carries', () {
+    Future<SendCeiling> over(List<(int, int)> coins) async {
+      final w = _Wallet();
+      for (final (count, sat) in coins) {
+        await w.coins(count, sat);
+      }
+      return w.builder.soqSendCeiling(feePerKb: _floor);
+    }
+
+    test('from three coins is all three less their fee, and the weight does '
+        'not hold it down', () async {
+      final ceiling = await over([(3, _koinu)]);
+
+      expect(ceiling.mostSat, 3 * _koinu - _feeAtFloor(3));
+      expect(ceiling.heldToWeight, isFalse);
+    });
+
+    test('from exactly 25 coins is all of them less their fee', () async {
+      final ceiling = await over([(_most, _koinu)]);
+
+      expect(ceiling.mostSat, _most * _koinu - _feeAtFloor(_most));
+      expect(ceiling.heldToWeight, isFalse);
+    });
+
+    test('leaves out coins worth less than the fee their input adds, and '
+        'forty of them beside two large coins are not the weight holding it '
+        'down', () async {
+      // An input adds 375,000 koinu of fee at the floor.
+      final ceiling = await over([(2, _koinu), (40, 100000)]);
+
+      expect(ceiling.mostSat, 2 * _koinu - _feeAtFloor(2));
+      expect(ceiling.heldToWeight, isFalse);
+    });
+
+    test('is nothing from no coins, or from coins under their own fee',
+        () async {
+      expect((await over([])).mostSat, 0);
+      expect((await over([])).heldToWeight, isFalse);
+      expect((await over([(30, 100000)])).mostSat, 0);
+      expect((await over([(30, 100000)])).heldToWeight, isFalse);
+    });
+  });
+
+  group('the weight the builder counts', () {
+    test('is the bound the node wallet and the SDK hold, and 25 inputs fit '
+        'it for one, two and three outputs', () {
+      expect(TxBuilder.maxTxLaneWeight, _bound);
+      for (final outputs in [1, 2, 3]) {
+        expect(TxBuilder.maxInputsFor(outputs), _most);
+        expect(
+            TxBuilder.laneWeightFor(inputCount: _most, outputCount: outputs),
+            lessThanOrEqualTo(_bound));
+        expect(
+            TxBuilder.laneWeightFor(
+                inputCount: _most + 1, outputCount: outputs),
+            greaterThan(_bound));
+      }
+    });
+
+    test('is the weight of the bytes broadcast, for one output, two and '
+        'three', () async {
+      // One coin spent whole: the recipient's output alone.
+      final whole = _Wallet();
+      await whole.coins(1, _koinu);
+      await whole.send(_koinu - _feeAtFloor(1));
+      expect(whole.sent.outputs, hasLength(1));
+      expect(TxBuilder.laneWeightFor(inputCount: 1, outputCount: 1),
+          _laneWeight(whole.broadcast!));
+
+      // One coin of two: the recipient and the change.
+      final two = _Wallet();
+      await two.coins(2, _koinu);
+      await two.send(_koinu ~/ 2);
+      expect(two.sent.inputs, hasLength(1));
+      expect(two.sent.outputs, hasLength(2));
+      expect(TxBuilder.laneWeightFor(inputCount: 1, outputCount: 2),
+          _laneWeight(two.broadcast!));
+
+      // USDSOQ: its recipient, its change and the fee coin's change.
+      final usd = _Wallet();
+      await usd.coins(3, _koinu, asset: AssetType.usdsoq);
+      await usd.coins(1, 10 * _koinu);
+      await usd.send(25 * _koinu ~/ 10, asset: AssetType.usdsoq);
+      expect(usd.sent.inputs, hasLength(4));
+      expect(usd.sent.outputs, hasLength(3));
+      expect(TxBuilder.laneWeightFor(inputCount: 4, outputCount: 3),
+          _laneWeight(usd.broadcast!));
+    });
   });
 
   test('control: large coins are taken first, so 30 small coins beside two '
@@ -328,17 +456,21 @@ void main() {
       expect(w.sent.outputs, hasLength(3));
       expect(w.sent.outputs.first.valueSat, 235 * _koinu ~/ 10);
       expect(_laneWeight(w.broadcast!), lessThanOrEqualTo(_bound));
+      expect(TxBuilder.laneWeightFor(inputCount: _most, outputCount: 3),
+          _laneWeight(w.broadcast!));
     });
   });
 
   group('the send screen over 30 coins of 1 SOQ', () {
     /// The screen with [amount] typed and SEND tapped.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
-        WidgetTester tester, String amount) async {
+        WidgetTester tester, String amount,
+        {int coins = 30, bool refuseAtSend = false}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
-      await w.coins(30, _koinu);
-      final wallet = _QuotingWallet(w, balanceSat: 30 * _koinu);
+      await w.coins(coins, _koinu);
+      final wallet = _QuotingWallet(w,
+          balanceSat: coins * _koinu, refuseAtSend: refuseAtSend);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -384,6 +516,48 @@ void main() {
       });
     }
 
+    // 31 SOQ is more than the wallet holds as well.
+    for (final amount in ['25.5', '29', '31']) {
+      testWidgets('$amount SOQ is answered with the most one send carries',
+          (tester) async {
+        final s = await tapSend(tester, amount);
+
+        expect(find.text(_mostMessage), findsOneWidget);
+        expect(find.textContaining('Not enough'), findsNothing);
+        expect(s.auth.prompts, 0);
+        expect(s.w.broadcast, isNull);
+        await leave(tester);
+      });
+    }
+
+    testWidgets('the figure the message names is sent as typed, from 25 '
+        'coins', (tester) async {
+      final s = await tapSend(tester, '24.906172');
+
+      expect(find.textContaining('than one transaction can spend'),
+          findsNothing);
+      expect(s.auth.prompts, 1);
+      expect(s.w.sent.inputs, hasLength(_most));
+      expect(s.w.sent.outputs.map((o) => o.valueSat), [2490617200]);
+      await leave(tester);
+    });
+
+    testWidgets('a refusal by the builder after the credential is named, and '
+        'says nothing was sent', (tester) async {
+      // The coins changed between the quote and the send.
+      final s = await tapSend(tester, '24.5', refuseAtSend: true);
+
+      expect(s.auth.prompts, 1);
+      expect(
+          find.text('This amount takes more of the payments this wallet '
+              'received than one transaction can spend. Nothing was sent. '
+              'Send a smaller amount.'),
+          findsOneWidget);
+      expect(find.textContaining('Transaction failed'), findsNothing);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
     testWidgets('control: 24.5 SOQ asks the credential and is sent as typed',
         (tester) async {
       final s = await tapSend(tester, '24.5');
@@ -392,6 +566,18 @@ void main() {
       expect(s.wallet.approvals, hasLength(1));
       expect(s.w.sent.inputs, hasLength(_most));
       expect(s.w.sent.outputs.first.valueSat, 245 * _koinu ~/ 10);
+      await leave(tester);
+    });
+
+    testWidgets('control: over three coins, an amount the wallet does not '
+        'hold is still answered as not enough', (tester) async {
+      final s = await tapSend(tester, '5', coins: 3);
+
+      expect(find.textContaining('Not enough for the amount plus the network '
+          'fee'), findsOneWidget);
+      expect(find.textContaining('than one transaction can spend'),
+          findsNothing);
+      expect(s.auth.prompts, 0);
       await leave(tester);
     });
   });
@@ -475,6 +661,20 @@ void main() {
       expect(wallet.quoteFee(amountSat: 245 * _koinu ~/ 10)?.inputCount, _most);
     });
 
+    test('the provider reads the most one send carries once it has a rate',
+        () async {
+      final wallet = container.read(walletProvider.notifier);
+      expect(wallet.sendCeiling(), isNull, reason: 'no rate fetched yet');
+
+      await wallet.refreshFeeRate();
+
+      final ceiling = wallet.sendCeiling()!;
+      expect(ceiling.mostSat, 2490617200);
+      expect(ceiling.heldToWeight, isTrue);
+      expect(wallet.quoteFee(amountSat: ceiling.mostSat)?.inputCount, _most);
+      expect(wallet.quoteFee(amountSat: ceiling.mostSat + 1), isNull);
+    });
+
     test('control: a send that takes 25 coins goes out through the provider '
         'with the amount as handed', () async {
       final wallet = container.read(walletProvider.notifier);
@@ -500,7 +700,8 @@ void main() {
 /// and whose send is the builder's, with the rate and the figure the screen
 /// handed over kept in [approvals].
 class _QuotingWallet extends MockWalletNotifier {
-  _QuotingWallet(this.wallet, {required int balanceSat})
+  _QuotingWallet(this.wallet,
+      {required int balanceSat, this.refuseAtSend = false})
       : super(WalletState(
           balance: balanceSat / _koinu,
           blockHeight: 100,
@@ -519,11 +720,19 @@ class _QuotingWallet extends MockWalletNotifier {
   final _Wallet wallet;
   final approvals = <(double, int)>[];
 
+  /// Whether the send finds five more coins of 0.01 SOQ spent first, as a
+  /// coin list that changed since the quote would have it.
+  final bool refuseAtSend;
+
   @override
   FeeQuote? quoteFee({required int amountSat}) => wallet.builder.quoteSoqFee(
         amountSat: amountSat,
         feePerKb: _floor,
       );
+
+  @override
+  SendCeiling? sendCeiling() =>
+      wallet.builder.soqSendCeiling(feePerKb: _floor);
 
   @override
   Future<String> sendTransaction({
@@ -533,6 +742,9 @@ class _QuotingWallet extends MockWalletNotifier {
     int? maxFeeSat,
   }) {
     approvals.add((feePerKb!, maxFeeSat!));
+    if (refuseAtSend) {
+      throw const TooManyInputsException(inputCount: 26, maxInputs: 25);
+    }
     return wallet.builder.sendTransaction(
       toAddress: toAddress,
       amountSat: amountSat,

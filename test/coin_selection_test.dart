@@ -123,16 +123,20 @@ void main() {
   setUp(installSecureStorageMock);
 
   group('a wallet of many small coins can spend', () {
-    test('1.0 SOQ across 100 coins of 0.01 sends 0.2 SOQ', () async {
-      // The exact shape that was refused: largest-first needs 21 inputs, whose
-      // real fee is ~0.079 SOQ. 0.2 + 0.079 = 0.279 SOQ out of 1.0 held.
+    test('1.0 SOQ across 100 coins of 0.01 sends 0.15 SOQ', () async {
+      // The shape that was refused as short of funds: largest-first needs 25
+      // inputs, whose real fee is ~0.094 SOQ. 0.15 + 0.094 = 0.244 SOQ out
+      // of 1.0 held. 25 inputs are the most one transaction takes
+      // (TxBuilder.maxTxLaneWeight); test/send_input_cap_test.dart holds a
+      // send that needs more.
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
       final utxos = await _wallet(rpc, 100, 1000000); // 0.01 SOQ each
       expect(utxos.soqBalance, closeTo(1.0, 1e-9));
 
-      final txid = await _send(TxBuilder(rpc, utxos), 0.2);
+      final txid = await _send(TxBuilder(rpc, utxos), 0.15);
       expect(txid, TxParser.parse(raw!).txid);
+      expect(TxParser.parse(raw!).inputs, hasLength(25));
     });
 
     test('3.0 SOQ across 60 coins of 0.05 sends 1.0 SOQ', () async {

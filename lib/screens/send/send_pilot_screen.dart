@@ -232,6 +232,14 @@ String formatKoinuUp(int koinu, int places) {
   return '$whole.${frac.substring(0, places)}';
 }
 
+/// What the screen says of an amount the wallet holds in more coins than one
+/// transaction spends ([TxBuilder.maxTxLaneWeight]): [mostSat], the most one
+/// send carries, in the network's [ticker].
+String overOneSendMessage(int mostSat, String ticker) =>
+    'This amount takes more of the payments this wallet received than one '
+    'transaction can spend. The most you can send at once is '
+    '${formatKoinu(mostSat)} $ticker.';
+
 class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     with TickerProviderStateMixin, InstrumentFigureMixin {
   final _amountCtrl = TextEditingController();
@@ -425,6 +433,22 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       return;
     }
     final fee = _feeFor(quote);
+    // ⛔ ONE TRANSACTION, AND NO HEAVIER THAN IT MAY BE. The wallet quotes no
+    // send that takes more coins than one transaction spends, and the
+    // builder refuses one. Said here, before the credential, with the most
+    // one send carries. The amount typed is never lowered to it: the person
+    // types the figure they choose, and the next tap quotes that.
+    if (quote == null) {
+      final ceiling = ref.read(walletProvider.notifier).sendCeiling();
+      if (ceiling != null &&
+          ceiling.heldToWeight &&
+          amountSat > ceiling.mostSat) {
+        setState(() => _inFlight = false);
+        _showError(
+            overOneSendMessage(ceiling.mostSat, wallet.network.ticker));
+        return;
+      }
+    }
     if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
@@ -571,6 +595,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('EarlierSendSettled')) {
         msg = 'The send you tried before went through. This one was not '
             'made; check Activity.';
+      } else if (raw.contains('TooManyInputs')) {
+        // The coins changed between the quote and the send: the screen
+        // refuses this before the credential when it can see it.
+        msg = 'This amount takes more of the payments this wallet received '
+            'than one transaction can spend. Nothing was sent. Send a '
+            'smaller amount.';
       } else if (raw.contains('Network error') ||
           raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';

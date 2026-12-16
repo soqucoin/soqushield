@@ -198,7 +198,35 @@ void main() {
     expect(gw.rawRequests, [t]);
   });
 
-  test('120 coins from 120 parents are signed under the public limit',
+  // 25 coins are the most one send takes (TxBuilder.maxTxLaneWeight), so 25
+  // parents are the most it reads.
+  test('25 coins from 25 parents, the most a send takes, are signed under '
+      'the public limit', () async {
+    final gw = _Gw()..limit = 100;
+    final coins = [
+      for (var i = 0; i < 120; i++) _coin(gw.parents.pay(_k, _v1), 0, _k)
+    ];
+    final b = await _builder(gw, coins);
+    final e = await send(b, 24.5, maxFeeSat: 10 * _k);
+    expect(gw.broadcast, hasLength(1), reason: '$e');
+    expect(gw.rawRequests.toSet(), hasLength(25));
+    expect(gw.count, 4,
+        reason: 'two batches of ten and one of five, then the broadcast');
+  });
+
+  test('a send of 25 parents finishes inside the deadline at 300 ms a request',
+      () async {
+    final gw = _Gw()..delay = const Duration(milliseconds: 300);
+    final coins = [
+      for (var i = 0; i < 200; i++) _coin(gw.parents.pay(_k, _v1), 0, _k)
+    ];
+    final b = await _builder(gw, coins);
+    final e = await send(b, 24.5, maxFeeSat: 10 * _k);
+    expect(gw.broadcast, hasLength(1), reason: '$e');
+    expect(gw.rawRequests.toSet(), hasLength(25));
+  });
+
+  test('a send that would read 120 parents is refused before it reads one',
       () async {
     final gw = _Gw()..limit = 100;
     final coins = [
@@ -206,22 +234,10 @@ void main() {
     ];
     final b = await _builder(gw, coins);
     final e = await send(b, 119.0, maxFeeSat: 10 * _k);
-    expect(gw.broadcast, hasLength(1), reason: '$e');
-    expect(gw.rawRequests.toSet(), hasLength(120));
-    expect(gw.count, 13, reason: 'twelve batches of ten, then the broadcast');
+    expect(e, isA<TooManyInputsException>());
+    expect(gw.count, 0);
+    expect(gw.broadcast, isEmpty);
   });
-
-  test('a send of 200 parents finishes inside the deadline at 300 ms a request',
-      () async {
-    final gw = _Gw()..delay = const Duration(milliseconds: 300);
-    final coins = [
-      for (var i = 0; i < 200; i++) _coin(gw.parents.pay(_k, _v1), 0, _k)
-    ];
-    final b = await _builder(gw, coins);
-    final e = await send(b, 199.0, maxFeeSat: 10 * _k);
-    expect(gw.broadcast, hasLength(1), reason: '$e');
-    expect(gw.rawRequests.toSet(), hasLength(200));
-  }, timeout: const Timeout(Duration(seconds: 90)));
 
   test('a request in flight at the deadline still completes after it',
       () async {

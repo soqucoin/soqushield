@@ -199,20 +199,21 @@ void main() {
     expect(sent.feePaid, sent.quote.feeSat);
   });
 
-  test('0.2 SOQ sent from coins of 0.01 SOQ leaves what is left over to the '
+  test('0.15 SOQ sent from coins of 0.01 SOQ leaves what is left over to the '
       'fee quoted', () async {
     // Each coin adds 625,000 koinu past the fee of its own input, so the
-    // 33rd covers the send and what is left over is under that: 617,200.
+    // 25th, the most one transaction takes, covers the send and what is left
+    // over is under that: 617,200.
     final w = _Wallet();
     for (var i = 0; i < 40; i++) {
       await w.coin(1000000);
     }
 
-    final sent = await w.sendAtQuote(20000000);
+    final sent = await w.sendAtQuote(15000000);
 
-    expect(sent.quote.inputCount, 33);
-    expect(sent.outputs, [20000000]);
-    expect(sent.quote.feeSat, 12382800 + 617200);
+    expect(sent.quote.inputCount, 25);
+    expect(sent.outputs, [15000000]);
+    expect(sent.quote.feeSat, 9382800 + 617200);
     expect(sent.feePaid, sent.quote.feeSat);
   });
 
