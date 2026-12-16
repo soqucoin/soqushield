@@ -40,13 +40,20 @@ class _RefusingAuth extends FakeAuthService {
 class _RecordingSession extends MockSessionNotifier {
   static int depth = 0;
   @override
-  Future<T> whileSystemUi<T>(Future<T> Function() action) async {
+  SystemUiGuard raiseSystemUi() {
     depth++;
-    try {
-      return await action();
-    } finally {
-      depth--;
-    }
+    return _RecordedGuard();
+  }
+}
+
+/// A guard of [_RecordingSession], lowered once.
+class _RecordedGuard implements SystemUiGuard {
+  bool _released = false;
+  @override
+  void release() {
+    if (_released) return;
+    _released = true;
+    _RecordingSession.depth--;
   }
 }
 

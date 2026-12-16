@@ -267,9 +267,13 @@ class WalletNotifier extends Notifier<WalletState> {
     });
 
     // A lock ends the display that follows creation: the phrase screen
-    // opened after it reads the stored phrase behind the credential.
+    // opened after it reads the stored phrase behind the credential. It ends
+    // a switch still waiting on its credential too.
     ref.listen(authProvider, (_, next) {
-      if (next.value == AuthStatus.locked) _createdDisplay = null;
+      if (next.value == AuthStatus.locked) {
+        _createdDisplay = null;
+        _endPendingSwitches();
+      }
     });
 
     // Check for existing wallet on startup
@@ -728,6 +732,24 @@ class WalletNotifier extends Notifier<WalletState> {
   /// The wallet that is open right now.
   String get openWalletId => _storageService.walletId;
 
+  /// The guards over the credential prompts of switches still waiting on an
+  /// answer, and the count of locks so far. This notifier lives for the
+  /// whole run, so no screen's dispose lowers the guard of a prompt that
+  /// never answers, as the send and settings screens lower theirs: a lock
+  /// does.
+  final _switchGuards = <SystemUiGuard>{};
+  int _locksSeen = 0;
+
+  /// A lock ends every switch not yet granted: the guard over its prompt
+  /// comes down, and [openWallet] opens nothing whatever the prompt answers.
+  void _endPendingSwitches() {
+    _locksSeen++;
+    for (final guard in _switchGuards) {
+      guard.release();
+    }
+    _switchGuards.clear();
+  }
+
   /// Open another wallet on this device.
   ///
   /// ⛔ THE DEVICE CREDENTIAL IS REQUIRED, and it is asked for BEFORE
@@ -750,9 +772,16 @@ class WalletNotifier extends Notifier<WalletState> {
   ///  4. the pointer is written, then every service follows it;
   ///  5. the new wallet's own network, keys, coins and history are read.
   ///
+  /// A lock ends a switch that is still waiting on its credential. The
+  /// platform keeps the prompt pending while the app is away and shows it
+  /// again on the return, so it can answer yes after the wallet has locked:
+  /// that answer opens nothing, under the lock screen or after the unlock
+  /// that follows.
+  ///
   /// Returns true when the wallet was opened.
   Future<bool> openWallet(String id) async {
     if (id == _storageService.walletId) return true;
+    final locksBefore = _locksSeen;
 
     final wallets = await _storageService.listWallets();
     if (!wallets.any((w) => w.id == id)) {
@@ -767,12 +796,31 @@ class WalletNotifier extends Notifier<WalletState> {
           error: 'Set a screen lock on this device to switch wallets');
       return false;
     }
+    // A lock that landed during the checks above has ended this switch.
+    // It found no guard to lower, so none is raised now and no credential
+    // is asked for under the lock screen.
+    if (_locksSeen != locksBefore) {
+      debugPrint('WALLETS: switch ended by a lock');
+      return false;
+    }
     // The device-credential screen pauses the activity on Android; that
     // pause is the app's own prompt, not the owner leaving, and must neither
-    // lock the app nor clear the key of the wallet still open.
-    final granted = await ref
-        .read(sessionProvider.notifier)
-        .whileSystemUi(auth.authenticateWithBiometrics);
+    // lock the app nor clear the key of the wallet still open. The guard is
+    // held here rather than by [SessionNotifier.whileSystemUi], because a
+    // lock ends this switch and its prompt may then never answer.
+    final guard = ref.read(sessionProvider.notifier).raiseSystemUi();
+    _switchGuards.add(guard);
+    final bool granted;
+    try {
+      granted = await auth.authenticateWithBiometrics();
+    } finally {
+      guard.release();
+      _switchGuards.remove(guard);
+    }
+    if (_locksSeen != locksBefore) {
+      debugPrint('WALLETS: switch ended by a lock');
+      return false;
+    }
     if (!granted) {
       debugPrint('WALLETS: switch refused at the credential');
       return false;
