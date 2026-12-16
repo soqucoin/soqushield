@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/services/address_scan.dart';
 
+import 'witness_version_pin_test.dart' show craftAddress;
+
 const _mainnet =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 const _stagenet =
@@ -111,6 +113,25 @@ void main() {
           '${_mainnet.substring(0, _mainnet.length - 1)}m', SoqNetwork.mainnet);
       expect(wrong.accepted, isFalse);
       expect(wrong.error, contains('checksum'));
+    });
+
+    test('refuses a mainnet address at witness version 5 or 7, for the send '
+        'screen and for the address book, and reads a stagenet one', () {
+      for (final v in [5, 7]) {
+        final onMainnet = craftAddress('sq', v);
+        // The send screen names the wallet's network; the address book names
+        // none and takes the network of the prefix.
+        for (final network in [SoqNetwork.mainnet, null]) {
+          final scan = AddressScan.parse(onMainnet, network);
+          expect(scan.accepted, isFalse, reason: 'v$v, $network');
+          expect(scan.error, contains('witness v$v'));
+        }
+        final onStagenet = craftAddress('ssq', v);
+        for (final network in [SoqNetwork.stagenet, null]) {
+          expect(AddressScan.parse(onStagenet, network).address, onStagenet,
+              reason: 'v$v, $network');
+        }
+      }
     });
   });
 }

@@ -23,7 +23,7 @@ const int kAssetTypeUsdsoq = 0x01;
 const int kOpWitnessV1 = 0x51; // Dilithium single-key
 const int kOpWitnessV7 = 0x57; // USDSOQ holding (0x50 + 7)
 
-/// Witness versions this wallet will send funds to.
+/// Witness versions this wallet will send funds to on [network].
 ///
 /// ⛔ WHY AN ALLOWLIST AND NOT JUST A LENGTH CHECK. Every Soqucoin witness
 /// version shares the same HRP (`sq` / `ssq`), so checking only the HRP and the
@@ -41,16 +41,33 @@ const int kOpWitnessV7 = 0x57; // USDSOQ holding (0x50 + 7)
 ///   v5 — USDSOQ authority marker.  } only usable where the USDSOQ
 ///   v7 — USDSOQ holding.           } deployment is active.
 ///
-/// ⛔ Do NOT widen this set because a version "exists" or because an opcode for
-/// it is active. Add one only when its consensus rule makes outputs of that
-/// version require a real authorization to spend. v2 (PAT attestation) must
-/// never be added: PAT commits to signatures rather than verifying them, so a
-/// v2 output authorizes nothing (bead pat-v2-anyone-can-spend-ae6u).
-const Set<int> kSupportedWitnessVersions = {1, 5, 7};
+/// The set is per network because those rules are. The USDSOQ deployment is
+/// active on stagenet and not on mainnet, so on mainnet nothing makes a v5 or
+/// v7 output require an authorization to spend and the set is v1 alone.
+///
+/// A set is a constant and follows no deployment. If the USDSOQ deployment is
+/// ever scheduled on mainnet, the mainnet set stays v1 alone until the rule is
+/// active there: between the schedule and the activation a v5 or v7 output is
+/// still anyone's to spend. 5 and 7 join the mainnet set in a release made
+/// after the activation, and the sets pinned in
+/// test/witness_version_pin_test.dart change with it. Nodes refuse to relay
+/// an output at a version with no active rule, but that is their policy and
+/// not consensus, so the wallet does not count on it.
+///
+/// ⛔ Do NOT widen a set because a version "exists" or because an opcode for
+/// it is active. Add one only when its consensus rule, on THAT network, makes
+/// outputs of that version require a real authorization to spend. v2 (PAT
+/// attestation) must never be added: PAT commits to signatures rather than
+/// verifying them, so a v2 output authorizes nothing (bead
+/// pat-v2-anyone-can-spend-ae6u).
+Set<int> supportedWitnessVersions(SoqNetwork network) => switch (network) {
+      SoqNetwork.mainnet => const {1},
+      SoqNetwork.stagenet => const {1, 5, 7},
+    };
 
-/// Whether this wallet will send funds to the given witness version.
-bool isSupportedWitnessVersion(int witnessVersion) =>
-    kSupportedWitnessVersions.contains(witnessVersion);
+/// Whether this wallet will send funds to [witnessVersion] on [network].
+bool isSupportedWitnessVersion(int witnessVersion, SoqNetwork network) =>
+    supportedWitnessVersions(network).contains(witnessVersion);
 
 /// Builds and signs Soqucoin transactions using ML-DSA-44 (Dilithium).
 ///
@@ -637,6 +654,8 @@ class TxBuilder {
   ///   - v1 → OP_1 (0x51) — Dilithium single-key (SOQ or legacy USDSOQ)
   ///   - v5 → OP_5 (0x55) — USDSOQ authority marker
   ///   - v7 → OP_7 (0x57) — USDSOQ v7 holding
+  /// Only for a version in [supportedWitnessVersions] of the network this
+  /// builder sends on: v1 alone on mainnet.
   ///
   /// See: soqucoin-build/src/wallet/rpcwallet.cpp:145
   ///      WitnessV1ScriptHash dest(pubkeyHash);
@@ -656,12 +675,14 @@ class TxBuilder {
     // but this is the function that actually mints the scriptPubKey, so it
     // refuses too. Never build a script for a version this chain cannot spend.
     final witVer = decoded.witnessVersion;
-    if (!isSupportedWitnessVersion(witVer)) {
+    final network = _rpc.network;
+    if (!isSupportedWitnessVersion(witVer, network)) {
       throw ArgumentError(
         'Refusing to build a scriptPubKey for witness v$witVer: this chain does '
         'not spend that version, so the output would be anyone-can-spend '
-        '(bead pat-v2-anyone-can-spend-ae6u). Supported: '
-        '${kSupportedWitnessVersions.join(", ")}.',
+        '(bead pat-v2-anyone-can-spend-ae6u). Supported on '
+        '${network.displayName}: '
+        '${supportedWitnessVersions(network).join(", ")}.',
       );
     }
 
@@ -1128,12 +1149,13 @@ class TxBuilder {
       return 'Invalid witness program length: ${program.length} (expected 32)';
     }
 
-    // Reject witness versions this chain does not spend. A well-formed address
-    // at an unsupported version is NOT a valid Soqucoin destination: paying it
-    // creates an anyone-can-spend output whose funds any observer can sweep.
-    // Caught here, at validation time, so nothing reaches script construction.
+    // Reject witness versions this network does not spend. A well-formed
+    // address at an unsupported version is NOT a valid Soqucoin destination:
+    // paying it creates an anyone-can-spend output whose funds any observer
+    // can sweep. Caught here, at validation time, so nothing reaches script
+    // construction. The set is the network's: v5 and v7 pass on stagenet only.
     final witnessVersion = payload[0];
-    if (!isSupportedWitnessVersion(witnessVersion)) {
+    if (!isSupportedWitnessVersion(witnessVersion, network)) {
       return 'Unsupported address type (witness v$witnessVersion). '
           'Sending here would lose your funds. Soqucoin addresses are witness v1.';
     }

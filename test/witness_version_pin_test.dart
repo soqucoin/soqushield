@@ -103,27 +103,41 @@ void main() {
           reason: 'the user must be told this loses funds, not just that it is invalid');
     });
 
-    test('rejects every unsupported version, accepts exactly v1/v5/v7', () {
-      for (int v = 0; v <= 16; v++) {
-        final addr = craftAddress('sq', v);
-        final err = TxBuilder.validateAddress(addr, SoqNetwork.mainnet);
+    test('rejects every unsupported version, accepts exactly the network set',
+        () {
+      for (final n in SoqNetwork.values) {
+        for (int v = 0; v <= 16; v++) {
+          final addr = craftAddress(n.hrp, v);
+          final err = TxBuilder.validateAddress(addr, n);
 
-        if (isSupportedWitnessVersion(v)) {
-          expect(err, isNull, reason: 'v$v is supported but was rejected: $err');
-        } else {
-          expect(err, isNotNull,
-              reason: 'v$v is NOT supported but was accepted — loss-of-funds path');
+          if (isSupportedWitnessVersion(v, n)) {
+            expect(err, isNull,
+                reason: 'v$v is supported on $n but was rejected: $err');
+          } else {
+            expect(err, isNotNull,
+                reason: 'v$v is NOT supported on $n but was accepted — '
+                    'loss-of-funds path');
+          }
         }
       }
     });
 
-    test('the supported set is exactly {1, 5, 7} (drift detector)', () {
-      // Widening this set without a consensus rule that makes the version's
-      // outputs require real authorization is how the v2 hazard was created.
-      expect(kSupportedWitnessVersions, equals({1, 5, 7}));
-      for (int v = 0; v <= 16; v++) {
-        expect(isSupportedWitnessVersion(v), equals(const {1, 5, 7}.contains(v)),
-            reason: 'v$v support flag drifted from the ratified set');
+    test('the supported sets are mainnet {1}, stagenet {1, 5, 7} (drift '
+        'detector)', () {
+      // Widening a set without a consensus rule, on that network, that makes
+      // the version's outputs require real authorization is how the v2 hazard
+      // was created.
+      const ratified = {
+        SoqNetwork.mainnet: {1},
+        SoqNetwork.stagenet: {1, 5, 7},
+      };
+      for (final n in SoqNetwork.values) {
+        expect(supportedWitnessVersions(n), equals(ratified[n]));
+        for (int v = 0; v <= 16; v++) {
+          expect(isSupportedWitnessVersion(v, n),
+              equals(ratified[n]!.contains(v)),
+              reason: 'v$v support flag on $n drifted from the ratified set');
+        }
       }
     });
 
