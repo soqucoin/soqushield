@@ -441,11 +441,23 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
       // A most under the least a send carries is an amount the check above
-      // refuses: it is not offered.
+      // refuses: it is not offered. With no quote, [fee] is the standing
+      // two-input figure, so that most can be under the least while the
+      // least, quoted with the inputs it takes, fits: the wallet is then not
+      // said to hold too little.
+      final leastQuote = most >= TxBuilder.softDustSat
+          ? null
+          : _quoteFor(TxBuilder.softDustSat);
+      final leastFits = leastQuote != null &&
+          !exceedsBalance(
+              TxBuilder.softDustSat, _feeFor(leastQuote), wallet.balance);
       _showError(most >= TxBuilder.softDustSat
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(most)} '
               '${wallet.network.ticker}.'
+          : most > 0 && leastFits
+              ? 'Not enough for the amount plus the network fee. '
+                  'A smaller amount may fit.'
           : most > 0
               ? 'The wallet holds too little to send the smallest amount '
                   '(${formatKoinuPlain(TxBuilder.softDustSat)} '
