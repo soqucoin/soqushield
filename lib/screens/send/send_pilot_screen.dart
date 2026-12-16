@@ -185,6 +185,12 @@ AmountReading readAmount(String text) {
 /// it: the refusal [readAmount] gives.
 String? amountRefusal(String text) => readAmount(text).refusal;
 
+/// What the screen says of an amount under the least a send carries
+/// ([TxBuilder.softDustSat]), in the network's [ticker].
+String belowMinimumMessage(String ticker) =>
+    'The smallest amount you can send is '
+    '${formatKoinuPlain(TxBuilder.softDustSat)} $ticker.';
+
 /// A SOQ figure the wallet holds as a double, a balance or a fee, in koinu,
 /// rounded to the nearest. A send's amount never passes through it:
 /// [readAmount] reads that from the field's text.
@@ -392,6 +398,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       return;
     }
     final wallet = ref.read(walletProvider);
+    // The least a send carries, refused here, before the credential. The
+    // builder holds the same limit for any other caller.
+    if (amountSat < TxBuilder.softDustSat) {
+      _showError(belowMinimumMessage(wallet.network.ticker));
+      return;
+    }
     final recipient = _recipientCtrl.text.trim();
 
     // SB-8: claim the in-flight lock BEFORE the first await.
@@ -452,11 +464,29 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
-      _showError(most > 0
+      // A most under the least a send carries is an amount the check above
+      // refuses: it is not offered. With no quote, [fee] is the standing
+      // two-input figure, so that most can be under the least, or under
+      // nothing, while the least, quoted with the inputs it takes, fits: the
+      // wallet is then not said to hold too little or to miss the fee.
+      final leastQuote = most >= TxBuilder.softDustSat
+          ? null
+          : _quoteFor(TxBuilder.softDustSat);
+      final leastFits = leastQuote != null &&
+          !exceedsBalance(
+              TxBuilder.softDustSat, _feeFor(leastQuote), wallet.balance);
+      _showError(most >= TxBuilder.softDustSat
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(most)} '
               '${wallet.network.ticker}.'
-          : 'Not enough to cover the network fee.');
+          : leastFits
+              ? 'Not enough for the amount plus the network fee. '
+                  'A smaller amount may fit.'
+          : most > 0
+              ? 'The wallet holds too little to send the smallest amount '
+                  '(${formatKoinuPlain(TxBuilder.softDustSat)} '
+                  '${wallet.network.ticker}) and the network fee.'
+              : 'Not enough to cover the network fee.');
       return;
     }
     // No chain tip yet (the network has not answered since boot): a cached
@@ -566,6 +596,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('FeeAboveQuote')) {
         msg = 'The network fee would be above the figure shown. '
             'Check the fee and try again.';
+      } else if (raw.contains('AmountBelowMinimum')) {
+        msg = belowMinimumMessage(ref.read(walletProvider).network.ticker);
       } else if (raw.contains('InputValueMismatch')) {
         msg = 'A coin\'s value from the server does not match the chain. '
             'Nothing was sent.';

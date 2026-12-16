@@ -107,6 +107,17 @@ class TxBuilder {
   /// Change under the limit is therefore not paid out: it stays in the
   /// transaction as fee. The quote counts it, as the builder's check of the
   /// fee paid does.
+  ///
+  /// It is also the least a send carries: the wallet's own floor, set at the
+  /// node's soft dust limit (DEFAULT_DUST_LIMIT, COIN / 100, in the node's
+  /// policy.h). Under 279,500 koinu the node refuses a payee output at
+  /// broadcast. From there to the limit a peer takes the transaction only
+  /// when its fee covers the limit once more: a send whose change is paid
+  /// out does not pay that at the relay floor, and one whose change under
+  /// the limit is left as fee can (one coin of 2,100,000 koinu sending
+  /// 900,000 pays 1,200,000, and peers relay it). The floor refuses both,
+  /// so it refuses some sends a peer would relay. A send of less is refused
+  /// with [AmountBelowMinimumException].
   static const int softDustSat = 1000000;
 
   /// The fee, in koinu, a transaction of [inputCount] inputs and
@@ -255,9 +266,9 @@ class TxBuilder {
   ///
   /// Returns the transaction ID on success, or throws on failure.
   ///
-  /// [amountSat] is the amount in koinu, a whole number of at least one: it
-  /// is the value of the recipient's output, as handed. No amount reaches
-  /// this method as a fraction of a coin.
+  /// [amountSat] is the amount in koinu, a whole number of at least
+  /// [softDustSat]: it is the value of the recipient's output, as handed. No
+  /// amount reaches this method as a fraction of a coin.
   /// [feePerKb] is the rate the caller showed, so the fee is priced at the
   /// rate the person saw and the gateway is not asked a second time.
   /// [maxFeeSat] is the fee figure the caller showed: a selection that would
@@ -278,6 +289,14 @@ class TxBuilder {
     if (amountSat <= 0) {
       throw ArgumentError.value(
           amountSat, 'amountSat', 'A send carries at least one koinu');
+    }
+    // ⛔ THE LEAST A SEND CARRIES, held here for every caller, before any
+    // request and before anything is signed. The amount is refused as it
+    // stands and never raised to the limit: the recipient's output below is
+    // [amountSat] or there is no transaction.
+    if (amountSat < softDustSat) {
+      throw AmountBelowMinimumException(
+          amountSat: amountSat, minimumSat: softDustSat);
     }
 
     // 0. A broadcast whose reply was lost comes first. The network may hold
@@ -1603,6 +1622,21 @@ class FeeAboveQuoteException implements Exception {
   String toString() =>
       'FeeAboveQuote: the send would pay ${feeSat / 100000000} SOQ, '
       'above the ${quotedSat / 100000000} SOQ shown';
+}
+
+/// Thrown, before any request and before anything is signed, when a send's
+/// amount is under the least a send carries ([TxBuilder.softDustSat]).
+class AmountBelowMinimumException implements Exception {
+  final int amountSat;
+  final int minimumSat;
+
+  const AmountBelowMinimumException(
+      {required this.amountSat, required this.minimumSat});
+
+  @override
+  String toString() =>
+      'AmountBelowMinimum: a send of $amountSat koinu, and the least a send '
+      'carries is $minimumSat koinu';
 }
 
 /// Thrown, before anything is signed, when a coin's reported value is not the
