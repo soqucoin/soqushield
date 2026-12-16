@@ -108,12 +108,16 @@ class TxBuilder {
   /// transaction as fee. The quote counts it, as the builder's check of the
   /// fee paid does.
   ///
-  /// It is also the least a send carries. A payee output under the limit
-  /// meets the same two rules: under 279,500 koinu the node refuses the
-  /// transaction at broadcast, and from there to the limit the node takes it
-  /// and, at the fee a send of one to three coins pays at the relay floor,
-  /// its peers do not. A send of less is refused with
-  /// [AmountBelowMinimumException].
+  /// It is also the least a send carries: the wallet's own floor, set at the
+  /// node's soft dust limit (DEFAULT_DUST_LIMIT, COIN / 100, in the node's
+  /// policy.h). Under 279,500 koinu the node refuses a payee output at
+  /// broadcast. From there to the limit a peer takes the transaction only
+  /// when its fee covers the limit once more: a send whose change is paid
+  /// out does not pay that at the relay floor, and one whose change under
+  /// the limit is left as fee can (one coin of 2,100,000 koinu sending
+  /// 900,000 pays 1,200,000, and peers relay it). The floor refuses both,
+  /// so it refuses some sends a peer would relay. A send of less is refused
+  /// with [AmountBelowMinimumException].
   static const int softDustSat = 1000000;
 
   /// The fee, in koinu, a transaction of [inputCount] inputs and

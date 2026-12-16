@@ -1,13 +1,16 @@
-// The least a send carries is the least the network relays.
+// The least a send carries is the wallet's own floor, 0.01 SOQ, the node's
+// soft dust limit.
 //
 // A node refuses as non-standard an address output under 279,500 koinu, so
 // a send of less fails at broadcast, after the credential. It takes a
 // transaction from a peer only when the fee covers 1,000,000 koinu more for
 // each output under 1,000,000 koinu (0.01 SOQ), which a send is not priced
-// for: a send of 279,500 to 999,999 koinu from one to three coins is taken
-// by the node it is broadcast to and by none of its peers. A send under
-// 0.01 SOQ is therefore refused: by the send screen before the credential,
-// and by the builder before any request and before anything is signed.
+// for: a send of 279,500 to 999,999 koinu whose change is paid out is taken
+// by the node it is broadcast to and by none of its peers. One whose change
+// under the limit is left as fee can pay that, and peers relay it; the floor
+// refuses it too. A send under 0.01 SOQ is refused: by the send screen
+// before the credential, and by the builder before any request and before
+// anything is signed.
 
 import 'dart:convert';
 import 'dart:typed_data';
