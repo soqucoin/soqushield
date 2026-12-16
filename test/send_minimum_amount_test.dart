@@ -224,14 +224,15 @@ void main() {
     }
 
     /// The screen over a wallet of one coin of [coinSat] koinu (10 SOQ
-    /// unless given), with [amount] typed and SEND tapped.
+    /// unless given) at [rate] SOQ/kB (the relay floor unless given), with
+    /// [amount] typed and SEND tapped.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
-        {int coinSat = 10 * _koinu}) async {
+        {int coinSat = 10 * _koinu, double rate = _floor}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
       await w.coin(coinSat);
-      final wallet = _QuotingWallet(w, balanceSat: coinSat);
+      final wallet = _QuotingWallet(w, balanceSat: coinSat, rate: rate);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -346,6 +347,43 @@ void main() {
       await leave(tester);
     });
 
+    // One coin of 0.05 SOQ at 0.01 SOQ/kB: the standing two-input fee
+    // (0.076 SOQ) is more than the balance, and 0.01 with its one-input fee
+    // (0.03828 SOQ) fits. The screen does not say the fee is not covered.
+    testWidgets('0.05 SOQ from a wallet of 0.05 SOQ at 0.01 SOQ/kB is refused '
+        'before the credential without saying the fee is not covered, and '
+        '0.01 SOQ then asks the credential', (tester) async {
+      final s = await tapSend(tester, '0.05', coinSat: 5000000, rate: 0.01);
+
+      expect(find.textContaining('Not enough to cover the network fee'),
+          findsNothing);
+      expect(find.textContaining('holds too little'), findsNothing);
+      expect(find.text(_smallerMayFit), findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+
+      await typeAndTap(tester, '0.01');
+
+      expect(s.auth.prompts, 1);
+      expect(s.wallet.approvals, hasLength(1));
+      expect(s.w.outputs.first, _least);
+      await leave(tester);
+    });
+
+    // One coin of 0.04 SOQ at 0.01 SOQ/kB: 0.01 and its one-input fee
+    // (0.04828 SOQ together) do not fit either.
+    testWidgets('control: 0.05 SOQ from a wallet of 0.04 SOQ at 0.01 SOQ/kB '
+        'says the fee is not covered', (tester) async {
+      final s = await tapSend(tester, '0.05', coinSat: 4000000, rate: 0.01);
+
+      expect(find.text('Not enough to cover the network fee.'),
+          findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
     testWidgets('control: 0.01 SOQ asks the credential and is sent as typed',
         (tester) async {
       final s = await tapSend(tester, '0.01');
@@ -359,11 +397,11 @@ void main() {
   });
 }
 
-/// A wallet whose quote is the builder's own, from the coins [wallet] holds,
-/// and whose send is the builder's, with the rate and the figure the screen
-/// handed over kept in [approvals].
+/// A wallet whose rate is [rate], whose quote is the builder's own at that
+/// rate, from the coins [wallet] holds, and whose send is the builder's, with
+/// the rate and the figure the screen handed over kept in [approvals].
 class _QuotingWallet extends MockWalletNotifier {
-  _QuotingWallet(this.wallet, {required int balanceSat})
+  _QuotingWallet(this.wallet, {required int balanceSat, this.rate = _floor})
       : super(WalletState(
           balance: balanceSat / _koinu,
           blockHeight: 100,
@@ -380,12 +418,16 @@ class _QuotingWallet extends MockWalletNotifier {
         ));
 
   final _Wallet wallet;
+  final double rate;
   final approvals = <(double, int)>[];
+
+  @override
+  Future<double> refreshFeeRate() async => rate;
 
   @override
   FeeQuote? quoteFee({required int amountSat}) => wallet.builder.quoteSoqFee(
         amountSat: amountSat,
-        feePerKb: _floor,
+        feePerKb: rate,
       );
 
   @override
