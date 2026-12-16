@@ -1327,6 +1327,16 @@ class WalletNotifier extends Notifier<WalletState> {
     return _txBuilder.quoteSoqFee(amountSat: amountSat, feePerKb: rate);
   }
 
+  /// The most one send carries right now, from the coins this wallet holds
+  /// at the rate [refreshFeeRate] fetched, and whether the weight of one
+  /// transaction is what holds it down: what the send screen says when
+  /// [quoteFee] has no quote for an amount. Null before a rate is fetched.
+  SendCeiling? sendCeiling() {
+    final rate = _feePerKb;
+    if (rate == null) return null;
+    return _txBuilder.soqSendCeiling(feePerKb: rate);
+  }
+
   /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
   ///
   /// Sends [amountSat] koinu to [toAddress], paying no more than [maxFeeSat]

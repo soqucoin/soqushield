@@ -151,10 +151,55 @@ class TxBuilder {
     outputCount: 2,
   );
 
+  /// The heaviest transaction a send builds, in the weight a node's block
+  /// assembly counts in its standard lane: four times the virtual size.
+  ///
+  /// A node refuses at broadcast a transaction heavier than its lane that
+  /// pays less than its bulk rate, 10 SOQ/kB by default, which no fee here
+  /// is priced for. The default lane is 200,000. This is half of it: the
+  /// bound the node's own wallet holds (MAX_WALLET_TX_LANE_WEIGHT) and the
+  /// SDK's payment builder (tx.MaxTxLaneWeight), and the least lane a node
+  /// that runs a wallet starts with. A send whose coins would weigh more is
+  /// refused with [TooManyInputsException], and its amount is never lowered
+  /// to fit.
+  static const int maxTxLaneWeight = 100000;
+
+  /// The weight, as the standard lane counts it, of the transaction this
+  /// builder serializes for [inputCount] inputs and [outputCount] outputs,
+  /// while each count is under 253, which [maxTxLaneWeight] keeps them.
+  ///
+  /// Without the witness: the version (4), the two counts (1 each) and the
+  /// lock time (4); 41 an input (the outpoint 36, the empty scriptSig 1, the
+  /// sequence 4); 43 an output (the value 8, the script's length 1, the
+  /// script 34). The witness: the marker and the flag (2), and 3,741 an
+  /// input (the item count 1, the signature with its hash type 3 + 2,421,
+  /// the key with its prefix 3 + 1,313). The weight is four times the first
+  /// plus the second, and the lane rounds it up to whole virtual bytes.
+  static int laneWeightFor(
+      {required int inputCount, required int outputCount}) {
+    final withoutWitness = 10 + 41 * inputCount + 43 * outputCount;
+    final witness = 2 + 3741 * inputCount;
+    final weight = 4 * withoutWitness + witness;
+    return 4 * ((weight + 3) ~/ 4);
+  }
+
+  /// The most inputs a transaction of [outputCount] outputs takes within
+  /// [maxTxLaneWeight]: 25 for the one to three outputs a send has.
+  static int maxInputsFor(int outputCount) {
+    var inputs = 0;
+    while (laneWeightFor(inputCount: inputs + 1, outputCount: outputCount) <=
+        maxTxLaneWeight) {
+      inputs++;
+    }
+    return inputs;
+  }
+
   /// The fee a SOQ send of [amountSat] pays at [feePerKb] from the coins the
   /// tracker holds now, with the inputs it takes. This is what the send
   /// screen shows, and the bound it then hands [sendTransaction] as
-  /// [maxFeeSat]. Null when the coins do not cover the amount and the fee.
+  /// [maxFeeSat]. Null when the coins do not cover the amount and the fee,
+  /// or cover it only in a transaction heavier than [maxTxLaneWeight], which
+  /// [sendTransaction] refuses: no quote, so no screen approves that send.
   FeeQuote? quoteSoqFee({required int amountSat, required double feePerKb}) {
     final feeRateSatPerKb = (feePerKb * 100000000).round();
     int feeFor(int inputCount) => feeSatFor(
@@ -168,6 +213,12 @@ class TxBuilder {
       assetType: AssetType.soq,
     );
     if (selected == null) return null;
+    // The largest coins were taken first, so no other choice of coins
+    // carries the amount in fewer inputs.
+    if (laneWeightFor(inputCount: selected.length, outputCount: 2) >
+        maxTxLaneWeight) {
+      return null;
+    }
     final feeSat = feeFor(selected.length);
     // Change under the dust threshold is dropped into the fee below, so the
     // quote counts it, as the builder's check of the fee paid does.
@@ -178,6 +229,36 @@ class TxBuilder {
       feePerKb: feePerKb,
       inputCount: selected.length,
       feeSat: feeSat + droppedSat,
+    );
+  }
+
+  /// The most one SOQ send carries at [feePerKb] from the coins the tracker
+  /// holds now: the largest amount [quoteSoqFee] quotes. It is the coins a
+  /// transaction within [maxTxLaneWeight] spends, the largest first, less
+  /// the fee of spending them; a coin worth less than the fee its input adds
+  /// is left out. Zero when no coin covers the fee of spending it.
+  SendCeiling soqSendCeiling({required double feePerKb}) {
+    final feeRateSatPerKb = (feePerKb * 100000000).round();
+    final coins = _utxoService.spendableSoq
+      ..sort((a, b) => b.valueSat.compareTo(a.valueSat));
+    final maxInputs = maxInputsFor(2);
+    var heldSat = 0;
+    var mostSat = 0;
+    var mostAtAnyWeightSat = 0;
+    for (var i = 0; i < coins.length; i++) {
+      heldSat += coins[i].valueSat;
+      final carriesSat = heldSat -
+          feeSatFor(
+            feeRateSatPerKb: feeRateSatPerKb,
+            inputCount: i + 1,
+            outputCount: 2, // recipient + change, as the quote prices
+          );
+      if (carriesSat > mostAtAnyWeightSat) mostAtAnyWeightSat = carriesSat;
+      if (i < maxInputs && carriesSat > mostSat) mostSat = carriesSat;
+    }
+    return SendCeiling(
+      mostSat: mostSat,
+      mostAtAnyWeightSat: mostAtAnyWeightSat,
     );
   }
 
@@ -326,6 +407,20 @@ class TxBuilder {
         );
       }
       selected = sel;
+    }
+
+    // ⛔ NO HEAVIER THAN ONE TRANSACTION MAY BE, held here for every caller,
+    // before a coin is reserved, a parent read or anything signed. Each
+    // selection above took the largest coins first, so no other choice of
+    // coins carries [amountSat] in fewer inputs. The send is refused as it
+    // stands: the amount is never lowered to what would fit, and no second
+    // transaction is made for the rest.
+    if (laneWeightFor(inputCount: selected.length, outputCount: outputCount) >
+        maxTxLaneWeight) {
+      throw TooManyInputsException(
+        inputCount: selected.length,
+        maxInputs: maxInputsFor(outputCount),
+      );
     }
 
     // SB-8: reserve the selected coins for the duration of this send so a
@@ -1500,6 +1595,26 @@ class FeeQuote {
   double get feeSoq => feeSat / 100000000;
 }
 
+/// The most one SOQ send carries from the coins held, as
+/// [TxBuilder.soqSendCeiling] reads it.
+class SendCeiling {
+  /// The largest amount one transaction sends, in koinu; zero when no coin
+  /// covers the fee of spending it.
+  final int mostSat;
+
+  /// The largest amount the coins carry in one transaction of any weight,
+  /// in koinu: the coins taken the largest first, less the fee of spending
+  /// them, leaving out a coin worth less than the fee its input adds. An
+  /// amount above it is more than the coins cover with the fee.
+  final int mostAtAnyWeightSat;
+
+  /// Whether [TxBuilder.maxTxLaneWeight] is what holds [mostSat] down: the
+  /// wallet's coins would carry more in a heavier transaction.
+  bool get heldToWeight => mostAtAnyWeightSat > mostSat;
+
+  const SendCeiling({required this.mostSat, required this.mostAtAnyWeightSat});
+}
+
 /// Thrown, before anything is signed, when the fee a send would pay is above
 /// the figure its caller showed (or above [TxBuilder.defaultMaxFeeSat] when
 /// it showed none).
@@ -1542,6 +1657,22 @@ class InputValueMismatchException implements Exception {
   String toString() =>
       'InputValueMismatch: the value reported for coin $txid:$vout is not '
       'the value its parent transaction holds';
+}
+
+/// Thrown, before a coin is reserved, a parent read or anything signed, when
+/// the coins a send takes would make a transaction heavier than
+/// [TxBuilder.maxTxLaneWeight].
+class TooManyInputsException implements Exception {
+  final int inputCount;
+  final int maxInputs;
+
+  const TooManyInputsException(
+      {required this.inputCount, required this.maxInputs});
+
+  @override
+  String toString() =>
+      'TooManyInputs: the send takes $inputCount coins, and one transaction '
+      'spends $maxInputs at most';
 }
 
 /// Thrown when the wallet doesn't have enough UTXOs for a transaction.
