@@ -200,9 +200,9 @@ void main() {
 
   // 25 coins are the most one send takes (TxBuilder.maxTxLaneWeight), so 25
   // parents are the most it reads.
-  test('25 coins from 25 parents, the most a send takes, are signed under '
-      'the public limit', () async {
-    final gw = _Gw()..limit = 100;
+  test('25 coins from 25 parents, the most a send takes, are read in three '
+      'batches and signed', () async {
+    final gw = _Gw();
     final coins = [
       for (var i = 0; i < 120; i++) _coin(gw.parents.pay(_k, _v1), 0, _k)
     ];

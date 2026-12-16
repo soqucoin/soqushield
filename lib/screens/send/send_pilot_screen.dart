@@ -246,6 +246,21 @@ String overOneSendMessage(int mostSat, String ticker) =>
     'transaction can spend. The most you can send at once is '
     '${formatKoinu(mostSat)} $ticker.';
 
+/// What the screen says of an amount more than the wallet's coins carry with
+/// the fee in a transaction of any weight: [mostSat], the most one send
+/// carries, in the network's [ticker].
+String overCoinsMessage(int mostSat, String ticker) =>
+    'Not enough for the amount plus the network fee. The most you can send '
+    'at once is ${formatKoinu(mostSat)} $ticker.';
+
+/// What the screen says when the most one send carries is under the least a
+/// send carries ([TxBuilder.softDustSat]), in the network's [ticker]: no
+/// figure, since any figure it named would be refused.
+String tooSmallForOneSendMessage(String ticker) =>
+    'The payments this wallet received are too small to send the smallest '
+    'amount (${formatKoinuPlain(TxBuilder.softDustSat)} $ticker) in one '
+    'transaction.';
+
 class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     with TickerProviderStateMixin, InstrumentFigureMixin {
   final _amountCtrl = TextEditingController();
@@ -449,15 +464,21 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // send that takes more coins than one transaction spends, and the
     // builder refuses one. Said here, before the credential, with the most
     // one send carries. The amount typed is never lowered to it: the person
-    // types the figure they choose, and the next tap quotes that.
+    // types the figure they choose, and the next tap quotes that. A most
+    // under the least a send carries is not named; an amount above what the
+    // coins carry at any weight is not enough, not too many coins.
     if (quote == null) {
       final ceiling = ref.read(walletProvider.notifier).sendCeiling();
       if (ceiling != null &&
           ceiling.heldToWeight &&
           amountSat > ceiling.mostSat) {
         setState(() => _inFlight = false);
-        _showError(
-            overOneSendMessage(ceiling.mostSat, wallet.network.ticker));
+        final ticker = wallet.network.ticker;
+        _showError(ceiling.mostSat < TxBuilder.softDustSat
+            ? tooSmallForOneSendMessage(ticker)
+            : amountSat <= ceiling.mostAtAnyWeightSat
+                ? overOneSendMessage(ceiling.mostSat, ticker)
+                : overCoinsMessage(ceiling.mostSat, ticker));
         return;
       }
     }
