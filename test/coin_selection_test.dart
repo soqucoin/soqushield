@@ -158,14 +158,17 @@ void main() {
     test('a multi-input send deducts exactly its own fee', () async {
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
-      final utxos = await _wallet(rpc, 100, 1000000);
-      await _send(TxBuilder(rpc, utxos), 0.2);
+      // Coins of 0.05 SOQ: the 22 this send takes leave 1,742,200 koinu,
+      // change the builder pays out. Coins of 0.01 SOQ always leave less
+      // than 0.01 SOQ, which stays in the fee.
+      final utxos = await _wallet(rpc, 60, 5000000);
+      await _send(TxBuilder(rpc, utxos), 1.0);
 
       // Read the broadcast transaction back with the app's own parser: the
       // fee is what went in minus what came out, and it must equal the fee
       // function evaluated at the REAL input count.
       final tx = TxParser.parse(raw!);
-      final inSat = tx.inputs.length * 1000000;
+      final inSat = tx.inputs.length * 5000000;
       final outSat =
           tx.outputs.fold<int>(0, (sum, o) => sum + o.valueSat);
       final feePaid = inSat - outSat;
@@ -174,7 +177,7 @@ void main() {
           reason: 'the deducted fee must match the priced fee exactly');
       // Recipient + change, and the recipient gets exactly what was asked.
       expect(tx.outputs.length, 2);
-      expect(tx.outputs.first.valueSat, 20000000);
+      expect(tx.outputs.first.valueSat, 100000000);
       expect(outSat, inSat - feePaid);
     });
   });

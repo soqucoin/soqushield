@@ -242,4 +242,31 @@ void main() {
     expect(gateway.broadcast, isNull,
         reason: 'the screen showed ${quote.feeSat} koinu');
   });
+
+  test('a send that leaves under 0.01 SOQ of its coin pays the payee alone, '
+      'at the fee the wallet quoted', () async {
+    final wallet = container.read(walletProvider.notifier);
+    await wallet.refreshFeeRate();
+
+    // After the amount and the 382,800 koinu the transaction is priced at,
+    // the 10 SOQ coin has 500,000 koinu left over.
+    const amountSat = _coinSat - 382800 - 500000;
+    final quote = wallet.quoteFee(amountSat / _koinu)!;
+    expect(quote.feeSat, 882800);
+
+    await wallet.sendTransaction(
+      toAddress: address,
+      amount: amountSat / _koinu,
+      feePerKb: quote.feePerKb,
+      maxFeeSat: quote.feeSat,
+    );
+
+    final outputs = TxParser.parse(gateway.broadcast!).outputs;
+    expect(outputs.map((o) => o.valueSat), [amountSat]);
+    expect(gateway.feePaid, quote.feeSat);
+    // The pending figure is what the send takes off.
+    expect((container.read(walletProvider).pendingBalance * _koinu).round(),
+        -_coinSat,
+        reason: 'the amount and the fee quoted are the whole coin');
+  });
 }
