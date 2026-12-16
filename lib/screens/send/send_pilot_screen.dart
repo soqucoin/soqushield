@@ -185,6 +185,12 @@ AmountReading readAmount(String text) {
 /// it: the refusal [readAmount] gives.
 String? amountRefusal(String text) => readAmount(text).refusal;
 
+/// What the screen says of an amount under the least a send carries
+/// ([TxBuilder.softDustSat]), in the network's [ticker].
+String belowMinimumMessage(String ticker) =>
+    'The smallest amount you can send is '
+    '${formatKoinuPlain(TxBuilder.softDustSat)} $ticker.';
+
 /// A SOQ figure the wallet holds as a double, a balance or a fee, in koinu,
 /// rounded to the nearest. A send's amount never passes through it:
 /// [readAmount] reads that from the field's text.
@@ -384,6 +390,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       return;
     }
     final wallet = ref.read(walletProvider);
+    // The least a send carries, refused here, before the credential. The
+    // builder holds the same limit for any other caller.
+    if (amountSat < TxBuilder.softDustSat) {
+      _showError(belowMinimumMessage(wallet.network.ticker));
+      return;
+    }
     final recipient = _recipientCtrl.text.trim();
 
     // SB-8: claim the in-flight lock BEFORE the first await.
@@ -542,6 +554,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('FeeAboveQuote')) {
         msg = 'The network fee would be above the figure shown. '
             'Check the fee and try again.';
+      } else if (raw.contains('AmountBelowMinimum')) {
+        msg = belowMinimumMessage(ref.read(walletProvider).network.ticker);
       } else if (raw.contains('InputValueMismatch')) {
         msg = 'A coin\'s value from the server does not match the chain. '
             'Nothing was sent.';

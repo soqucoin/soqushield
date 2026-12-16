@@ -1336,7 +1336,9 @@ class WalletNotifier extends Notifier<WalletState> {
   /// caller that shows no figure is held to [TxBuilder.defaultMaxFeeSat].
   ///
   /// Returns the transaction ID on success.
-  /// Throws [FeeAboveQuoteException], before anything is signed, when the
+  /// Throws [AmountBelowMinimumException], before the recovery phrase is
+  /// read, when the amount is under [TxBuilder.softDustSat];
+  /// [FeeAboveQuoteException], before anything is signed, when the
   /// fee would exceed that bound; [InsufficientFundsException] or
   /// [RpcException] on other failures.
   Future<String> sendTransaction({
@@ -1365,6 +1367,13 @@ class WalletNotifier extends Notifier<WalletState> {
     // The send screen refuses before the credential on no chain tip; this is
     // the same rule at the provider, for any other caller.
     if (state.blockHeight == 0) throw StateError('No chain tip yet');
+    // The least a send carries, as the send screen refuses it before the
+    // credential: held here before the coins are fetched and before the
+    // recovery phrase is read, so no key is derived for a send not made.
+    if (amountSat < TxBuilder.softDustSat) {
+      throw AmountBelowMinimumException(
+          amountSat: amountSat, minimumSat: TxBuilder.softDustSat);
+    }
 
     state = state.copyWith(isLoading: true, clearError: true);
 
