@@ -440,11 +440,17 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
-      _showError(most > 0
+      // A most under the least a send carries is an amount the check above
+      // refuses: it is not offered.
+      _showError(most >= TxBuilder.softDustSat
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(most)} '
               '${wallet.network.ticker}.'
-          : 'Not enough to cover the network fee.');
+          : most > 0
+              ? 'The wallet holds too little to send the smallest amount '
+                  '(${formatKoinuPlain(TxBuilder.softDustSat)} '
+                  '${wallet.network.ticker}) and the network fee.'
+              : 'Not enough to cover the network fee.');
       return;
     }
     // No chain tip yet (the network has not answered since boot): a cached

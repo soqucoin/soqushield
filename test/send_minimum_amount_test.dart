@@ -200,14 +200,15 @@ void main() {
   });
 
   group('the send screen', () {
-    /// The screen over a wallet of one 10 SOQ coin, with [amount] typed and
-    /// SEND tapped.
+    /// The screen over a wallet of one coin of [coinSat] koinu (10 SOQ
+    /// unless given), with [amount] typed and SEND tapped.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
-        WidgetTester tester, String amount) async {
+        WidgetTester tester, String amount,
+        {int coinSat = 10 * _koinu}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
-      await w.coin(10 * _koinu);
-      final wallet = _QuotingWallet(w, balanceSat: 10 * _koinu);
+      await w.coin(coinSat);
+      final wallet = _QuotingWallet(w, balanceSat: coinSat);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -255,6 +256,24 @@ void main() {
         await leave(tester);
       });
     }
+
+    // One coin of 0.012 SOQ: 0.01 and its fee do not fit, and what is left
+    // after the fee is under 0.01, which the screen refuses. The refusal
+    // names no amount under the least as one that can be sent.
+    testWidgets('0.01 SOQ from a wallet of 0.012 SOQ is refused before the '
+        'credential, and no amount under 0.01 is offered', (tester) async {
+      final s = await tapSend(tester, '0.01', coinSat: 1200000);
+
+      expect(
+          find.text('The wallet holds too little to send the smallest amount '
+              '(0.01 SOQ) and the network fee.'),
+          findsOneWidget);
+      expect(find.textContaining('The most you can send'), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
 
     testWidgets('control: 0.01 SOQ asks the credential and is sent as typed',
         (tester) async {
