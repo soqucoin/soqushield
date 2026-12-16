@@ -34,6 +34,9 @@ class _Gateway {
   final String address;
   double rate = _floor;
   int feeRequests = 0;
+
+  /// How many times the coin list was fetched.
+  int utxoRequests = 0;
   String? broadcast;
 
   /// The method of every JSON-RPC call, in order.
@@ -82,6 +85,7 @@ class _Gateway {
         }
         if (p == '/api/v2/tip') return _ok({'height': 777});
         if (p == '/api/v2/utxos/$address') {
+          utxoRequests++;
           return _ok({
             'utxos': [
               {
@@ -304,6 +308,7 @@ void main() {
     await wallet.refreshFeeRate();
     final quote = wallet.quoteFee(amountSat: 999999)!;
     gateway.asked.clear();
+    gateway.utxoRequests = 0;
     secureStorageCalls.clear();
 
     await expectLater(
@@ -320,6 +325,8 @@ void main() {
     expect(secureStorageCalls.where((call) => call.contains('mnemonic')),
         isEmpty,
         reason: 'no key is derived for a send that is not made');
+    expect(gateway.utxoRequests, 0,
+        reason: 'the refusal comes before the coin list is fetched');
     expect(gateway.asked, isNot(contains('getrawtransaction')),
         reason: 'no coin is checked against its parent');
     expect(gateway.asked, isNot(contains('sendrawtransaction')));
