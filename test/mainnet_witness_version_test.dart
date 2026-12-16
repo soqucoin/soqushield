@@ -70,7 +70,7 @@ Future<String?> _firstOutputOfSend(SoqNetwork network, String to) async {
   try {
     await TxBuilder(rpc, utxos).sendTransaction(
       toAddress: to,
-      amountSoq: 1.0,
+      amountSat: 100000000,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: own,

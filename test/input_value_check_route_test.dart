@@ -136,7 +136,7 @@ void main() {
     try {
       await b.sendTransaction(
         toAddress: _address,
-        amountSoq: amount,
+        amountSat: (amount * _k).round(),
         secretKey: sk,
         publicKey: pk,
         myAddress: _address,

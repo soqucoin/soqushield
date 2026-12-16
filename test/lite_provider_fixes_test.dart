@@ -669,7 +669,7 @@ void main() {
           .where((t) => t.txid == sendId);
 
       final n = container.read(walletProvider.notifier);
-      final sending = n.sendTransaction(toAddress: recipient, amount: 1.0);
+      final sending = n.sendTransaction(toAddress: recipient, amountSat: 100000000);
       await decoding.future.timeout(const Duration(seconds: 10));
 
       // Broadcast, and the builder still awaits. The indexer lists the send

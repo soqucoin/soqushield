@@ -92,7 +92,7 @@ class _Wallet {
           {int? maxFeeSat, AssetType asset = AssetType.soq}) =>
       builder.sendTransaction(
         toAddress: _address,
-        amountSoq: amountSoq,
+        amountSat: (amountSoq * _koinu).round(),
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,
@@ -310,22 +310,22 @@ class _QuotingWallet extends MockWalletNotifier {
   final approvals = <(double, int)>[];
 
   @override
-  FeeQuote? quoteFee(double amount) => wallet.builder.quoteSoqFee(
-        amountSat: (amount * _koinu).round(),
+  FeeQuote? quoteFee({required int amountSat}) => wallet.builder.quoteSoqFee(
+        amountSat: amountSat,
         feePerKb: _floor,
       );
 
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) {
     approvals.add((feePerKb!, maxFeeSat!));
     return wallet.builder.sendTransaction(
       toAddress: toAddress,
-      amountSoq: amount,
+      amountSat: amountSat,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,

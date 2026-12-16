@@ -108,7 +108,7 @@ Future<int?> _feeOfSend(
   try {
     await TxBuilder(rpc, utxos).sendTransaction(
       toAddress: _address,
-      amountSoq: amountSoq,
+      amountSat: (amountSoq * _koinu).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,

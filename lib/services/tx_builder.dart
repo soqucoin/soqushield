@@ -174,6 +174,9 @@ class TxBuilder {
   ///
   /// Returns the transaction ID on success, or throws on failure.
   ///
+  /// [amountSat] is the amount in koinu, a whole number of at least one: it
+  /// is the value of the recipient's output, as handed. No amount reaches
+  /// this method as a fraction of a coin.
   /// [feePerKb] is the rate the caller showed, so the fee is priced at the
   /// rate the person saw and the gateway is not asked a second time.
   /// [maxFeeSat] is the fee figure the caller showed: a selection that would
@@ -181,7 +184,7 @@ class TxBuilder {
   /// held to [defaultMaxFeeSat].
   Future<String> sendTransaction({
     required String toAddress,
-    required double amountSoq,
+    required int amountSat,
     required Uint8List secretKey,
     required Uint8List publicKey,
     required String myAddress,
@@ -190,7 +193,11 @@ class TxBuilder {
     AssetType assetType = AssetType.soq,
     bool confidential = false,
   }) async {
-    final amountSat = (amountSoq * 100000000).round();
+    // An output of zero koinu or less pays nobody, whoever asks for it.
+    if (amountSat <= 0) {
+      throw ArgumentError.value(
+          amountSat, 'amountSat', 'A send carries at least one koinu');
+    }
 
     // 0. A broadcast whose reply was lost comes first. The network may hold
     // that transaction, and this send may well be the person trying it
@@ -262,7 +269,8 @@ class TxBuilder {
           assetType: AssetType.usdsoq);
       if (u == null) {
         throw InsufficientFundsException(
-          available: _utxoService.usdsoqBalance, requested: amountSoq);
+          available: _utxoService.usdsoqBalance,
+          requested: amountSat / 100000000);
       }
       final s = _utxoService.selectUtxosForVariableFee(
         0,
@@ -295,7 +303,7 @@ class TxBuilder {
         // people hunting for funds that were never missing.
         throw InsufficientFundsException(
           available: _utxoService.soqBalanceSat / 100000000,
-          requested: amountSoq,
+          requested: amountSat / 100000000,
         );
       }
       selected = sel;
@@ -340,7 +348,8 @@ class TxBuilder {
         final soqChange = soqIn - actualFeeSat;
         if (usdsoqChange < 0) {
           throw InsufficientFundsException(
-            available: usdsoqIn / 100000000, requested: amountSoq);
+            available: usdsoqIn / 100000000,
+            requested: amountSat / 100000000);
         }
         if (soqChange < 0) {
           throw InsufficientFundsException(
@@ -379,7 +388,7 @@ class TxBuilder {
         if (changeSat < 0) {
           throw InsufficientFundsException(
             available: totalInputSat / 100000000,
-            requested: amountSoq + (actualFeeSat / 100000000),
+            requested: (amountSat + actualFeeSat) / 100000000,
           );
         }
         outputs.add(_RawOutput(

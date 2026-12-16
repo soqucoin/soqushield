@@ -296,7 +296,7 @@ void main() {
 
     Object? first;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _koinu);
     } catch (e) {
       first = e;
     }
@@ -315,7 +315,7 @@ void main() {
     // The person taps Send again, as the screen told them.
     Object? second;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _koinu);
     } catch (e) {
       second = e;
     }
@@ -404,14 +404,14 @@ void main() {
     // made; the person sends again, and that reply is lost.
     Object? first;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _koinu);
     } catch (e) {
       first = e;
     }
     expect('$first', contains('EarlierSendSettled'));
     Object? second;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _koinu);
     } catch (e) {
       second = e;
     }
@@ -614,7 +614,7 @@ void main() {
         reason: 'no transaction spends its coins, so nothing rules it out');
 
     await expectLater(
-        notifier.sendTransaction(toAddress: recipient, amount: 10),
+        notifier.sendTransaction(toAddress: recipient, amountSat: 10 * _koinu),
         throwsA(isA<BroadcastUnsettledException>()
             .having((e) => e.reason, 'reason', 'min relay fee not met')));
     expect(gw.relayed, isEmpty);

@@ -173,7 +173,7 @@ void main() {
 
     // The screen: one rate request when it opens, then the quote at the tap.
     expect(await wallet.refreshFeeRate(), _floor);
-    final quote = wallet.quoteFee(1.0)!;
+    final quote = wallet.quoteFee(amountSat: _koinu)!;
     expect(quote.feeSat, 382800, reason: 'one input, two outputs, the floor');
 
     // The gateway answers every later request a hundred times higher.
@@ -182,7 +182,7 @@ void main() {
 
     await wallet.sendTransaction(
       toAddress: address,
-      amount: 1.0,
+      amountSat: _koinu,
       feePerKb: quote.feePerKb,
       maxFeeSat: quote.feeSat,
     );
@@ -199,10 +199,10 @@ void main() {
     expect(container.read(walletProvider).balance, 10.0);
 
     await wallet.refreshFeeRate();
-    final quote = wallet.quoteFee(1.0)!;
+    final quote = wallet.quoteFee(amountSat: _koinu)!;
     await wallet.sendTransaction(
       toAddress: address,
-      amount: 1.0,
+      amountSat: _koinu,
       feePerKb: quote.feePerKb,
       maxFeeSat: quote.feeSat,
     );
@@ -220,7 +220,7 @@ void main() {
       () async {
     final wallet = container.read(walletProvider.notifier);
     expect(await wallet.refreshFeeRate(), _floor);
-    final quote = wallet.quoteFee(1.0)!;
+    final quote = wallet.quoteFee(amountSat: _koinu)!;
     expect(quote.feeSat, 382800);
 
     // At the send the quoted coin is gone and the gateway reports another,
@@ -233,7 +233,7 @@ void main() {
     await expectLater(
       wallet.sendTransaction(
         toAddress: address,
-        amount: 1.0,
+        amountSat: _koinu,
         feePerKb: quote.feePerKb,
         maxFeeSat: quote.feeSat,
       ),
@@ -241,6 +241,30 @@ void main() {
     );
     expect(gateway.broadcast, isNull,
         reason: 'the screen showed ${quote.feeSat} koinu');
+  });
+
+  test('a send carries the amount it was handed, to the koinu, at any size',
+      () async {
+    final wallet = container.read(walletProvider.notifier);
+    // One coin of 50,000,000 SOQ. From 33,554,432 SOQ (2^25) a binary
+    // fraction no longer holds every koinu.
+    gateway.coinSat = 50000000 * _koinu;
+    gateway.coinTxid = gateway.parents.pay(gateway.coinSat, gateway.parentSpk);
+
+    final txid = await wallet.sendTransaction(
+      toAddress: address,
+      amountSat: 4000000000003988,
+      feePerKb: _floor,
+      maxFeeSat: 382800,
+    );
+
+    expect(TxParser.parse(gateway.broadcast!).outputs.first.valueSat,
+        4000000000003988,
+        reason: 'the value of the payee output, in koinu');
+    final row = container.read(walletProvider).recentTransactions.first;
+    expect(row.txid, txid);
+    expect(row.amount, 40000000.00003988,
+        reason: 'the Activity row reads the amount sent');
   });
 
   test('a send that leaves under 0.01 SOQ of its coin pays the payee alone, '
@@ -251,12 +275,12 @@ void main() {
     // After the amount and the 382,800 koinu the transaction is priced at,
     // the 10 SOQ coin has 500,000 koinu left over.
     const amountSat = _coinSat - 382800 - 500000;
-    final quote = wallet.quoteFee(amountSat / _koinu)!;
+    final quote = wallet.quoteFee(amountSat: amountSat)!;
     expect(quote.feeSat, 882800);
 
     await wallet.sendTransaction(
       toAddress: address,
-      amount: amountSat / _koinu,
+      amountSat: amountSat,
       feePerKb: quote.feePerKb,
       maxFeeSat: quote.feeSat,
     );

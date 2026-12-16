@@ -63,8 +63,8 @@ class _CountingWallet extends MockWalletNotifier {
   Future<double> refreshFeeRate() async => 0.002;
 
   @override
-  FeeQuote? quoteFee(double amount) => FeeQuote(
-        amountSat: (amount * 100000000).round(),
+  FeeQuote? quoteFee({required int amountSat}) => FeeQuote(
+        amountSat: amountSat,
         feePerKb: 0.002,
         inputCount: 1,
         feeSat: 1234567,
@@ -73,7 +73,7 @@ class _CountingWallet extends MockWalletNotifier {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {

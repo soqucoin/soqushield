@@ -316,10 +316,10 @@ void main() {
   /// and returns what the send takes: the amount and that fee, in koinu.
   Future<int> send(double amount) async {
     await wallet().refreshFeeRate();
-    final quote = wallet().quoteFee(amount)!;
+    final quote = wallet().quoteFee(amountSat: _sat(amount))!;
     await wallet().sendTransaction(
       toAddress: recipient,
-      amount: amount,
+      amountSat: _sat(amount),
       feePerKb: quote.feePerKb,
       maxFeeSat: quote.feeSat,
     );

@@ -173,7 +173,7 @@ void main() {
         [(gateway.coinTxid, TxType.received, 10.0)],
         reason: 'the history lists the coin as a receipt before the send');
 
-    final id = await wallet.sendTransaction(toAddress: recipient, amount: 1.0);
+    final id = await wallet.sendTransaction(toAddress: recipient, amountSat: _koinu);
 
     expect(gateway.broadcast, isNotNull);
     final sendId = TxParser.parse(gateway.broadcast!).txid;

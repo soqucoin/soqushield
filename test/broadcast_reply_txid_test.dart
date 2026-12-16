@@ -77,7 +77,7 @@ Future<String?> _idOfSend(_Gateway gateway) async {
   try {
     return await TxBuilder(rpc, utxos).sendTransaction(
       toAddress: _address,
-      amountSoq: 1.0,
+      amountSat: 100000000,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
