@@ -169,7 +169,8 @@ class RpcService {
   }
 
   /// Broadcast a signed raw transaction hex.
-  /// Returns the transaction ID on success.
+  /// Returns the gateway's reply, which claims to be the transaction ID. A
+  /// caller that holds the bytes computes the ID from them instead.
   Future<String> sendRawTransaction(String txHex) async {
     final result = await _call('sendrawtransaction', [txHex]);
     return result as String;

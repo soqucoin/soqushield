@@ -54,7 +54,32 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
     // Hand the owner's choice back. Not awaited — dispose cannot be async;
     // ScreenCapture orders the platform calls itself.
     _shield.release();
+    // A prompt still up as this screen goes may never answer: its guard
+    // comes down here, as the lock screen's does.
+    for (final guard in _promptGuards) {
+      guard.release();
+    }
+    _promptGuards.clear();
     super.dispose();
+  }
+
+  /// The guards over this screen's pending reveal prompts. A return past the
+  /// grace locks the wallet with a prompt still up and the lock disposes
+  /// this screen; a prompt that then never answers would hold its guard up
+  /// for the rest of the process, and every later departure within the
+  /// grace would read as the app's own UI. [dispose] releases them.
+  final _promptGuards = <SystemUiGuard>{};
+
+  /// Run [prompt], the app's own system UI, under a guard this screen holds.
+  Future<T> _underPrompt<T>(Future<T> Function() prompt) async {
+    final guard = ref.read(sessionProvider.notifier).raiseSystemUi();
+    _promptGuards.add(guard);
+    try {
+      return await prompt();
+    } finally {
+      guard.release();
+      _promptGuards.remove(guard);
+    }
   }
 
   /// ⛔ The recovery phrase is NOT covered by the owner's screenshot setting.
@@ -254,20 +279,25 @@ class _SeedBackupScreenState extends ConsumerState<SeedBackupScreen> {
   Future<void> _onRevealTapped() async {
     if (!_createdDisplay && !kIsWeb) {
       final service = ref.read(authServiceProvider);
-      final ok = await ref
-          .read(sessionProvider.notifier)
-          .whileSystemUi(service.authenticateWithBiometrics);
+      final ok = await _underPrompt(service.authenticateWithBiometrics);
+      // The platform keeps the prompt pending while the app is away, and a
+      // return past the grace locks the wallet under it; the lock routes to
+      // the lock screen, which disposes this one. An answer that comes after
+      // the lock reveals nothing, on a screen that is gone or on one still
+      // on its way out under the locked wallet.
+      if (!mounted) return;
+      if (ref.read(authProvider).asData?.value != AuthStatus.authenticated) {
+        return;
+      }
       if (!ok) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                  'Authentication required to view your recovery phrase'),
-              backgroundColor: Instrument.void2,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Authentication required to view your recovery phrase'),
+            backgroundColor: Instrument.void2,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
         return;
       }
     }

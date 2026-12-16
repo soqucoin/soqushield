@@ -207,9 +207,11 @@ void main() {
       maxFeeSat: quote.feeSat,
     );
 
+    // The send comes off in the pending figure alone, and Home shows the
+    // balance with it.
     final s = container.read(walletProvider);
     final out = _koinu + quote.feeSat;
-    expect((s.balance * _koinu).round(), _coinSat - out,
+    expect((s.displayBalance * _koinu).round(), _coinSat - out,
         reason: 'the send took 1 SOQ and ${quote.feeSat} koinu of fee');
     expect((s.pendingBalance * _koinu).round(), -out);
   });
@@ -263,5 +265,32 @@ void main() {
     expect(row.txid, txid);
     expect(row.amount, 40000000.00003988,
         reason: 'the Activity row reads the amount sent');
+  });
+
+  test('a send that leaves under 0.01 SOQ of its coin pays the payee alone, '
+      'at the fee the wallet quoted', () async {
+    final wallet = container.read(walletProvider.notifier);
+    await wallet.refreshFeeRate();
+
+    // After the amount and the 382,800 koinu the transaction is priced at,
+    // the 10 SOQ coin has 500,000 koinu left over.
+    const amountSat = _coinSat - 382800 - 500000;
+    final quote = wallet.quoteFee(amountSat: amountSat)!;
+    expect(quote.feeSat, 882800);
+
+    await wallet.sendTransaction(
+      toAddress: address,
+      amountSat: amountSat,
+      feePerKb: quote.feePerKb,
+      maxFeeSat: quote.feeSat,
+    );
+
+    final outputs = TxParser.parse(gateway.broadcast!).outputs;
+    expect(outputs.map((o) => o.valueSat), [amountSat]);
+    expect(gateway.feePaid, quote.feeSat);
+    // The pending figure is what the send takes off.
+    expect((container.read(walletProvider).pendingBalance * _koinu).round(),
+        -_coinSat,
+        reason: 'the amount and the fee quoted are the whole coin');
   });
 }

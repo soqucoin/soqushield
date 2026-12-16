@@ -62,10 +62,16 @@ class _CreateAccountPilotScreenState
       return;
     }
 
+    // Read before the first await: a create that stored its wallet goes on
+    // to the account record and the auth status whether or not the screen
+    // is still up, and a screen that has gone cannot read its `ref`.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final authService = container.read(authServiceProvider);
+
     // bead agx: the app locks on every launch via the device screen lock.
     // Creating a wallet on a device WITHOUT one produces an unopenable
     // wallet after restart — require enrollment before creation.
-    if (!await ref.read(authServiceProvider).isDeviceAuthAvailable()) {
+    if (!await authService.isDeviceAuthAvailable()) {
       if (!mounted) return;
       if (!kIsWeb) HapticFeedback.heavyImpact();
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -79,6 +85,7 @@ class _CreateAccountPilotScreenState
       ));
       return;
     }
+    if (!mounted) return;
 
     setState(() => _creating = true);
     if (!kIsWeb) HapticFeedback.mediumImpact();
@@ -88,13 +95,13 @@ class _CreateAccountPilotScreenState
 
     try {
       // Generate PQ wallet with ML-DSA-44 keys
-      await ref.read(walletProvider.notifier).createWallet(name);
+      await container.read(walletProvider.notifier).createWallet(name);
       // The notifier reports a failed create in its state, not by throwing,
       // and the session stays as it was. A refused create stored nothing; one
       // that failed after its store leaves the new phrase stored. The account
       // record (name, date, biometric choice) is written only below, so a
       // failed create leaves the record of a wallet on the device as it was.
-      final error = ref.read(walletProvider).error;
+      final error = container.read(walletProvider).error;
       if (error != null) {
         if (mounted) {
           setState(() => _creating = false);
@@ -108,20 +115,23 @@ class _CreateAccountPilotScreenState
       // The wallet is stored, and the launch finds it by its phrase, not by
       // this record, so a failed write here still goes on to the phrase
       // screen: a retry would be refused and the phrase never shown.
-      final service = ref.read(authServiceProvider);
       try {
-        await service.createAccount(name);
+        await authService.createAccount(name);
         if (!_enableBiometric) {
-          await service.setBiometricEnabled(false);
+          await authService.setBiometricEnabled(false);
         }
       } catch (e) {
         debugPrint('Account record write failed: $e');
       }
 
       // Update auth state — ONLY after wallet is successfully created
-      await ref.read(authProvider.notifier).onAccountCreated();
+      await container.read(authProvider.notifier).onAccountCreated();
 
-      // Navigate to seed backup (user MUST see their recovery phrase)
+      // Navigate to seed backup (user MUST see their recovery phrase). A
+      // screen that has gone opens nothing, and starts no inactivity timer
+      // as the restore does: a created wallet is not timed until its backup
+      // is confirmed (SessionNotifier._startTimer). The status set above is
+      // what locks this one, on a return from the background.
       if (mounted) context.go('/seed-backup');
     } catch (e) {
       debugPrint('Account creation error: $e');

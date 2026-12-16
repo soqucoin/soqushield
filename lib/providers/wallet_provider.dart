@@ -267,9 +267,13 @@ class WalletNotifier extends Notifier<WalletState> {
     });
 
     // A lock ends the display that follows creation: the phrase screen
-    // opened after it reads the stored phrase behind the credential.
+    // opened after it reads the stored phrase behind the credential. It ends
+    // a switch still waiting on its credential too.
     ref.listen(authProvider, (_, next) {
-      if (next.value == AuthStatus.locked) _createdDisplay = null;
+      if (next.value == AuthStatus.locked) {
+        _createdDisplay = null;
+        _endPendingSwitches();
+      }
     });
 
     // Check for existing wallet on startup
@@ -728,6 +732,24 @@ class WalletNotifier extends Notifier<WalletState> {
   /// The wallet that is open right now.
   String get openWalletId => _storageService.walletId;
 
+  /// The guards over the credential prompts of switches still waiting on an
+  /// answer, and the count of locks so far. This notifier lives for the
+  /// whole run, so no screen's dispose lowers the guard of a prompt that
+  /// never answers, as the send and settings screens lower theirs: a lock
+  /// does.
+  final _switchGuards = <SystemUiGuard>{};
+  int _locksSeen = 0;
+
+  /// A lock ends every switch not yet granted: the guard over its prompt
+  /// comes down, and [openWallet] opens nothing whatever the prompt answers.
+  void _endPendingSwitches() {
+    _locksSeen++;
+    for (final guard in _switchGuards) {
+      guard.release();
+    }
+    _switchGuards.clear();
+  }
+
   /// Open another wallet on this device.
   ///
   /// ⛔ THE DEVICE CREDENTIAL IS REQUIRED, and it is asked for BEFORE
@@ -750,9 +772,16 @@ class WalletNotifier extends Notifier<WalletState> {
   ///  4. the pointer is written, then every service follows it;
   ///  5. the new wallet's own network, keys, coins and history are read.
   ///
+  /// A lock ends a switch that is still waiting on its credential. The
+  /// platform keeps the prompt pending while the app is away and shows it
+  /// again on the return, so it can answer yes after the wallet has locked:
+  /// that answer opens nothing, under the lock screen or after the unlock
+  /// that follows.
+  ///
   /// Returns true when the wallet was opened.
   Future<bool> openWallet(String id) async {
     if (id == _storageService.walletId) return true;
+    final locksBefore = _locksSeen;
 
     final wallets = await _storageService.listWallets();
     if (!wallets.any((w) => w.id == id)) {
@@ -767,12 +796,31 @@ class WalletNotifier extends Notifier<WalletState> {
           error: 'Set a screen lock on this device to switch wallets');
       return false;
     }
+    // A lock that landed during the checks above has ended this switch.
+    // It found no guard to lower, so none is raised now and no credential
+    // is asked for under the lock screen.
+    if (_locksSeen != locksBefore) {
+      debugPrint('WALLETS: switch ended by a lock');
+      return false;
+    }
     // The device-credential screen pauses the activity on Android; that
     // pause is the app's own prompt, not the owner leaving, and must neither
-    // lock the app nor clear the key of the wallet still open.
-    final granted = await ref
-        .read(sessionProvider.notifier)
-        .whileSystemUi(auth.authenticateWithBiometrics);
+    // lock the app nor clear the key of the wallet still open. The guard is
+    // held here rather than by [SessionNotifier.whileSystemUi], because a
+    // lock ends this switch and its prompt may then never answer.
+    final guard = ref.read(sessionProvider.notifier).raiseSystemUi();
+    _switchGuards.add(guard);
+    final bool granted;
+    try {
+      granted = await auth.authenticateWithBiometrics();
+    } finally {
+      guard.release();
+      _switchGuards.remove(guard);
+    }
+    if (_locksSeen != locksBefore) {
+      debugPrint('WALLETS: switch ended by a lock');
+      return false;
+    }
     if (!granted) {
       debugPrint('WALLETS: switch refused at the credential');
       return false;
@@ -1071,6 +1119,8 @@ class WalletNotifier extends Notifier<WalletState> {
     final generation = _refreshGeneration;
     // True once a network switch has happened since this refresh started.
     bool stale() => generation != _refreshGeneration;
+    // True once this refresh has written the indexer's two figures.
+    var indexerAnswered = false;
     try {
       debugPrint('REFRESH: address="${state.address.isEmpty ? "(empty)" : state.address.substring(0, 20)}..."');
       // Primary: ElectrumX-backed balance via Cloudflare Worker
@@ -1085,11 +1135,17 @@ class WalletNotifier extends Notifier<WalletState> {
           debugPrint('REFRESH[1/3] ElectrumX balance: ${balResult.confirmedSoq} SOQ (${balResult.confirmedSat} sat)');
           debugPrint('REFRESH[1/3] Pending: ${balResult.unconfirmedSoq} SOQ');
 
-          final effectivePending = balResult.unconfirmedSoq;
+          // The indexer's pair, which Home adds up. The confirmed figure
+          // still counts a coin that a transaction in the mempool spends,
+          // and the unconfirmed figure is what the mempool moves: for a
+          // send, the change less that coin. A send that lands while the
+          // rest of this refresh runs lowers the pending figure, and
+          // nothing below puts it back: this answer is from before it.
           state = state.copyWith(
             balance: balResult.confirmedSoq,
-            pendingBalance: effectivePending,
+            pendingBalance: balResult.unconfirmedSoq,
           );
+          indexerAnswered = true;
 
           // Get block height from ElectrumX
           final tip = await _balanceService.getChainTip();
@@ -1116,17 +1172,6 @@ class WalletNotifier extends Notifier<WalletState> {
           await _settlePendingWithIndexer(generation, tip, electrumUtxos);
           if (stale()) return;
 
-          // ── F6 FIX: Auto-clear pending when confirmed balance already
-          //    reflects the expected post-TX amount ──
-          // When ElectrumX returns unconfirmedSoq == 0 but we still have a
-          // local pendingBalance, the TX has confirmed and the pending is
-          // stale. Clear it to prevent double-counting on the display.
-          if (state.pendingBalance != 0 && effectivePending == 0) {
-            debugPrint('REFRESH F6: Clearing stale pendingBalance='
-                '${state.pendingBalance} (ElectrumX shows 0 unconfirmed)');
-            state = state.copyWith(pendingBalance: 0);
-          }
-
           debugPrint('REFRESH: Complete — balance=${state.balance} SOQ, height=${state.blockHeight}');
           return;
         } catch (e) {
@@ -1148,7 +1193,23 @@ class WalletNotifier extends Notifier<WalletState> {
 
         await _utxoService.refresh(cancelled: stale);
         if (stale()) return;
-        state = state.copyWith(balance: _utxoService.soqBalance);
+        // When the indexer's balance answered and a later step failed, its
+        // pair stays: it counts a payment on its way in, which the tracker
+        // learns only from the indexer's coin list.
+        if (!indexerAnswered) {
+          // The tracker's own pair. Its balance has the coins this wallet's
+          // sends spent off already and counts no unconfirmed coin, so the
+          // figure beside it is the coins not yet confirmed, a send's change
+          // among them. The indexer's pending figure left there would take
+          // the send off a second time.
+          final unconfirmed = _utxoService.utxos
+              .where((u) => u.isSoq && !u.locked && u.confirmations < 1)
+              .toList();
+          state = state.copyWith(
+            balance: _utxoService.soqBalance,
+            pendingBalance: Utxo.totalValue(unconfirmed),
+          );
+        }
       } catch (e) {
         debugPrint('Node fallback also failed: $e');
       }
@@ -1211,15 +1272,10 @@ class WalletNotifier extends Notifier<WalletState> {
         timer.cancel();
         _fastRefreshTimer = null;
 
-        // ── F2 FIX: Always clear pendingBalance when fast-refresh ends ──
-        // The confirmed balance from ElectrumX is the source of truth.
-        // If the TX confirmed, pendingBalance is already 0 (ElectrumX set it).
-        // If it didn't confirm in 60s, clear anyway — the user can refresh
-        // manually. This prevents the stuck "+6.00 pending" ghost display.
-        if (state.hasPendingTx) {
-          debugPrint('FAST-REFRESH: Clearing stale pendingBalance=${state.pendingBalance}');
-          state = state.copyWith(pendingBalance: 0);
-        }
+        // The pending figure stays. Until a refresh answers, it is the only
+        // place a send still unconfirmed is taken off: the confirmed balance
+        // counts the coins it spent. Every refresh that answers writes both
+        // figures again.
         return;
       }
       debugPrint('FAST-REFRESH[$ticks/$maxTicks]: Polling...');
@@ -1371,20 +1427,12 @@ class WalletNotifier extends Notifier<WalletState> {
       // added or deducted twice. The one row is the send's own, at the time
       // and count it was listed with; a sync that could not read the raw
       // transaction lists it as a receipt of its change.
-      final at = state.recentTransactions.indexWhere((t) => t.txid == txid);
-      if (at >= 0) {
-        final listed = state.recentTransactions[at];
-        if (listed.type != TxType.sent || listed.amount != amount) {
-          final updatedHistory = [...state.recentTransactions]
-            ..[at] = WalletTransaction(
-              txid: txid,
-              type: TxType.sent,
-              amount: amount,
-              timestamp: listed.timestamp,
-              confirmations: listed.confirmations,
-            );
-          state = state.copyWith(recentTransactions: updatedHistory);
-          await TxHistoryService.save(updatedHistory);
+      final rows = state.recentTransactions;
+      final listed = _withOwnSendRow(rows, txid, amount);
+      if (listed != null) {
+        if (!identical(listed, rows)) {
+          state = state.copyWith(recentTransactions: listed);
+          await TxHistoryService.save(listed);
         }
         state = state.copyWith(isLoading: false);
         _startFastRefresh();
@@ -1408,12 +1456,18 @@ class WalletNotifier extends Notifier<WalletState> {
       // quote. With no figure, the builder's default bound is taken off,
       // and the send can pay less with no coin changed. The next refresh
       // replaces both figures with the chain's.
+      //
+      // The send comes off once, in the pending figure, as that refresh
+      // will report it: until the send confirms, the indexer's confirmed
+      // figure still counts the coins it spent, and its unconfirmed figure
+      // is the change less those coins. Lowering the balance as well would
+      // take the send off twice in the figure Home shows. The pending
+      // figure moves by the send, so an earlier send still unconfirmed, or
+      // a payment on its way in, stays counted.
       final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
-      final optimisticBalance = state.balance - amount - feeSoq;
       final updatedHistory = [sentTx, ...state.recentTransactions];
       state = state.copyWith(
-        balance: optimisticBalance > 0 ? optimisticBalance : 0,
-        pendingBalance: -(amount + feeSoq),
+        pendingBalance: state.pendingBalance - (amount + feeSoq),
         isLoading: false,
         recentTransactions: updatedHistory,
       );
@@ -1430,7 +1484,8 @@ class WalletNotifier extends Notifier<WalletState> {
     } on EarlierSendSettledException catch (e) {
       // The send tried before this one, whose reply was lost, is on the
       // network, and it is not this send. It joins the history as the send
-      // it was; this one was not made, and the screen says so.
+      // it was, in the place of a row a history sync listed under its id;
+      // this one was not made, and the screen says so.
       debugPrint('SEND[ERROR] $e');
       final earlier = WalletTransaction(
         txid: e.earlier.txid,
@@ -1439,11 +1494,9 @@ class WalletNotifier extends Notifier<WalletState> {
         timestamp: e.earlier.createdAt,
         confirmations: 0,
       );
-      final updatedHistory = [
-        if (!state.recentTransactions.any((t) => t.txid == earlier.txid))
-          earlier,
-        ...state.recentTransactions,
-      ];
+      final updatedHistory = _withOwnSendRow(
+              state.recentTransactions, earlier.txid, earlier.amount) ??
+          [earlier, ...state.recentTransactions];
       state = state.copyWith(
         isLoading: false,
         error: 'Transaction failed: $e',
@@ -1463,6 +1516,31 @@ class WalletNotifier extends Notifier<WalletState> {
     // NOTE: the secret key is the session-scoped _cachedSk. It is NOT zeroed
     // here — the cache is cleared in wipeWallet() and clearKeyCache() when the
     // session ends. Zeroing on every TX would defeat the purpose of caching.
+  }
+
+  /// [rows] with the row of [txid] as the row of a send this wallet made:
+  /// type sent and [amount], at the time and confirmations it was listed
+  /// with. A history sync that finds the send in the address history first
+  /// lists the amount with the fee, or, when it cannot read the raw
+  /// transaction, a receipt of the change coin. No row is added, dropped or
+  /// moved. Null when no row has the id; [rows] itself when its row is
+  /// already the send's own, so that a caller writes nothing.
+  ///
+  /// The caller holds [txid] as a send of this wallet: the id its send
+  /// returned, or the id a broadcast's record holds.
+  static List<WalletTransaction>? _withOwnSendRow(
+      List<WalletTransaction> rows, String txid, double amount) {
+    final at = rows.indexWhere((t) => t.txid == txid);
+    if (at < 0) return null;
+    final listed = rows[at];
+    if (listed.type == TxType.sent && listed.amount == amount) return rows;
+    return [...rows]..[at] = WalletTransaction(
+        txid: txid,
+        type: TxType.sent,
+        amount: amount,
+        timestamp: listed.timestamp,
+        confirmations: listed.confirmations,
+      );
   }
 
   /// Switch network — propagates to ALL services.
@@ -1625,7 +1703,18 @@ class WalletNotifier extends Notifier<WalletState> {
       await _utxoService.markPendingFound(record.txid, scope);
       if (stale()) return;
     }
-    if (state.recentTransactions.any((t) => t.txid == record.txid)) return;
+    // A history sync may have listed the id before this, and not as the
+    // send it is: that row becomes the send's own, and none is added.
+    final rows = state.recentTransactions;
+    final listed =
+        _withOwnSendRow(rows, record.txid, record.amountSat / 100000000);
+    if (listed != null) {
+      if (!identical(listed, rows)) {
+        state = state.copyWith(recentTransactions: listed);
+        await TxHistoryService.save(listed);
+      }
+      return;
+    }
     final updatedHistory = [
       WalletTransaction(
         txid: record.txid,
@@ -2053,6 +2142,13 @@ class WalletNotifier extends Notifier<WalletState> {
       debugPrint('[wipeWallet] history not cleared: $e');
     }
     await _wipeResidualPrefsData(); // SS-10: clear residual SharedPreferences data
+    // ⛔ Every service back on the primary slot, after the deletes above
+    // that name the open wallet. This notifier outlives the wipe: the create
+    // or restore that follows stores its phrase in the slot that is open,
+    // and a device with no wallet list opens the primary slot at launch.
+    // Left on an added wallet's id, that phrase would be stored where no
+    // launch reads it.
+    _applyWallet(WalletRecord.primaryId);
     state = const WalletState();
   }
 
