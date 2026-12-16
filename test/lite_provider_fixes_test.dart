@@ -26,6 +26,7 @@ import 'package:soqushield/providers/wallet_provider.dart';
 import 'package:soqushield/providers/session_provider.dart';
 import 'package:soqushield/services/secure_storage_service.dart';
 import 'package:soqushield/services/tx_history_service.dart';
+import 'package:soqushield/services/tx_parser.dart';
 
 import 'lite_test_support.dart';
 
@@ -611,7 +612,9 @@ void main() {
     test('4l. a send a sync lists while the builder finishes is listed once',
         () async {
       storeWallet(SoqNetwork.mainnet, mainnetAddress);
-      final sendId = 'ef' * 32;
+      // The send's id: the hash of the bytes the gateway is asked to
+      // broadcast, which is the id the builder hands back.
+      late String sendId;
       final recipient = (kat['vectors'] as List)
           .cast<Map<String, dynamic>>()
           .firstWhere((v) =>
@@ -646,6 +649,9 @@ void main() {
               return http.Response(
                   jsonEncode(parents.answer(body['params'] as List)), 200);
             case 'sendrawtransaction':
+              sendId = TxParser.parse(
+                      (body['params'] as List).first as String)
+                  .txid;
               return result(sendId);
             case 'decoderawtransaction':
               // After the broadcast: the builder's own bookkeeping.
@@ -668,7 +674,7 @@ void main() {
 
       // Broadcast, and the builder still awaits. The indexer lists the send
       // and its change; a sync runs.
-      utxos.add(_remoteUtxo('ef', 1, 3.99));
+      utxos.add({..._remoteUtxo('ef', 1, 3.99), 'txid': sendId});
       history.add({'txid': sendId, 'height': 0, 'confirmed': false});
       await n.refreshBalance();
       expect(sendRows(), hasLength(1), reason: 'the sync listed the send');

@@ -126,26 +126,31 @@ void main() {
     test('1.0 SOQ across 100 coins of 0.01 sends 0.2 SOQ', () async {
       // The exact shape that was refused: largest-first needs 21 inputs, whose
       // real fee is ~0.079 SOQ. 0.2 + 0.079 = 0.279 SOQ out of 1.0 held.
-      final rpc = _rpc();
+      String? raw;
+      final rpc = _rpc(broadcast: (h) => raw = h);
       final utxos = await _wallet(rpc, 100, 1000000); // 0.01 SOQ each
       expect(utxos.soqBalance, closeTo(1.0, 1e-9));
 
       final txid = await _send(TxBuilder(rpc, utxos), 0.2);
-      expect(txid, 'f' * 64);
+      expect(txid, TxParser.parse(raw!).txid);
     });
 
     test('3.0 SOQ across 60 coins of 0.05 sends 1.0 SOQ', () async {
       // A second shape the old code refused: it stopped at 21 inputs, priced
       // for 2, and came up short against the 21-input fee. 22 inputs covers it.
-      final rpc = _rpc();
+      String? raw;
+      final rpc = _rpc(broadcast: (h) => raw = h);
       final utxos = await _wallet(rpc, 60, 5000000); // 0.05 SOQ each
-      expect(await _send(TxBuilder(rpc, utxos), 1.0), 'f' * 64);
+      final txid = await _send(TxBuilder(rpc, utxos), 1.0);
+      expect(txid, TxParser.parse(raw!).txid);
     });
 
     test('the common case — few large coins — is unchanged', () async {
-      final rpc = _rpc();
+      String? raw;
+      final rpc = _rpc(broadcast: (h) => raw = h);
       final utxos = await _wallet(rpc, 5, 100000000); // 1 SOQ each
-      expect(await _send(TxBuilder(rpc, utxos), 3.5), 'f' * 64);
+      final txid = await _send(TxBuilder(rpc, utxos), 3.5);
+      expect(txid, TxParser.parse(raw!).txid);
     });
   });
 
