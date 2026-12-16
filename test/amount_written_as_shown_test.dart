@@ -44,11 +44,11 @@ class _RecordingWallet extends MockWalletNotifier {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {
-    sentAmounts.add(amount);
+    sentAmounts.add(amountSat / 100000000);
     return 'ab' * 32;
   }
 }

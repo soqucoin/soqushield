@@ -102,21 +102,45 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
   }
 }
 
-/// Why the amount field's [text] is not sent, or null when the send takes it;
-/// the builder sends it rounded to the koinu. A character other than an ASCII
-/// digit or separator is refused: a
+/// What the amount field's text reads as: [koinu], the amount a send of it
+/// carries, or [refusal], why no send is made for it. One of the two is set.
+class AmountReading {
+  const AmountReading._({this.koinu, this.refusal});
+
+  final int? koinu;
+  final String? refusal;
+}
+
+/// The most a transaction carries, in koinu: the consensus MoneyRange cap
+/// (MAX_MONEY, a per-transaction ceiling), 20,000,000,000 SOQ.
+const int maxAmountSat = 20000000000 * 100000000;
+
+/// The amount field's [text] read to koinu, in whole numbers only: the
+/// digits before the separator count SOQ and the digits after it, eight at
+/// most, count koinu. This is the one place a send's amount comes from. The
+/// koinu it returns are handed to the wallet, its fee quote and the
+/// transaction builder as they are, so the transaction carries the figure as
+/// written.
+///
+/// A character other than an ASCII digit or separator is refused: a
 /// separator or digit outside ASCII, a letter or a sign. Two separators are
 /// refused: in 1,250.5 or 1.250,5 one of them
 /// groups thousands, and reading either as the decimal point sends another
 /// amount. One separator after one to three digits not starting with 0, with
 /// exactly three digits after it, is refused too: 1,250 is 1.25 to a writer
 /// who uses a decimal comma and 1250 to one who groups thousands with it.
-String? amountRefusal(String text) {
+/// More than eight digits after the separator are refused, zeros too: no
+/// transaction carries a ninth decimal place. A figure of zero koinu is
+/// refused, an empty field among them, and so is one above [maxAmountSat].
+AmountReading readAmount(String text) {
+  AmountReading refuse(String why) => AmountReading._(refusal: why);
   if (RegExp('[^0-9.,]').hasMatch(text)) {
-    return 'Write the amount with the digits 0 to 9 and one point or comma';
+    return refuse(
+        'Write the amount with the digits 0 to 9 and one point or comma');
   }
   if (RegExp('[.,]').allMatches(text).length > 1) {
-    return 'Write the amount with one decimal separator and no grouping';
+    return refuse(
+        'Write the amount with one decimal separator and no grouping');
   }
   final grouped =
       RegExp(r'^([1-9][0-9]{0,2})[.,]([0-9]{3})$').firstMatch(text);
@@ -130,27 +154,47 @@ String? amountRefusal(String text) {
         : frac.length == 3
             ? '$whole.${frac}0'
             : '$whole.$frac';
-    return 'Write the amount as $whole${grouped[2]} or as $decimal, '
-        'without grouping';
+    return refuse('Write the amount as $whole${grouped[2]} or as $decimal, '
+        'without grouping');
   }
-  return null;
+  // What is left is ASCII digits around one separator at most. A point and
+  // a comma both read as the decimal point, so the reading does not rest on
+  // the formatter having written the comma as one.
+  final at = text.indexOf(RegExp('[.,]'));
+  final whole =
+      (at < 0 ? text : text.substring(0, at)).replaceFirst(RegExp('^0+'), '');
+  final decimals = at < 0 ? '' : text.substring(at + 1);
+  if (decimals.length > 8) {
+    return refuse('Write the amount with no more than eight decimal places');
+  }
+  // The ceiling is held on the whole SOQ first, by the count of their
+  // digits and then by their value, so no figure, however long, reaches a
+  // parse or a multiplication that would overflow.
+  const tooMuch = 'Amount exceeds maximum supply';
+  const maxSoq = maxAmountSat ~/ 100000000;
+  if (whole.length > '$maxSoq'.length) return refuse(tooMuch);
+  final soq = int.parse('0$whole');
+  if (soq > maxSoq) return refuse(tooMuch);
+  final koinu = soq * 100000000 + int.parse(decimals.padRight(8, '0'));
+  if (koinu > maxAmountSat) return refuse(tooMuch);
+  if (koinu == 0) return refuse('Enter an amount');
+  return AmountReading._(koinu: koinu);
 }
 
-/// The amount the field's [text] is handed to the builder as, before the
-/// builder rounds it to the koinu; null when [amountRefusal] refuses it or it
-/// holds no number.
-double? parseAmount(String text) =>
-    amountRefusal(text) == null ? double.tryParse(text) : null;
+/// Why the amount field's [text] is not sent, or null when the send takes
+/// it: the refusal [readAmount] gives.
+String? amountRefusal(String text) => readAmount(text).refusal;
 
-/// A SOQ figure in koinu, rounded to the nearest koinu as the transaction
-/// builder rounds the amount it is handed.
+/// A SOQ figure the wallet holds as a double, a balance or a fee, in koinu,
+/// rounded to the nearest. A send's amount never passes through it:
+/// [readAmount] reads that from the field's text.
 int toKoinu(double soq) => (soq * 100000000).round();
 
-/// Whether [amount] plus [fee] is more than [balance], compared in whole koinu
-/// so a binary fraction (0.1 + 0.005 = 0.10500000000000001) never refuses an
-/// amount that fits exactly.
-bool exceedsBalance(double amount, double fee, double balance) =>
-    toKoinu(amount) + toKoinu(fee) > toKoinu(balance);
+/// Whether [amountSat] plus [fee] is more than [balance], compared in whole
+/// koinu so a binary fraction (0.1 + 0.005 = 0.10500000000000001) never
+/// refuses an amount that fits exactly.
+bool exceedsBalance(int amountSat, double fee, double balance) =>
+    amountSat + toKoinu(fee) > toKoinu(balance);
 
 /// [koinu] as SOQ, exact to the koinu, with trailing zeros past the fourth
 /// decimal dropped. Nothing is rounded up, so the figure always fits.
@@ -161,6 +205,17 @@ String formatKoinu(int koinu) {
     frac = frac.substring(0, frac.length - 1);
   }
   return '$whole.$frac';
+}
+
+/// [koinu] as SOQ, exact to the koinu, in the fewest digits: no trailing
+/// zero and, on a whole figure, no point. The SENT screen's figure.
+String formatKoinuPlain(int koinu) {
+  final whole = koinu ~/ 100000000;
+  final frac = (koinu % 100000000)
+      .toString()
+      .padLeft(8, '0')
+      .replaceFirst(RegExp(r'0+$'), '');
+  return frac.isEmpty ? '$whole' : '$whole.$frac';
 }
 
 /// [koinu] as SOQ to [places] decimal places (at most eight), rounded up, so
@@ -195,6 +250,10 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   /// The recipient the broadcast transaction carried, for the SENT screen's
   /// offer to save it. Set beside the amount, from the same checked string.
   String _sentTo = '';
+
+  /// The koinu the broadcast transaction carried, for the SENT screen's
+  /// figure: what the wallet was handed, whatever the field holds by then.
+  int _sentSat = 0;
 
   /// The fee rate the wallet fetched when this screen opened, in SOQ/kB.
   /// Null until it answers; the screen shows its standing figure meanwhile.
@@ -285,12 +344,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     }
   }
 
-  /// The wallet's quote for [amount] from the coins it holds, once this
+  /// The wallet's quote for [amountSat] from the coins it holds, once this
   /// screen's rate request has answered; null before, or when the coins do
   /// not cover the send.
-  FeeQuote? _quoteFor(double amount) => _feePerKb == null
+  FeeQuote? _quoteFor(int amountSat) => _feePerKb == null
       ? null
-      : ref.read(walletProvider.notifier).quoteFee(amount);
+      : ref.read(walletProvider.notifier).quoteFee(amountSat: amountSat);
 
   /// The fee this send pays, in SOQ: [quote], which is also the most the
   /// transaction may pay. With no quote, the standing two-input figure, so
@@ -311,31 +370,21 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     return '${formatKoinuUp(koinu, places)} $ticker';
   }
 
-  /// Maximum sendable amount — the consensus MoneyRange cap (MAX_MONEY, a
-  /// per-transaction ceiling).
-  static const _maxAmount = 20000000000.0;
-
   Future<void> _startSigning() async {
     // SB-8: reject a second tap while a send is already in flight.
     if (_inFlight) return;
 
-    final refusal = amountRefusal(_amountCtrl.text);
-    if (refusal != null) {
-      _showError(refusal);
+    // ⛔ THE AMOUNT IS READ HERE, once, from the text on screen, to whole
+    // koinu. Every use below, the quote, the balance check and the send,
+    // takes this number, and nothing reads the amount field again.
+    final reading = readAmount(_amountCtrl.text);
+    final amountSat = reading.koinu;
+    if (amountSat == null) {
+      _showError(reading.refusal!);
       return;
     }
-    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final wallet = ref.read(walletProvider);
     final recipient = _recipientCtrl.text.trim();
-
-    if (amount <= 0) {
-      _showError('Enter an amount');
-      return;
-    }
-    if (amount > _maxAmount) {
-      _showError('Amount exceeds maximum supply');
-      return;
-    }
 
     // SB-8: claim the in-flight lock BEFORE the first await.
     setState(() => _inFlight = true);
@@ -369,14 +418,14 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       return;
     }
     final quote = _drawnQuote;
-    if (!_sameQuote(quote, _quoteFor(amount))) {
+    if (!_sameQuote(quote, _quoteFor(amountSat))) {
       setState(() => _inFlight = false);
       _showError('The network fee changed. Check the new fee and tap Send '
           'again.');
       return;
     }
     final fee = _feeFor(quote);
-    if (quote == null || exceedsBalance(amount, fee, wallet.balance)) {
+    if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
       final most = toKoinu(wallet.balance) - toKoinu(fee);
       _showError(most > 0
@@ -429,7 +478,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     pulse.repeat();
 
     // CRITICAL: await so the build cycle runs between phase transitions.
-    await _broadcastTransaction(recipient, amount, quote);
+    await _broadcastTransaction(recipient, amountSat, quote);
   }
 
   /// Whether [a] and [b] hold the send to the same amount, rate and fee.
@@ -442,7 +491,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
           a.feeSat == b.feeSat);
 
   Future<void> _broadcastTransaction(
-      String recipient, double amount, FeeQuote quote) async {
+      String recipient, int amountSat, FeeQuote quote) async {
     // Pause session timeout during signing (Halborn FIND-021).
     final session = ref.read(sessionProvider.notifier);
     session.pauseForTransaction();
@@ -450,7 +499,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     try {
       final txid = await ref.read(walletProvider.notifier).sendTransaction(
             toAddress: recipient,
-            amount: amount,
+            amountSat: amountSat,
             feePerKb: quote.feePerKb,
             maxFeeSat: quote.feeSat,
           );
@@ -458,6 +507,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       if (!mounted) return;
       _txHash = txid;
       _sentTo = recipient;
+      _sentSat = amountSat;
       pulse.stop();
       setState(() => _phase = 2);
       HapticFeedback.heavyImpact();
@@ -579,11 +629,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final balance = wallet.balance;
 
     // ── the transaction, live, for the anatomy figure ──
-    final amount = parseAmount(_amountCtrl.text) ?? 0;
-    final quote = _quoteFor(amount);
+    final amountSat = readAmount(_amountCtrl.text).koinu ?? 0;
+    final quote = _quoteFor(amountSat);
     _drawnQuote = quote;
     final fee = _feeFor(quote);
-    final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
+    final overspend = amountSat > 0 && exceedsBalance(amountSat, fee, balance);
+    // The rails are drawn to two decimals, from the koinu.
+    final amount = amountSat / 100000000;
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
     // Hidden balances stay hidden here too: the spendable rail is the
     // holdings, and the change rail is the holdings less this send. The
@@ -855,7 +907,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
                 Text('SENT',
                     style: Instrument.eyebrow(size: 14)),
                 const SizedBox(height: 12),
-                Text('${_amountCtrl.text} ${wallet.network.ticker}',
+                Text('${formatKoinuPlain(_sentSat)} ${wallet.network.ticker}',
                     style: const TextStyle(
                         color: Instrument.readout,
                         fontSize: 30,
@@ -1057,7 +1109,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final show = ref.watch(displayPrefsProvider.select((p) => p.showFiat));
     if (network != SoqNetwork.mainnet || !show) return const SizedBox.shrink();
 
-    final amount = parseAmount(_amountCtrl.text) ?? 0;
+    final amount = (readAmount(_amountCtrl.text).koinu ?? 0) / 100000000;
     final currency = ref.watch(fiatCurrencyProvider);
     final price = ref.watch(livePriceProvider);
     final value = price?.valueOf(amount);

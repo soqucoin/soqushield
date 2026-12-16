@@ -73,7 +73,7 @@ Future<_Send> _send(SoqNetwork network, int version) async {
   try {
     await TxBuilder(rpc, utxos).sendTransaction(
       toAddress: craftAddress(network.hrp, version),
-      amountSoq: 1.0,
+      amountSat: 100000000,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: own,

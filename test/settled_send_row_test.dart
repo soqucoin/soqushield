@@ -273,7 +273,7 @@ void main() {
     final notifier = container.read(walletProvider.notifier);
 
     await expectLater(
-        notifier.sendTransaction(toAddress: recipient, amount: 50),
+        notifier.sendTransaction(toAddress: recipient, amountSat: 50 * 100000000),
         throwsA(isA<BroadcastReplyLostException>()));
     final txid = record()!['txid'] as String;
     final raw = record()!['hex'] as String;
@@ -322,7 +322,7 @@ void main() {
   /// the node already holds them, and this send is not made.
   Future<void> settledByDifferentSend(_Listed listed) async {
     await expectLater(
-        listed.notifier.sendTransaction(toAddress: recipient, amount: 10),
+        listed.notifier.sendTransaction(toAddress: recipient, amountSat: 10 * 100000000),
         throwsA(isA<EarlierSendSettledException>()));
     expect(record(), isNull, reason: 'the builder settled the record');
     expect(listed.gw.relayedHex, hasLength(1),

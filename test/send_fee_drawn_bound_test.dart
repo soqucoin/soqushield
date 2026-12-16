@@ -72,11 +72,11 @@ class _OneRateWallet extends MockWalletNotifier {
   }
 
   @override
-  FeeQuote? quoteFee(double amount) {
+  FeeQuote? quoteFee({required int amountSat}) {
     final rate = _feePerKb;
     if (rate == null) return null;
     return FeeQuote(
-      amountSat: (amount * _koinu).round(),
+      amountSat: amountSat,
       feePerKb: rate,
       inputCount: 1,
       feeSat: (rate * 3.8 * _koinu).round(),
@@ -86,7 +86,7 @@ class _OneRateWallet extends MockWalletNotifier {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {
@@ -336,11 +336,11 @@ void main() {
     expect(rateReplies, hasLength(2));
     rateReplies[1].complete(0.001);
     expect(await up, 0.001);
-    final shown = notifier.quoteFee(50)!;
+    final shown = notifier.quoteFee(amountSat: 50 * _koinu)!;
 
     rateReplies[0].complete(1.0);
     final leftRate = await left;
-    final atTap = notifier.quoteFee(50)!;
+    final atTap = notifier.quoteFee(amountSat: 50 * _koinu)!;
 
     expect(
       atTap.feeSat,

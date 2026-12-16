@@ -148,7 +148,7 @@ void main() {
     try {
       await (await _wallet(outpoints, reported)).sendTransaction(
         toAddress: _address,
-        amountSoq: 10.0,
+        amountSat: 10 * _k,
         secretKey: sk,
         publicKey: pk,
         myAddress: _address,
@@ -244,7 +244,7 @@ void main() {
               inputCheckDeadline: const Duration(milliseconds: 450)))
           .sendTransaction(
         toAddress: _address,
-        amountSoq: 10.0,
+        amountSat: 10 * _k,
         secretKey: sk,
         publicKey: pk,
         myAddress: _address,

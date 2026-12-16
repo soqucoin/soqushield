@@ -101,7 +101,7 @@ const int _shownFeeSat = 10 * 100000000;
 
 Future<String> _sendUsdsoq(TxBuilder b, double amount) => b.sendTransaction(
       toAddress: _address,
-      amountSoq: amount,
+      amountSat: (amount * 100000000).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
@@ -111,7 +111,7 @@ Future<String> _sendUsdsoq(TxBuilder b, double amount) => b.sendTransaction(
 
 Future<String> _send(TxBuilder b, double amountSoq) => b.sendTransaction(
       toAddress: _address,
-      amountSoq: amountSoq,
+      amountSat: (amountSoq * 100000000).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
