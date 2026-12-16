@@ -386,7 +386,7 @@ void main() {
       ('12.50', '12.5 SOQ', ''),
       ('.5', '0.5 SOQ', ''),
       ('5.', '5 SOQ', ''),
-      ('0.00000001', '0.00000001 SOQ', 'control: '),
+      ('0.01000001', '0.01000001 SOQ', 'control: '),
       ('1250', '1250 SOQ', 'control: '),
     ]) {
       testWidgets('${control}the SENT screen writes a typed $typed as '
@@ -425,7 +425,7 @@ void main() {
   group('the transaction builder', () {
     // Under 33,554,432 SOQ a binary fraction still holds every koinu.
     for (final (text, control) in [
-      ('0.00000001', 'control: '),
+      ('0.01000001', 'control: '),
       ('1.12345678', 'control: '),
       ('33554432.00039595', ''),
       ('40000000.00003988', ''),

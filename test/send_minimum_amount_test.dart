@@ -1,0 +1,451 @@
+// The least a send carries is the wallet's own floor, 0.01 SOQ, the node's
+// soft dust limit.
+//
+// A node refuses as non-standard an address output under 279,500 koinu, so
+// a send of less fails at broadcast, after the credential. It takes a
+// transaction from a peer only when the fee covers 1,000,000 koinu more for
+// each output under 1,000,000 koinu (0.01 SOQ), which a send is not priced
+// for: a send of 279,500 to 999,999 koinu whose change is paid out, priced
+// at the relay floor, is taken by the node it is broadcast to and by none of
+// its peers. One whose change under the limit is left as fee can pay that,
+// and peers relay it; the floor refuses it too. A send under 0.01 SOQ is
+// refused: by the send screen before the credential, and by the builder
+// before any request and before anything is signed.
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soqushield/models/utxo.dart';
+import 'package:soqushield/models/wallet_keys.dart';
+import 'package:soqushield/providers/auth_provider.dart';
+import 'package:soqushield/providers/session_provider.dart';
+import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/screens/send/send_pilot_screen.dart';
+import 'package:soqushield/services/rpc_service.dart';
+import 'package:soqushield/services/tx_builder.dart';
+import 'package:soqushield/services/tx_parser.dart';
+import 'package:soqushield/services/utxo_service.dart';
+import 'package:soqushield/theme/instrument.dart';
+
+import 'lite_test_support.dart';
+
+const _address =
+    'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
+const _koinu = 100000000;
+const _floor = 0.001;
+
+/// 0.01 SOQ, in koinu.
+const _least = 1000000;
+
+/// What the builder says of an amount under the least, and what the send
+/// screen reads to word its refusal.
+const _refusal = 'AmountBelowMinimum';
+
+/// What the send screen says when the typed amount and its fee do not fit
+/// and 0.01 SOQ with its own fee does.
+const _smallerMayFit =
+    'Not enough for the amount plus the network fee. A smaller amount may '
+    'fit.';
+
+/// A builder over confirmed coins, behind a gateway that keeps every call it
+/// is asked and what it is asked to broadcast.
+class _Wallet {
+  final parents = TestParents();
+  final asked = <String>[];
+  String? broadcast;
+
+  late final RpcService rpc = RpcService(
+    client: rpcMock((body) async {
+      asked.add(body['method'] as String);
+      switch (body['method']) {
+        case 'getrawtransaction':
+          return http.Response(
+              json.encode(parents.answer(body['params'] as List)), 200);
+        case 'sendrawtransaction':
+          broadcast = (body['params'] as List).first as String;
+          return http.Response(
+              json.encode({'result': 'f' * 64, 'error': null}), 200);
+        default:
+          return http.Response(
+              json.encode({'result': null, 'error': null}), 200);
+      }
+    }),
+    network: SoqNetwork.mainnet,
+  );
+  late final UtxoService utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
+  late final TxBuilder builder = TxBuilder(rpc, utxos);
+
+  Future<void> coin(int sat, {AssetType asset = AssetType.soq}) {
+    final txid = parents.pay(sat, '5120${'bb' * 32}');
+    return utxos.addUtxo(Utxo(
+      txid: txid,
+      vout: 0,
+      value: sat / _koinu,
+      valueSat: sat,
+      scriptPubKey: '5120${'bb' * 32}',
+      address: _address,
+      confirmations: 6,
+      assetType: asset,
+    ));
+  }
+
+  Future<String> send(int amountSat,
+          {int? maxFeeSat, AssetType asset = AssetType.soq}) =>
+      builder.sendTransaction(
+        toAddress: _address,
+        amountSat: amountSat,
+        secretKey: Uint8List(WalletKeys.secKeySize),
+        publicKey: Uint8List(WalletKeys.pubKeySize),
+        myAddress: _address,
+        feePerKb: _floor,
+        maxFeeSat: maxFeeSat,
+        assetType: asset,
+      );
+
+  /// A SOQ send as the send screen makes it: the quote for [amountSat], then
+  /// the send at the quote's rate, held to the quote's figure.
+  Future<String> sendAtQuote(int amountSat) {
+    final quote = builder.quoteSoqFee(amountSat: amountSat, feePerKb: _floor)!;
+    return send(amountSat, maxFeeSat: quote.feeSat);
+  }
+
+  /// The value of each output of the broadcast transaction, in order.
+  List<int> get outputs =>
+      TxParser.parse(broadcast!).outputs.map((o) => o.valueSat).toList();
+}
+
+/// A refusal that names the amount as under the least.
+final _belowTheLeast = throwsA(
+    isA<Exception>().having((e) => '$e', 'what it says', contains(_refusal)));
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSecureStorageMock);
+
+  group('a SOQ send from one coin of 10 SOQ', () {
+    Future<_Wallet> wallet() async {
+      final w = _Wallet();
+      await w.coin(10 * _koinu);
+      return w;
+    }
+
+    // 1 and 99,999 are under the node's hard dust limit, 100,000 and 279,499
+    // under its cost of an output, and a node refuses each at broadcast.
+    // 279,500 and 999,999 it takes, and its peers do not.
+    for (final amountSat in [1, 99999, 100000, 279499, 279500, 999999]) {
+      test('a send of $amountSat koinu is refused before any request, and '
+          'nothing is broadcast or kept', () async {
+        final w = await wallet();
+
+        await expectLater(w.sendAtQuote(amountSat), _belowTheLeast);
+
+        expect(w.asked, isEmpty,
+            reason: 'no parent read, no fee asked, no broadcast');
+        expect(w.broadcast, isNull);
+        expect(await w.utxos.pendingBroadcast(), isNull);
+      });
+    }
+
+    for (final amountSat in [_least, _least + 1]) {
+      test('control: a send of $amountSat koinu goes out, and its first '
+          'output is the amount', () async {
+        final w = await wallet();
+
+        await w.sendAtQuote(amountSat);
+
+        expect(w.outputs.first, amountSat);
+      });
+    }
+
+    test('a send under the least is refused whatever fee its caller allows',
+        () async {
+      final w = await wallet();
+
+      await expectLater(w.send(999999, maxFeeSat: 5 * _koinu), _belowTheLeast);
+
+      expect(w.asked, isEmpty);
+      expect(w.broadcast, isNull);
+    });
+
+    test('the refusal names the least a send carries', () async {
+      final w = await wallet();
+
+      await expectLater(
+        w.sendAtQuote(999999),
+        throwsA(isA<Exception>().having(
+            (e) => '$e', 'what it says', contains('$_least koinu'))),
+      );
+    });
+  });
+
+  test('a USDSOQ send under 0.01 is refused before any request', () async {
+    final w = _Wallet();
+    await w.coin(_koinu, asset: AssetType.usdsoq);
+    await w.coin(10 * _koinu);
+
+    await expectLater(
+      w.send(999999, maxFeeSat: _koinu, asset: AssetType.usdsoq),
+      _belowTheLeast,
+    );
+
+    expect(w.asked, isEmpty);
+    expect(w.broadcast, isNull);
+  });
+
+  test('control: a USDSOQ send of 0.01 goes out, and its first output is the '
+      'amount', () async {
+    final w = _Wallet();
+    await w.coin(_koinu, asset: AssetType.usdsoq);
+    await w.coin(10 * _koinu);
+
+    await w.send(_least, maxFeeSat: _koinu, asset: AssetType.usdsoq);
+
+    expect(w.outputs.first, _least);
+  });
+
+  group('the send screen', () {
+    /// [amount] typed in the open screen's amount field, and SEND tapped.
+    Future<void> typeAndTap(WidgetTester tester, String amount) async {
+      await tester.enterText(find.byType(TextField).at(0), amount);
+      await tester.pump();
+
+      final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
+      await tester.ensureVisible(send);
+      await tester.pump();
+      await tester.tap(send);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    /// The screen over a wallet of one coin of [coinSat] koinu (10 SOQ
+    /// unless given) at [rate] SOQ/kB (the relay floor unless given), with
+    /// [amount] typed and SEND tapped.
+    Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
+        WidgetTester tester, String amount,
+        {int coinSat = 10 * _koinu, double rate = _floor}) async {
+      SharedPreferences.setMockInitialValues({});
+      final w = _Wallet();
+      await w.coin(coinSat);
+      final wallet = _QuotingWallet(w, balanceSat: coinSat, rate: rate);
+      final auth = FakeAuthService();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          authProvider
+              .overrideWith(() => MockAuthNotifier(AuthStatus.authenticated)),
+          authServiceProvider.overrideWithValue(auth),
+          sessionProvider.overrideWith(MockSessionNotifier.new),
+          quietDisplayPrefs,
+          quietPrice,
+          walletProvider.overrideWith(() => wallet),
+        ],
+        child: const MaterialApp(home: SendPilotScreen()),
+      ));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).at(1), _address);
+      await typeAndTap(tester, amount);
+      return (w: w, wallet: wallet, auth: auth);
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      await tester.pump(const Duration(minutes: 1));
+    }
+
+    for (final amount in ['0.00999999', '0.002795', '0.00000001']) {
+      testWidgets('$amount SOQ is refused before the credential, with the '
+          'least a send carries, and no send is made', (tester) async {
+        final s = await tapSend(tester, amount);
+
+        expect(
+            find.text('The smallest amount you can send is 0.01 SOQ.'),
+            findsOneWidget);
+        expect(s.auth.prompts, 0);
+        expect(s.wallet.approvals, isEmpty);
+        expect(s.w.broadcast, isNull);
+        await leave(tester);
+      });
+    }
+
+    // One coin of 0.012 SOQ: 0.01 and its fee do not fit, and what is left
+    // after the fee is under 0.01, which the screen refuses. The refusal
+    // names no amount under the least as one that can be sent.
+    testWidgets('0.01 SOQ from a wallet of 0.012 SOQ is refused before the '
+        'credential, and no amount under 0.01 is offered', (tester) async {
+      final s = await tapSend(tester, '0.01', coinSat: 1200000);
+
+      expect(
+          find.text('The wallet holds too little to send the smallest amount '
+              '(0.01 SOQ) and the network fee.'),
+          findsOneWidget);
+      expect(find.textContaining('The most you can send'), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // One coin of 0.015 SOQ at 0.001 SOQ/kB. 0.02 has no quote, and the
+    // balance less the standing two-input fee (0.0076 SOQ) is under 0.01.
+    // 0.01 with its one-input fee (0.003828 SOQ) does fit: the screen does
+    // not say the wallet holds too little, and names no figure under 0.01.
+    testWidgets('0.02 SOQ from a wallet of 0.015 SOQ is refused before the '
+        'credential without saying 0.01 SOQ does not fit, and 0.01 SOQ then '
+        'asks the credential', (tester) async {
+      final s = await tapSend(tester, '0.02', coinSat: 1500000);
+
+      expect(find.textContaining('holds too little'), findsNothing);
+      expect(find.textContaining('The most you can send'), findsNothing);
+      expect(find.text(_smallerMayFit), findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+
+      await typeAndTap(tester, '0.01');
+
+      expect(s.auth.prompts, 1);
+      expect(s.wallet.approvals, hasLength(1));
+      expect(s.w.outputs.first, _least);
+      await leave(tester);
+    });
+
+    // The balance less the standing fee (0.0076 SOQ) at exactly 0.01 SOQ is
+    // named as the most; one koinu less is not.
+    testWidgets('0.02 SOQ from a wallet of 0.0176 SOQ names 0.0100 SOQ as '
+        'the most, and 0.01 SOQ then asks the credential', (tester) async {
+      final s = await tapSend(tester, '0.02', coinSat: 1760000);
+
+      expect(
+          find.text('Not enough for the amount plus the network fee. '
+              'The most you can send is 0.0100 SOQ.'),
+          findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+
+      await typeAndTap(tester, '0.01');
+
+      expect(s.auth.prompts, 1);
+      expect(s.wallet.approvals, hasLength(1));
+      expect(s.w.outputs.first, _least);
+      await leave(tester);
+    });
+
+    testWidgets('0.02 SOQ from a wallet of 0.01759999 SOQ names no figure',
+        (tester) async {
+      final s = await tapSend(tester, '0.02', coinSat: 1759999);
+
+      expect(find.textContaining('The most you can send'), findsNothing);
+      expect(find.text(_smallerMayFit), findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // One coin of 0.05 SOQ at 0.01 SOQ/kB: the standing two-input fee
+    // (0.076 SOQ) is more than the balance, and 0.01 with its one-input fee
+    // (0.03828 SOQ) fits. The screen does not say the fee is not covered.
+    testWidgets('0.05 SOQ from a wallet of 0.05 SOQ at 0.01 SOQ/kB is refused '
+        'before the credential without saying the fee is not covered, and '
+        '0.01 SOQ then asks the credential', (tester) async {
+      final s = await tapSend(tester, '0.05', coinSat: 5000000, rate: 0.01);
+
+      expect(find.textContaining('Not enough to cover the network fee'),
+          findsNothing);
+      expect(find.textContaining('holds too little'), findsNothing);
+      expect(find.text(_smallerMayFit), findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+
+      await typeAndTap(tester, '0.01');
+
+      expect(s.auth.prompts, 1);
+      expect(s.wallet.approvals, hasLength(1));
+      expect(s.w.outputs.first, _least);
+      await leave(tester);
+    });
+
+    // One coin of 0.04 SOQ at 0.01 SOQ/kB: 0.01 and its one-input fee
+    // (0.04828 SOQ together) do not fit either.
+    testWidgets('control: 0.05 SOQ from a wallet of 0.04 SOQ at 0.01 SOQ/kB '
+        'says the fee is not covered', (tester) async {
+      final s = await tapSend(tester, '0.05', coinSat: 4000000, rate: 0.01);
+
+      expect(find.text('Not enough to cover the network fee.'),
+          findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('control: 0.01 SOQ asks the credential and is sent as typed',
+        (tester) async {
+      final s = await tapSend(tester, '0.01');
+
+      expect(find.textContaining('The smallest amount'), findsNothing);
+      expect(s.auth.prompts, 1);
+      expect(s.wallet.approvals, hasLength(1));
+      expect(s.w.outputs.first, _least);
+      await leave(tester);
+    });
+  });
+}
+
+/// A wallet whose rate is [rate], whose quote is the builder's own at that
+/// rate, from the coins [wallet] holds, and whose send is the builder's, with
+/// the rate and the figure the screen handed over kept in [approvals].
+class _QuotingWallet extends MockWalletNotifier {
+  _QuotingWallet(this.wallet, {required int balanceSat, this.rate = _floor})
+      : super(WalletState(
+          balance: balanceSat / _koinu,
+          blockHeight: 100,
+          keys: WalletKeys(
+            publicKey: Uint8List(WalletKeys.pubKeySize),
+            address: _address,
+            derivationPath: "m/44'/21329'/0'/0/0",
+            accountIndex: 0,
+            createdAt: DateTime(2026, 1, 1),
+          ),
+          network: SoqNetwork.mainnet,
+          backupConfirmed: true,
+          isInitialized: true,
+        ));
+
+  final _Wallet wallet;
+  final double rate;
+  final approvals = <(double, int)>[];
+
+  @override
+  Future<double> refreshFeeRate() async => rate;
+
+  @override
+  FeeQuote? quoteFee({required int amountSat}) => wallet.builder.quoteSoqFee(
+        amountSat: amountSat,
+        feePerKb: rate,
+      );
+
+  @override
+  Future<String> sendTransaction({
+    required String toAddress,
+    required int amountSat,
+    double? feePerKb,
+    int? maxFeeSat,
+  }) {
+    approvals.add((feePerKb!, maxFeeSat!));
+    return wallet.builder.sendTransaction(
+      toAddress: toAddress,
+      amountSat: amountSat,
+      secretKey: Uint8List(WalletKeys.secKeySize),
+      publicKey: Uint8List(WalletKeys.pubKeySize),
+      myAddress: _address,
+      feePerKb: feePerKb,
+      maxFeeSat: maxFeeSat,
+    );
+  }
+}

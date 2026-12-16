@@ -34,7 +34,13 @@ class _Gateway {
   final String address;
   double rate = _floor;
   int feeRequests = 0;
+
+  /// How many times the coin list was fetched.
+  int utxoRequests = 0;
   String? broadcast;
+
+  /// The method of every JSON-RPC call, in order.
+  final asked = <String>[];
   int coinSat = _coinSat;
   final parents = TestParents();
   late String coinTxid = parents.pay(coinSat, parentSpk);
@@ -48,6 +54,7 @@ class _Gateway {
   http.Client get client => MockClient((req) async {
         if (req.method == 'POST') {
           return answerRpc(req, (body) async {
+            asked.add(body['method'] as String);
             switch (body['method']) {
               case 'estimatesmartfee':
                 feeRequests++;
@@ -78,6 +85,7 @@ class _Gateway {
         }
         if (p == '/api/v2/tip') return _ok({'height': 777});
         if (p == '/api/v2/utxos/$address') {
+          utxoRequests++;
           return _ok({
             'utxos': [
               {
@@ -292,5 +300,59 @@ void main() {
     expect((container.read(walletProvider).pendingBalance * _koinu).round(),
         -_coinSat,
         reason: 'the amount and the fee quoted are the whole coin');
+  });
+
+  test('a send under 0.01 SOQ is refused before the recovery phrase is read, '
+      'and nothing is asked of the node or broadcast', () async {
+    final wallet = container.read(walletProvider.notifier);
+    await wallet.refreshFeeRate();
+    final quote = wallet.quoteFee(amountSat: 999999)!;
+    gateway.asked.clear();
+    gateway.utxoRequests = 0;
+    secureStorageCalls.clear();
+
+    await expectLater(
+      wallet.sendTransaction(
+        toAddress: address,
+        amountSat: 999999,
+        feePerKb: quote.feePerKb,
+        maxFeeSat: quote.feeSat,
+      ),
+      throwsA(isA<Exception>().having(
+          (e) => '$e', 'what it says', contains('AmountBelowMinimum'))),
+    );
+
+    expect(secureStorageCalls.where((call) => call.contains('mnemonic')),
+        isEmpty,
+        reason: 'no key is derived for a send that is not made');
+    expect(gateway.utxoRequests, 0,
+        reason: 'the refusal comes before the coin list is fetched');
+    expect(gateway.asked, isNot(contains('getrawtransaction')),
+        reason: 'no coin is checked against its parent');
+    expect(gateway.asked, isNot(contains('sendrawtransaction')));
+    expect(gateway.broadcast, isNull);
+    final state = container.read(walletProvider);
+    expect(state.isLoading, isFalse);
+    expect(state.pendingBalance, 0);
+    expect(state.recentTransactions, isEmpty);
+  });
+
+  test('control: a send of 0.01 SOQ reads the recovery phrase and is '
+      'broadcast for that amount', () async {
+    final wallet = container.read(walletProvider.notifier);
+    await wallet.refreshFeeRate();
+    final quote = wallet.quoteFee(amountSat: 1000000)!;
+    secureStorageCalls.clear();
+
+    await wallet.sendTransaction(
+      toAddress: address,
+      amountSat: 1000000,
+      feePerKb: quote.feePerKb,
+      maxFeeSat: quote.feeSat,
+    );
+
+    expect(secureStorageCalls.where((call) => call.contains('mnemonic')),
+        isNotEmpty);
+    expect(TxParser.parse(gateway.broadcast!).outputs.first.valueSat, 1000000);
   });
 }
