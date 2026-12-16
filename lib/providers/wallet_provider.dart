@@ -1119,6 +1119,8 @@ class WalletNotifier extends Notifier<WalletState> {
     final generation = _refreshGeneration;
     // True once a network switch has happened since this refresh started.
     bool stale() => generation != _refreshGeneration;
+    // True once this refresh has written the indexer's two figures.
+    var indexerAnswered = false;
     try {
       debugPrint('REFRESH: address="${state.address.isEmpty ? "(empty)" : state.address.substring(0, 20)}..."');
       // Primary: ElectrumX-backed balance via Cloudflare Worker
@@ -1133,11 +1135,17 @@ class WalletNotifier extends Notifier<WalletState> {
           debugPrint('REFRESH[1/3] ElectrumX balance: ${balResult.confirmedSoq} SOQ (${balResult.confirmedSat} sat)');
           debugPrint('REFRESH[1/3] Pending: ${balResult.unconfirmedSoq} SOQ');
 
-          final effectivePending = balResult.unconfirmedSoq;
+          // The indexer's pair, which Home adds up. The confirmed figure
+          // still counts a coin that a transaction in the mempool spends,
+          // and the unconfirmed figure is what the mempool moves: for a
+          // send, the change less that coin. A send that lands while the
+          // rest of this refresh runs lowers the pending figure, and
+          // nothing below puts it back: this answer is from before it.
           state = state.copyWith(
             balance: balResult.confirmedSoq,
-            pendingBalance: effectivePending,
+            pendingBalance: balResult.unconfirmedSoq,
           );
+          indexerAnswered = true;
 
           // Get block height from ElectrumX
           final tip = await _balanceService.getChainTip();
@@ -1164,17 +1172,6 @@ class WalletNotifier extends Notifier<WalletState> {
           await _settlePendingWithIndexer(generation, tip, electrumUtxos);
           if (stale()) return;
 
-          // ── F6 FIX: Auto-clear pending when confirmed balance already
-          //    reflects the expected post-TX amount ──
-          // When ElectrumX returns unconfirmedSoq == 0 but we still have a
-          // local pendingBalance, the TX has confirmed and the pending is
-          // stale. Clear it to prevent double-counting on the display.
-          if (state.pendingBalance != 0 && effectivePending == 0) {
-            debugPrint('REFRESH F6: Clearing stale pendingBalance='
-                '${state.pendingBalance} (ElectrumX shows 0 unconfirmed)');
-            state = state.copyWith(pendingBalance: 0);
-          }
-
           debugPrint('REFRESH: Complete — balance=${state.balance} SOQ, height=${state.blockHeight}');
           return;
         } catch (e) {
@@ -1196,7 +1193,23 @@ class WalletNotifier extends Notifier<WalletState> {
 
         await _utxoService.refresh(cancelled: stale);
         if (stale()) return;
-        state = state.copyWith(balance: _utxoService.soqBalance);
+        // When the indexer's balance answered and a later step failed, its
+        // pair stays: it counts a payment on its way in, which the tracker
+        // learns only from the indexer's coin list.
+        if (!indexerAnswered) {
+          // The tracker's own pair. Its balance has the coins this wallet's
+          // sends spent off already and counts no unconfirmed coin, so the
+          // figure beside it is the coins not yet confirmed, a send's change
+          // among them. The indexer's pending figure left there would take
+          // the send off a second time.
+          final unconfirmed = _utxoService.utxos
+              .where((u) => u.isSoq && !u.locked && u.confirmations < 1)
+              .toList();
+          state = state.copyWith(
+            balance: _utxoService.soqBalance,
+            pendingBalance: Utxo.totalValue(unconfirmed),
+          );
+        }
       } catch (e) {
         debugPrint('Node fallback also failed: $e');
       }
@@ -1259,15 +1272,10 @@ class WalletNotifier extends Notifier<WalletState> {
         timer.cancel();
         _fastRefreshTimer = null;
 
-        // ── F2 FIX: Always clear pendingBalance when fast-refresh ends ──
-        // The confirmed balance from ElectrumX is the source of truth.
-        // If the TX confirmed, pendingBalance is already 0 (ElectrumX set it).
-        // If it didn't confirm in 60s, clear anyway — the user can refresh
-        // manually. This prevents the stuck "+6.00 pending" ghost display.
-        if (state.hasPendingTx) {
-          debugPrint('FAST-REFRESH: Clearing stale pendingBalance=${state.pendingBalance}');
-          state = state.copyWith(pendingBalance: 0);
-        }
+        // The pending figure stays. Until a refresh answers, it is the only
+        // place a send still unconfirmed is taken off: the confirmed balance
+        // counts the coins it spent. Every refresh that answers writes both
+        // figures again.
         return;
       }
       debugPrint('FAST-REFRESH[$ticks/$maxTicks]: Polling...');
@@ -1446,12 +1454,18 @@ class WalletNotifier extends Notifier<WalletState> {
       // quote. With no figure, the builder's default bound is taken off,
       // and the send can pay less with no coin changed. The next refresh
       // replaces both figures with the chain's.
+      //
+      // The send comes off once, in the pending figure, as that refresh
+      // will report it: until the send confirms, the indexer's confirmed
+      // figure still counts the coins it spent, and its unconfirmed figure
+      // is the change less those coins. Lowering the balance as well would
+      // take the send off twice in the figure Home shows. The pending
+      // figure moves by the send, so an earlier send still unconfirmed, or
+      // a payment on its way in, stays counted.
       final feeSoq = (maxFeeSat ?? TxBuilder.defaultMaxFeeSat) / 100000000;
-      final optimisticBalance = state.balance - amount - feeSoq;
       final updatedHistory = [sentTx, ...state.recentTransactions];
       state = state.copyWith(
-        balance: optimisticBalance > 0 ? optimisticBalance : 0,
-        pendingBalance: -(amount + feeSoq),
+        pendingBalance: state.pendingBalance - (amount + feeSoq),
         isLoading: false,
         recentTransactions: updatedHistory,
       );

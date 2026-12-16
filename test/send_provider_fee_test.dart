@@ -207,9 +207,11 @@ void main() {
       maxFeeSat: quote.feeSat,
     );
 
+    // The send comes off in the pending figure alone, and Home shows the
+    // balance with it.
     final s = container.read(walletProvider);
     final out = _koinu + quote.feeSat;
-    expect((s.balance * _koinu).round(), _coinSat - out,
+    expect((s.displayBalance * _koinu).round(), _coinSat - out,
         reason: 'the send took 1 SOQ and ${quote.feeSat} koinu of fee');
     expect((s.pendingBalance * _koinu).round(), -out);
   });
