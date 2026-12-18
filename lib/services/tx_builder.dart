@@ -259,6 +259,7 @@ class TxBuilder {
     return SendCeiling(
       mostSat: mostSat,
       mostAtAnyWeightSat: mostAtAnyWeightSat,
+      heldSat: heldSat,
     );
   }
 
@@ -1608,11 +1609,19 @@ class SendCeiling {
   /// amount above it is more than the coins cover with the fee.
   final int mostAtAnyWeightSat;
 
+  /// What the coins the wallet can spend now hold, in koinu, before any
+  /// fee. A balance figure above it counts koinu no send can take yet.
+  final int heldSat;
+
   /// Whether [TxBuilder.maxTxLaneWeight] is what holds [mostSat] down: the
   /// wallet's coins would carry more in a heavier transaction.
   bool get heldToWeight => mostAtAnyWeightSat > mostSat;
 
-  const SendCeiling({required this.mostSat, required this.mostAtAnyWeightSat});
+  const SendCeiling({
+    required this.mostSat,
+    required this.mostAtAnyWeightSat,
+    required this.heldSat,
+  });
 }
 
 /// Thrown, before anything is signed, when the fee a send would pay is above
