@@ -261,10 +261,10 @@ String tooSmallForOneSendMessage(String ticker) =>
     'amount (${formatKoinuPlain(TxBuilder.softDustSat)} $ticker) in one '
     'transaction.';
 
-/// What the screen says when the balance figure counts koinu the wallet
-/// cannot spend now (a send's change before a block takes the send, or a
-/// coin the wallet has not read yet) and the coins it can spend do not cover
-/// the amount: no figure, and not that the wallet holds too little.
+/// What the screen says when the wallet holds koinu it cannot spend now (a
+/// send's change before a block takes the send, a payment on its way in, or
+/// a coin the wallet has not read yet) and the coins it can spend do not
+/// cover the amount: no figure, and not that the wallet holds too little.
 String notSpendableYetMessage() =>
     'Part of this balance cannot be spent yet, and the rest does not cover '
     'this amount and the network fee. A payment can be spent once the '
@@ -507,12 +507,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // [fee] is then the standing two-input figure, and the balance less
       // it can be an amount no quote covers.
       final coinMost = ceiling?.mostSat;
-      // ⛔ A FIGURE IS NAMED ONLY WHEN THE NEXT TAP TAKES IT. What the coins
-      // carry is more than the balance covers when the tracker holds a coin
-      // the balance figure no longer counts: the balance less the standing
-      // fee is then tried, and named on the same condition. The balance less
-      // the fee is named without it only for an amount its quote covers and
-      // the balance does not, or when the wallet reads no most.
+      // ⛔ WITH NO QUOTE, A FIGURE IS NAMED HERE ONLY WHEN THE NEXT TAP
+      // TAKES IT AS AN AMOUNT. What the coins carry is more than the balance
+      // covers when the tracker holds a coin the balance figure no longer
+      // counts: the balance less the standing fee is then tried, and named
+      // on the same condition. The balance less the fee is named without it
+      // for an amount its quote covers and the balance does not, or when
+      // the wallet reads no most.
       final int? named = coinMost == null
           ? (balanceMost >= TxBuilder.softDustSat ? balanceMost : null)
           : _nextTapTakes(coinMost, wallet.balance)
@@ -525,11 +526,14 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // too little or to miss the fee.
       final leastFits = named == null &&
           _nextTapTakes(TxBuilder.softDustSat, wallet.balance);
-      // A balance figure above what the spendable coins hold counts koinu
-      // no send can take yet. The wallet is then short of no fee and is not
-      // said to be.
-      final notSpendableYet =
-          ceiling != null && ceiling.heldSat < toKoinu(wallet.balance);
+      // The wallet holds the balance with what the mempool moves counted,
+      // the figure Home shows: after a send, the change, since the balance
+      // alone still counts the coins the send spent. Above what the
+      // spendable coins hold, it counts koinu no send can take yet (a send's
+      // change, a payment on its way in, a coin not read yet), and the
+      // wallet is not said to miss the fee or to hold too little.
+      final notSpendableYet = ceiling != null &&
+          ceiling.heldSat < toKoinu(wallet.displayBalance);
       _showError(named != null
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(named)} '
@@ -592,9 +596,10 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     await _broadcastTransaction(recipient, amountSat, quote);
   }
 
-  /// Whether the next tap takes [amountSat]: it is no less than the least a
-  /// send carries, the wallet quotes it, and the balance figure covers it
-  /// with the quote's fee.
+  /// Whether the next tap takes [amountSat] as an amount: it is no less
+  /// than the least a send carries, the wallet quotes it, and the balance
+  /// figure covers it with the quote's fee. The tap's other checks, a chain
+  /// tip and the credential, are not read here.
   bool _nextTapTakes(int amountSat, double balance) {
     if (amountSat < TxBuilder.softDustSat) return false;
     final quote = _quoteFor(amountSat);
