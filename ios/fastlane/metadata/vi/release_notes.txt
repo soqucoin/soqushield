@@ -1,3 +1,5 @@
 Phiên bản này thay thẻ SOQUPOOL trong tab Network. Pool đó đã đóng vào ngày 20 tháng 11 năm 2026. Thẻ POOLS mới hiển thị mọi pool đã tìm được một khối trong 1.440 khối gần nhất, kèm tỷ lệ và số khối của pool đó. Ứng dụng cũng dùng biểu tượng Soqucoin mới: trên biểu tượng ứng dụng, trên màn hình mở đầu và cạnh SOQ ở Home, theo màu của thương hiệu.
 
 Giờ bạn có thể khôi phục ví từ tệp sao lưu được mã hóa mà Settings ghi ra. Ứng dụng sẽ hỏi mật khẩu của bản sao lưu. Số tiền viết bằng dấu phẩy thập phân, như 12,5, được đọc đúng như đã viết. Để hiện cụm từ khôi phục của một ví đã lưu, ứng dụng giờ yêu cầu mật mã hoặc sinh trắc học của bạn. Phiên bản này cũng sửa các lỗi khi gửi, trong Activity và ở khóa ứng dụng.
+
+Giờ mỗi lần gửi trả phí mạng cao hơn. Mỗi lần gửi tốn ít nhất khoảng 0,01 SOQ.
