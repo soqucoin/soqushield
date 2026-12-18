@@ -385,12 +385,18 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   /// the balance check still has a fee to count.
   double _feeFor(FeeQuote? quote) {
     if (quote != null) return quote.feeSoq;
+    // The standing figure is the standard two-input, two-output transaction
+    // as the builder prices it: at the rate fetched, or at the least rate
+    // before one is.
     final rate = _feePerKb;
-    if (rate == null) return 0.005;
-    // FN-12: size the standing figure to the REAL TX tx_builder builds
-    // (~7.6 kB, 2-input Dilithium), not the old 4 kB.
-    final standardFee = rate * 7.6;
-    return standardFee > 0.0001 ? standardFee : 0.005;
+    final standingSat = rate == null
+        ? TxBuilder.defaultMaxFeeSat
+        : TxBuilder.feeSatFor(
+            feeRateSatPerKb: (rate * 100000000).round(),
+            inputCount: 2,
+            outputCount: 2,
+          );
+    return standingSat / 100000000;
   }
 
   String _formatFee(double fee, String ticker) {

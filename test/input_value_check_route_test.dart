@@ -233,7 +233,8 @@ void main() {
       for (var i = 0; i < 120; i++) _coin(gw.parents.pay(_k, _v1), 0, _k)
     ];
     final b = await _builder(gw, coins);
-    final e = await send(b, 119.0, maxFeeSat: 10 * _k);
+    // 118 SOQ and the fee of spending them take all 120 coins.
+    final e = await send(b, 118.0, maxFeeSat: 10 * _k);
     expect(e, isA<TooManyInputsException>());
     expect(gw.count, 0);
     expect(gw.broadcast, isEmpty);

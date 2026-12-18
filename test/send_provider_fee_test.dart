@@ -22,7 +22,13 @@ import 'package:soqushield/services/tx_parser.dart';
 import 'lite_test_support.dart';
 
 const _koinu = 100000000;
-const _floor = 0.001;
+
+/// The least rate a send is priced at, in SOQ/kB of virtual size.
+const _floor = 0.01;
+
+/// The fee of one input and two outputs at [_floor]: 1,073 virtual bytes
+/// and one of margin, at 1,000 koinu each.
+const _oneInputFeeSat = 1074000;
 const _coinSat = 10 * _koinu;
 
 /// The REST bridge and the RPC endpoint in one: one confirmed coin, of 10 SOQ
@@ -186,7 +192,8 @@ void main() {
     // The screen: one rate request when it opens, then the quote at the tap.
     expect(await wallet.refreshFeeRate(), _floor);
     final quote = wallet.quoteFee(amountSat: _koinu)!;
-    expect(quote.feeSat, 382800, reason: 'one input, two outputs, the floor');
+    expect(quote.feeSat, _oneInputFeeSat,
+        reason: 'one input, two outputs, the least rate');
 
     // The gateway answers every later request a hundred times higher.
     gateway.rate = _floor * 100;
@@ -233,7 +240,7 @@ void main() {
     final wallet = container.read(walletProvider.notifier);
     expect(await wallet.refreshFeeRate(), _floor);
     final quote = wallet.quoteFee(amountSat: _koinu)!;
-    expect(quote.feeSat, 382800);
+    expect(quote.feeSat, _oneInputFeeSat);
 
     // At the send the quoted coin is gone and the gateway reports another,
     // whose change is under the dust threshold: the change becomes fee,
@@ -267,7 +274,7 @@ void main() {
       toAddress: address,
       amountSat: 4000000000003988,
       feePerKb: _floor,
-      maxFeeSat: 382800,
+      maxFeeSat: _oneInputFeeSat,
     );
 
     expect(TxParser.parse(gateway.broadcast!).outputs.first.valueSat,
@@ -284,11 +291,11 @@ void main() {
     final wallet = container.read(walletProvider.notifier);
     await wallet.refreshFeeRate();
 
-    // After the amount and the 382,800 koinu the transaction is priced at,
+    // After the amount and the 1,074,000 koinu the transaction is priced at,
     // the 10 SOQ coin has 500,000 koinu left over.
-    const amountSat = _coinSat - 382800 - 500000;
+    const amountSat = _coinSat - _oneInputFeeSat - 500000;
     final quote = wallet.quoteFee(amountSat: amountSat)!;
-    expect(quote.feeSat, 882800);
+    expect(quote.feeSat, _oneInputFeeSat + 500000);
 
     await wallet.sendTransaction(
       toAddress: address,

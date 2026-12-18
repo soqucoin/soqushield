@@ -33,14 +33,18 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 const _koinu = 100000000;
-const _floor = 0.001;
 
-/// The fee one input and two outputs pay at the relay floor, in koinu.
-const _feeOneInput = 382800;
+/// The least rate a send is priced at, in SOQ/kB of virtual size.
+const _floor = 0.01;
 
-/// The fee two inputs and three outputs pay at the relay floor, in koinu: a
-/// USDSOQ send of one USDSOQ coin, with one SOQ coin for the fee.
-const _feeUsdsoqSend = 761200;
+/// The fee one input and two outputs pay at the least rate, in koinu: 1,073
+/// virtual bytes and one of margin, at 1,000 koinu each.
+const _feeOneInput = 1074000;
+
+/// The fee two inputs and three outputs pay at the least rate, in koinu,
+/// over 2,092 virtual bytes: a USDSOQ send of one USDSOQ coin, with one SOQ
+/// coin for the fee.
+const _feeUsdsoqSend = 2093000;
 
 /// The transaction a send broadcast: the quote it was held to, the value of
 /// each output in order, and the fee, coins in less outputs.
@@ -125,9 +129,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(installSecureStorageMock);
 
-  group('1 SOQ sent from one coin at the relay floor', () {
-    // The coin holds the amount, the 382,800 koinu the transaction is priced
-    // at, and the change named.
+  group('1 SOQ sent from one coin at the least rate', () {
+    // The coin holds the amount, the 1,074,000 koinu the transaction is
+    // priced at, and the change named.
     Future<_Sent> sendLeaving(int changeSat) async {
       final w = _Wallet();
       await w.coin(_koinu + _feeOneInput + changeSat);
@@ -176,9 +180,11 @@ void main() {
 
     test('with no bound stated, change that takes the fee above the default '
         'bound refuses the send before any broadcast', () async {
+      // The most change that is left to the fee: with it the fee paid is
+      // 2,073,999 koinu, past the 2,050,000 a send with no bound is held to.
       final w = _Wallet();
-      await w.coin(_koinu + _feeOneInput + 500000);
-      expect(_feeOneInput + 500000, greaterThan(TxBuilder.defaultMaxFeeSat));
+      await w.coin(_koinu + _feeOneInput + 999999);
+      expect(_feeOneInput + 999999, greaterThan(TxBuilder.defaultMaxFeeSat));
 
       await expectLater(
           w.send(1.0), throwsA(isA<FeeAboveQuoteException>()));
@@ -186,34 +192,35 @@ void main() {
     });
   });
 
-  test('10 SOQ sent from one coin of 10.005 SOQ pays the payee alone, at the '
+  test('10 SOQ sent from one coin of 10.015 SOQ pays the payee alone, at the '
       'fee quoted', () async {
     final w = _Wallet();
-    await w.coin(1000500000);
+    await w.coin(1001500000);
 
     final sent = await w.sendAtQuote(10 * _koinu);
 
     expect(sent.outputs, [10 * _koinu]);
-    expect(sent.quote.feeSat, 500000,
-        reason: '382,800 koinu priced and the 117,200 left over');
+    expect(sent.quote.feeSat, 1500000,
+        reason: '1,074,000 koinu priced and the 426,000 left over');
     expect(sent.feePaid, sent.quote.feeSat);
   });
 
-  test('0.15 SOQ sent from coins of 0.01 SOQ leaves what is left over to the '
+  test('0.25 SOQ sent from coins of 0.02 SOQ leaves what is left over to the '
       'fee quoted', () async {
-    // Each coin adds 625,000 koinu past the fee of its own input, so the
-    // 25th, the most one transaction takes, covers the send and what is left
-    // over is under that: 617,200.
+    // Each coin adds about 1,024,000 koinu past the fee of its own input.
+    // 24 of them carry 0.24472 SOQ, so the 25th, the most one transaction
+    // takes, covers the send, and what is left over is under 0.01 SOQ:
+    // 496,000.
     final w = _Wallet();
     for (var i = 0; i < 40; i++) {
-      await w.coin(1000000);
+      await w.coin(2000000);
     }
 
-    final sent = await w.sendAtQuote(15000000);
+    final sent = await w.sendAtQuote(25000000);
 
     expect(sent.quote.inputCount, 25);
-    expect(sent.outputs, [15000000]);
-    expect(sent.quote.feeSat, 9382800 + 617200);
+    expect(sent.outputs, [25000000]);
+    expect(sent.quote.feeSat, 24504000 + 496000);
     expect(sent.feePaid, sent.quote.feeSat);
   });
 
@@ -247,8 +254,8 @@ void main() {
       'typed', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final w = _Wallet();
-    await w.coin(1000500000);
-    final wallet = _QuotingWallet(w, balanceSat: 1000500000);
+    await w.coin(1001500000);
+    final wallet = _QuotingWallet(w, balanceSat: 1001500000);
     final auth = FakeAuthService();
     await tester.pumpWidget(ProviderScope(
       overrides: [
@@ -266,8 +273,8 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), _address);
     await tester.enterText(find.byType(TextField).at(0), '10');
     await tester.pump();
-    expect(find.textContaining('FEE ~0.005000 '), findsOneWidget,
-        reason: '382,800 koinu priced and the 117,200 left over');
+    expect(find.textContaining('FEE ~0.0150 '), findsOneWidget,
+        reason: '1,074,000 koinu priced and the 426,000 left over');
     expect(auth.prompts, 0);
 
     final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
@@ -279,9 +286,9 @@ void main() {
     }
 
     expect(auth.prompts, 1);
-    expect(wallet.approvals, [(_floor, 500000)]);
+    expect(wallet.approvals, [(_floor, 1500000)]);
     expect(w.outputs, [10 * _koinu]);
-    expect(w.feePaid, 500000);
+    expect(w.feePaid, 1500000);
     await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
     await tester.pump(const Duration(minutes: 1));
   });

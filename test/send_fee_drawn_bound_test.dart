@@ -334,8 +334,8 @@ void main() {
     final up = notifier.refreshFeeRate();
     await _settle(2);
     expect(rateReplies, hasLength(2));
-    rateReplies[1].complete(0.001);
-    expect(await up, 0.001);
+    rateReplies[1].complete(0.02);
+    expect(await up, 0.02);
     final shown = notifier.quoteFee(amountSat: 50 * _koinu)!;
 
     rateReplies[0].complete(1.0);
@@ -351,7 +351,7 @@ void main() {
     );
     expect(
       leftRate,
-      0.001,
+      0.02,
       reason: 'the earlier request returns the rate kept',
     );
   });

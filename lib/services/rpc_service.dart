@@ -191,16 +191,21 @@ class RpcService {
 
   // ── Fee Estimation ──
 
+  /// The rate answered when the node has no estimate, in SOQ/kB of virtual
+  /// size: 0.01, the node's -blockmintxfee, which is the least rate the
+  /// transaction builder prices (TxBuilder.minFeeRateSatPerKb).
+  static const double noEstimateFeeRate = 0.01;
+
   /// Estimate smart fee for confirmation within N blocks.
-  /// Returns feerate in SOQ/kB, or -1 if no estimate available.
+  /// Returns feerate in SOQ/kB, or [noEstimateFeeRate] if no estimate is
+  /// available.
   Future<double> estimateSmartFee(int confTarget) async {
     final result = await _call('estimatesmartfee', [confTarget]) as Map<String, dynamic>;
     final feerate = result['feerate'];
-    // FN-12: when the node has no estimate it returns feerate:-1. The old 0.0001
-    // SOQ/kB fallback was ~10× below what is actually charged — tx_builder floors
-    // every fee at minrelaytxfee (100000 sat/kB = 0.001 SOQ/kB). Return that
-    // floor so the displayed fee matches the amount actually deducted.
-    if (feerate == null || feerate == -1) return 0.001; // = minrelaytxfee floor
+    // A node with no estimate answers feerate -1 (a 2.7.0 node answers its
+    // -blockmintxfee instead). The rate returned is the one the builder
+    // prices such a send at, so the fee shown is the fee deducted.
+    if (feerate == null || feerate == -1) return noEstimateFeeRate;
     return (feerate as num).toDouble();
   }
 

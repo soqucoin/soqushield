@@ -77,14 +77,10 @@ bool isSupportedWitnessVersion(int witnessVersion, SoqNetwork network) =>
 ///   - CTxOut includes nVisibility and nAssetType (Soqucoin extension)
 ///   - ML-DSA-44 signatures are 2420 bytes (vs ECDSA ~72 bytes)
 ///
-/// The scriptSig for a PQ spend is:
-///   [2420-byte DilithiumSig] [1312-byte DilithiumPubKey]
-///
-/// The scriptPubKey for a PQ address is:
-///   OP_DUP OP_HASH160 [20-byte pubKeyHash] OP_EQUALVERIFY OP_CHECKSIG
-///
-/// Note: The node's PQ-aware OP_CHECKSIG validates ML-DSA-44 signatures.
-///
+/// The witness of a spend is two items, the signature with its hash type
+/// (2,421 bytes) and the public key with its prefix (1,313 bytes); the
+/// scriptSig is empty. The scriptPubKey of an address is its witness
+/// version and a 32-byte program.
 class TxBuilder {
   final RpcService _rpc;
   final UtxoService _utxoService;
@@ -97,8 +93,25 @@ class TxBuilder {
   TxBuilder(this._rpc, this._utxoService,
       {this.inputCheckDeadline = const Duration(seconds: 60)});
 
-  /// minrelaytxfee, in koinu per kB: 0.001 SOQ/kB.
-  static const int minRelayFeeSatPerKb = 100000;
+  /// The least rate a send is priced at, in koinu per kB of virtual size:
+  /// 0.01 SOQ/kB, the node's -blockmintxfee (RECOMMENDED_MIN_TX_FEE in its
+  /// policy.h). It is the lowest rate a node's block assembly takes outside
+  /// the space it keeps for priority, the rate the node's own wallet pays,
+  /// and ten times the rate a node relays from. A rate under it, from a
+  /// node with no estimate or from any other answer, is priced as this one.
+  static const int minFeeRateSatPerKb = 1000000;
+
+  /// [minFeeRateSatPerKb] in SOQ/kB, as a rate is handed to a send.
+  static const double minFeeRateSoqPerKb = minFeeRateSatPerKb / 100000000;
+
+  /// The virtual byte added to a transaction's virtual size before its fee
+  /// is computed, so a rounding difference against a node's own size never
+  /// leaves a send one koinu under a floor (the SDK's tx.FeeMarginVBytes).
+  static const int feeMarginVBytes = 1;
+
+  /// The most koinu one transaction carries: 20 billion SOQ, the node's
+  /// MAX_MONEY. A fee is never priced above it.
+  static const int maxMoneySat = 2000000000000000000;
 
   /// The node's soft dust limit, in koinu: 0.01 SOQ. A node takes a
   /// transaction from a peer only when its fee covers this much more for
@@ -112,41 +125,56 @@ class TxBuilder {
   /// node's soft dust limit (DEFAULT_DUST_LIMIT, COIN / 100, in the node's
   /// policy.h). Under 279,500 koinu the node refuses a payee output at
   /// broadcast. From there to the limit a peer takes the transaction only
-  /// when its fee covers the limit once more: a send whose change is paid
-  /// out does not pay that at the relay floor, and one whose change under
-  /// the limit is left as fee can (one coin of 2,100,000 koinu sending
-  /// 900,000 pays 1,200,000, and peers relay it). The floor refuses both,
-  /// so it refuses some sends a peer would relay. A send of less is refused
-  /// with [AmountBelowMinimumException].
+  /// when its fee covers the limit once more: a send from one coin whose
+  /// change is paid out does not pay that at the least rate, and one whose
+  /// change under the limit is left as fee can (one coin of 2,100,000 koinu
+  /// sending 900,000 pays 1,200,000, and peers relay it). The floor refuses
+  /// both, so it refuses some sends a peer would relay. A send of less is
+  /// refused with [AmountBelowMinimumException].
   static const int softDustSat = 1000000;
 
   /// The fee, in koinu, a transaction of [inputCount] inputs and
-  /// [outputCount] outputs pays at [feeRateSatPerKb], floored at
-  /// minrelaytxfee. The one function every fee figure comes from: the send
-  /// screen's quote, coin selection, the change arithmetic and the bound.
+  /// [outputCount] outputs pays at [feeRateSatPerKb], a rate per kB of
+  /// virtual size, and at no less than [minFeeRateSatPerKb]. The one
+  /// function every fee figure comes from: the send screen's quote, coin
+  /// selection, the change arithmetic and the bound.
+  ///
+  /// A node charges for the virtual size, a quarter of the weight, in which
+  /// the witness counts once and the rest four times. The size priced is
+  /// [virtualSizeFor] and [feeMarginVBytes], as the SDK prices a payment
+  /// (tx.Transaction.EstimateFee). An input signed with ML-DSA-44 is 3,782
+  /// bytes and about 976 virtual bytes, 976,000 koinu of fee at the least
+  /// rate, which is why the count matters.
   static int feeSatFor({
     required int feeRateSatPerKb,
     required int inputCount,
     required int outputCount,
   }) {
-    // Base tx overhead: ~10 bytes (version + locktime + vin/vout counts)
-    // Each input: ~3,750 bytes (txid:32 + vout:4 + scriptSig:~3,734 + seq:4)
-    //   scriptSig = push(sig:2420) + push(pubkey:1312) + varint headers
-    // Each output: ~34 bytes (value:8 + scriptPubKey:~26)
-    // PQ transactions are far larger than ECDSA ones — an input costs about
-    // 375,000 koinu of fee at the floor, which is why the count matters.
-    final size = 10 + (inputCount * 3750) + (outputCount * 34);
-    final atRate = ((feeRateSatPerKb * size) / 1000).ceil();
-    final floor = ((minRelayFeeSatPerKb * size) / 1000).ceil();
-    return atRate < floor ? floor : atRate;
+    final priced =
+        virtualSizeFor(inputCount: inputCount, outputCount: outputCount) +
+            feeMarginVBytes;
+    final rate = feeRateSatPerKb < minFeeRateSatPerKb
+        ? minFeeRateSatPerKb
+        : feeRateSatPerKb;
+    // ⛔ NO PRODUCT THAT WRAPS. A rate this high, from a gateway that answers
+    // anything, has a fee past what 64 bits hold. It is priced at the most a
+    // transaction carries, which no wallet covers, so the send is not quoted
+    // and not made. The product is never left to wrap into a figure that is
+    // small, or under nothing.
+    if (rate > (_maxInt - 999) ~/ priced) return maxMoneySat;
+    // Whole koinu, rounded up.
+    final feeSat = (rate * priced + 999) ~/ 1000;
+    return feeSat > maxMoneySat ? maxMoneySat : feeSat;
   }
 
+  static const int _maxInt = 0x7fffffffffffffff;
+
   /// The most fee a send pays when its caller states no bound: the standard
-  /// two-input, two-output transaction at the relay floor, 757,800 koinu.
+  /// two-input, two-output transaction at the least rate, 2,050,000 koinu.
   /// A send that would pay more has to carry the figure a screen showed for
   /// it, so no caller pays a fee nobody saw.
   static final int defaultMaxFeeSat = feeSatFor(
-    feeRateSatPerKb: minRelayFeeSatPerKb,
+    feeRateSatPerKb: minFeeRateSatPerKb,
     inputCount: 2,
     outputCount: 2,
   );
@@ -182,6 +210,13 @@ class TxBuilder {
     final weight = 4 * withoutWitness + witness;
     return 4 * ((weight + 3) ~/ 4);
   }
+
+  /// The virtual size of the transaction this builder serializes for
+  /// [inputCount] inputs and [outputCount] outputs, as a node sizes it for
+  /// its fee: a quarter of [laneWeightFor].
+  static int virtualSizeFor(
+          {required int inputCount, required int outputCount}) =>
+      laneWeightFor(inputCount: inputCount, outputCount: outputCount) ~/ 4;
 
   /// The most inputs a transaction of [outputCount] outputs takes within
   /// [maxTxLaneWeight]: 25 for the one to three outputs a send has.
@@ -330,7 +365,7 @@ class TxBuilder {
     final feeBoundSat = maxFeeSat ?? defaultMaxFeeSat;
 
     /// The fee, in koinu, a transaction with [inputCount] inputs and
-    /// [outputCount] outputs would pay — floored at minrelaytxfee.
+    /// [outputCount] outputs would pay, at no less than the least rate.
     ///
     /// ⛔ THE SINGLE SOURCE OF FEE TRUTH for this send. Selection, the change
     /// arithmetic and the amount actually deducted all read THIS, so they
@@ -762,16 +797,15 @@ class TxBuilder {
   /// against it).
   Uint8List scriptPubKeyForAddress(String address) => _addressToScriptPubKey(address);
 
-  /// Estimate fee rate (SOQ/kB).
+  /// The fee rate (SOQ/kB) for a caller that states none: the node's
+  /// estimate, or the least rate when it does not answer. [feeSatFor]
+  /// prices no rate under the least, so a quote at the least rate and a
+  /// send that could not ask the node pay the same.
   Future<double> _estimateFee() async {
     try {
       return await _rpc.estimateSmartFee(6); // Target 6-block confirm
     } catch (_) {
-      // minrelaytxfee, the same floor estimateSmartFee itself falls back to
-      // when the node has no estimate. The old 0.01 SOQ/kB here was TEN TIMES
-      // that, so a transient RPC error quietly charged ten times the fee the
-      // Send screen had just quoted.
-      return 0.001;
+      return minFeeRateSoqPerKb;
     }
   }
 
