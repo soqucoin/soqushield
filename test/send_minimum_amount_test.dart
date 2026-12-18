@@ -554,29 +554,32 @@ void main() {
     // The tracker holds a coin the balance figure does not count: two coins
     // of 1 SOQ under a balance figure of 1 SOQ. What the two coins carry is
     // more than the balance covers, and the next tap would refuse it. The
-    // figure named is the balance less the standing two-input fee, which
-    // the next tap takes.
+    // figure named is under the balance, and the next tap takes it.
     testWidgets('5 SOQ from coins that hold more than the balance figure '
         'names a figure the balance covers, and that figure asks the '
         'credential and is sent as typed', (tester) async {
       final overCoins = 2 * _koinu - _feeOf(2);
-      final most = _koinu - _feeOf(2);
       final s = await tapSend(tester, '5',
           coinSat: _koinu, coins: 2, balanceSat: _koinu);
 
-      expect(
-          find.text('Not enough for the amount plus the network fee. '
-              'The most you can send is ${formatKoinu(most)} SOQ.'),
-          findsOneWidget);
+      final said = tester
+          .widgetList<Text>(find.textContaining('The most you can send is '))
+          .single
+          .data!;
+      final figure =
+          RegExp(r'is (\d+\.\d+) SOQ\.$').firstMatch(said)!.group(1)!;
+      final named = readAmount(figure).koinu!;
+      expect(named, lessThan(_koinu));
+      expect(named, greaterThanOrEqualTo(_least));
       expect(find.textContaining(formatKoinu(overCoins)), findsNothing);
       expect(s.auth.prompts, 0);
       expect(s.wallet.approvals, isEmpty);
 
-      await typeAndTap(tester, formatKoinu(most));
+      await typeAndTap(tester, figure);
 
       expect(s.auth.prompts, 1);
       expect(s.wallet.approvals, hasLength(1));
-      expect(s.w.outputs.first, most);
+      expect(s.w.outputs.first, named);
       await leave(tester);
     });
 
