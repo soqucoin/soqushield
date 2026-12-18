@@ -245,13 +245,17 @@ void main() {
     /// relay floor unless given), whose balance figure is [balanceSat] (what
     /// the coins hold unless given), with [amount] typed and SEND tapped.
     /// [unconfirmed] are coins the tracker holds at no confirmations, as it
-    /// holds a send's change until a block takes the send.
+    /// holds a send's change until a block takes the send. [pendingSat] is
+    /// what the mempool moves (nothing unless given): a send lowers it by
+    /// its amount and fee while the balance figure still counts the coins
+    /// it spent.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
         {int coinSat = 10 * _koinu,
         int coins = 1,
         List<int> unconfirmed = const [],
         int? balanceSat,
+        int pendingSat = 0,
         double rate = _floor}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
@@ -262,7 +266,9 @@ void main() {
         await w.coin(sat, confirmations: 0);
       }
       final wallet = _QuotingWallet(w,
-          balanceSat: balanceSat ?? coins * coinSat, rate: rate);
+          balanceSat: balanceSat ?? coins * coinSat,
+          pendingSat: pendingSat,
+          rate: rate);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -473,14 +479,18 @@ void main() {
     });
 
     // One coin of 100 SOQ, and 1 SOQ sent a moment ago: the tracker holds
-    // the change alone, at no confirmations, and the balance figure still
-    // reads 100 SOQ until a block takes the send. The wallet is short of no
-    // fee and holds plenty: it is told the balance is not spendable yet.
+    // the change alone, at no confirmations, the balance figure still reads
+    // 100 SOQ until a block takes the send, and the pending figure is down
+    // by the amount and the fee. The wallet is short of no fee and holds
+    // plenty: it is told the balance is not spendable yet.
     testWidgets('5 SOQ from a wallet whose one coin is unconfirmed change is '
         'answered with a balance that cannot be spent yet, and no figure',
         (tester) async {
       final s = await tapSend(tester, '5',
-          coins: 0, unconfirmed: [9899617200], balanceSat: 100 * _koinu);
+          coins: 0,
+          unconfirmed: [99 * _koinu - _feeOf(1)],
+          balanceSat: 100 * _koinu,
+          pendingSat: -(_koinu + _feeOf(1)));
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.textContaining('cover the network fee'), findsNothing);
@@ -500,12 +510,68 @@ void main() {
         'not said to hold too little', (tester) async {
       final s = await tapSend(tester, '5',
           coinSat: 1200000,
-          unconfirmed: [9899617200],
-          balanceSat: 100 * _koinu + 1200000);
+          unconfirmed: [99 * _koinu - _feeOf(1)],
+          balanceSat: 100 * _koinu + 1200000,
+          pendingSat: -(_koinu + _feeOf(1)));
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.textContaining('holds too little'), findsNothing);
       expect(find.textContaining('The most you can send'), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // One coin of 100 SOQ sent whole, with no change: the tracker holds no
+    // coin, the balance figure still reads 100 SOQ until a block takes the
+    // send, and the pending figure is down by all of it. The wallet holds
+    // nothing and nothing becomes spendable: it is not told to try again.
+    testWidgets('5 SOQ from a wallet whose one coin was sent whole is '
+        'answered with the fee not covered, and not with a balance that '
+        'cannot be spent yet', (tester) async {
+      final s = await tapSend(tester, '5',
+          coins: 0, balanceSat: 100 * _koinu, pendingSat: -100 * _koinu);
+
+      expect(find.text('Not enough to cover the network fee.'), findsOneWidget);
+      expect(find.text(_notSpendableYet), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // The same send with a confirmed coin of 0.012 SOQ left: every coin the
+    // wallet holds is spendable, and they are too small.
+    testWidgets('5 SOQ from a small coin left after another was sent whole '
+        'is answered with a wallet that holds too little, and not with a '
+        'balance that cannot be spent yet', (tester) async {
+      final s = await tapSend(tester, '5',
+          coinSat: 1200000,
+          balanceSat: 100 * _koinu + 1200000,
+          pendingSat: -100 * _koinu);
+
+      expect(
+          find.text('The wallet holds too little to send the smallest amount '
+              '(0.01 SOQ) and the network fee.'),
+          findsOneWidget);
+      expect(find.text(_notSpendableYet), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // A confirmed coin of 0.012 SOQ and a payment of 5 SOQ on its way in:
+    // the balance figure is the confirmed coin, and the pending figure the
+    // payment. The wallet is not said to hold too little.
+    testWidgets('1 SOQ from a small coin beside a payment on its way in is '
+        'answered with a balance that cannot be spent yet', (tester) async {
+      final s = await tapSend(tester, '1',
+          coinSat: 1200000,
+          unconfirmed: [5 * _koinu],
+          balanceSat: 1200000,
+          pendingSat: 5 * _koinu);
+
+      expect(find.text(_notSpendableYet), findsOneWidget);
+      expect(find.textContaining('holds too little'), findsNothing);
       expect(s.auth.prompts, 0);
       expect(s.w.broadcast, isNull);
       await leave(tester);
@@ -525,16 +591,18 @@ void main() {
       await leave(tester);
     });
 
-    // A confirmed coin of 3 SOQ beside unconfirmed change of 97 SOQ: what
-    // the confirmed coin carries is named, and is sent as typed.
+    // A confirmed coin of 3 SOQ beside the unconfirmed change of a send of
+    // 4 SOQ from a coin of 100 SOQ: what the confirmed coin carries is
+    // named, and is sent as typed.
     testWidgets('control: 5 SOQ from a coin of 3 SOQ beside unconfirmed '
         'change names what the coin carries, and that figure is sent as '
         'typed', (tester) async {
       final most = 3 * _koinu - _feeOf(1);
       final s = await tapSend(tester, '5',
           coinSat: 3 * _koinu,
-          unconfirmed: [97 * _koinu],
-          balanceSat: 100 * _koinu);
+          unconfirmed: [96 * _koinu - _feeOf(1)],
+          balanceSat: 103 * _koinu,
+          pendingSat: -(4 * _koinu + _feeOf(1)));
 
       expect(
           find.text('Not enough for the amount plus the network fee. '
@@ -569,8 +637,10 @@ void main() {
       final figure =
           RegExp(r'is (\d+\.\d+) SOQ\.$').firstMatch(said)!.group(1)!;
       final named = readAmount(figure).koinu!;
+      // The balance less a standing fee: under the balance, and by no more
+      // than two two-input fees.
       expect(named, lessThan(_koinu));
-      expect(named, greaterThanOrEqualTo(_least));
+      expect(named, greaterThan(_koinu - 2 * _feeOf(2)));
       expect(find.textContaining(formatKoinu(overCoins)), findsNothing);
       expect(s.auth.prompts, 0);
       expect(s.wallet.approvals, isEmpty);
@@ -646,9 +716,11 @@ void main() {
 /// coins [wallet] holds, and whose send is the builder's, with
 /// the rate and the figure the screen handed over kept in [approvals].
 class _QuotingWallet extends MockWalletNotifier {
-  _QuotingWallet(this.wallet, {required int balanceSat, this.rate = _floor})
+  _QuotingWallet(this.wallet,
+      {required int balanceSat, int pendingSat = 0, this.rate = _floor})
       : super(WalletState(
           balance: balanceSat / _koinu,
+          pendingBalance: pendingSat / _koinu,
           blockHeight: 100,
           keys: WalletKeys(
             publicKey: Uint8List(WalletKeys.pubKeySize),
