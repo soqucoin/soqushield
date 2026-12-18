@@ -580,6 +580,35 @@ void main() {
       await leave(tester);
     });
 
+    // A wallet whose first payment, 5 SOQ, has no confirmation: the balance
+    // figure is nothing and the pending figure is the payment. It is told
+    // the balance cannot be spent yet, not that it has none.
+    testWidgets('1 SOQ from a wallet whose only payment is on its way in is '
+        'answered with a balance that cannot be spent yet', (tester) async {
+      final s = await tapSend(tester, '1',
+          coins: 0,
+          unconfirmed: [5 * _koinu],
+          balanceSat: 0,
+          pendingSat: 5 * _koinu);
+
+      expect(find.text(_notSpendableYet), findsOneWidget);
+      expect(find.text('Insufficient SOQ balance'), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('control: 1 SOQ from a wallet that holds nothing, with '
+        'nothing on its way in, is answered with an insufficient balance',
+        (tester) async {
+      final s = await tapSend(tester, '1', coins: 0, balanceSat: 0);
+
+      expect(find.text('Insufficient SOQ balance'), findsOneWidget);
+      expect(find.text(_notSpendableYet), findsNothing);
+      expect(s.auth.prompts, 0);
+      await leave(tester);
+    });
+
     // A balance figure of 50 SOQ over a tracker with no coin, as when the
     // balance was answered and the list of coins was not.
     testWidgets('5 SOQ from a balance figure with no coin behind it is '
