@@ -467,8 +467,10 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // types the figure they choose, and the next tap quotes that. A most
     // under the least a send carries is not named; an amount above what the
     // coins carry at any weight is not enough, not too many coins.
+    final ceiling = quote == null
+        ? ref.read(walletProvider.notifier).sendCeiling()
+        : null;
     if (quote == null) {
-      final ceiling = ref.read(walletProvider.notifier).sendCeiling();
       if (ceiling != null &&
           ceiling.heldToWeight &&
           amountSat > ceiling.mostSat) {
@@ -484,12 +486,19 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     }
     if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
-      final most = toKoinu(wallet.balance) - toKoinu(fee);
+      // With no quote, the most is what the coins carry in one send, read
+      // with the inputs it takes: the largest amount the next tap quotes.
+      // [fee] is then the standing two-input figure, and the balance less
+      // it can be an amount no quote covers. The balance less the fee is
+      // the most only for an amount its quote covers and the balance does
+      // not, or when the wallet reads no most.
+      final most =
+          ceiling?.mostSat ?? toKoinu(wallet.balance) - toKoinu(fee);
       // A most under the least a send carries is an amount the check above
-      // refuses: it is not offered. With no quote, [fee] is the standing
-      // two-input figure, so that most can be under the least, or under
-      // nothing, while the least, quoted with the inputs it takes, fits: the
-      // wallet is then not said to hold too little or to miss the fee.
+      // refuses: it is not offered. The balance less the fee can be under
+      // the least, or under nothing, while the least, quoted with the
+      // inputs it takes, fits: the wallet is then not said to hold too
+      // little or to miss the fee.
       final leastQuote = most >= TxBuilder.softDustSat
           ? null
           : _quoteFor(TxBuilder.softDustSat);
