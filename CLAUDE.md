@@ -20,7 +20,7 @@ file is the short form a coding assistant needs before it writes a line.
   never a Soqucoin transaction or anything for the bridge, and the app holds no
   balance on that chain.
 - Soqucoin is described as based on Dogecoin Core. The word fork is not used.
-- Amounts, fees and coin selection stay in koinu. Nothing the wallet does is
+- Amounts, fees and coin selection stay in shors. Nothing the wallet does is
   derived from a price.
 - Stagenet shows no money figure and makes no price request.
 
