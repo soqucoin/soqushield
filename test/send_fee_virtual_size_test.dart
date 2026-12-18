@@ -293,12 +293,95 @@ void main() {
     });
   });
 
-  group('a rate whose fee no 64-bit figure holds', () {
-    // 100,000,000,000 SOQ/kB is past the largest whole number of koinu, and
-    // 4,000,000,000 SOQ/kB over a transaction's size is. Neither product
-    // may wrap into a fee that is small, or under nothing.
-    for (final rate in [1e11, 4e9, 9e7]) {
-      test('$rate SOQ/kB is quoted to no wallet, and sends nothing', () async {
+  group('a rate past any real one', () {
+    /// The most koinu one transaction carries: 20,000,000,000 SOQ.
+    const most = 2000000000000000000;
+
+    /// The fee of one input and two outputs at [rateSat] koinu per kB.
+    int fee(int rateSat) => TxBuilder.feeSatFor(
+        feeRateSatPerKb: rateSat, inputCount: 1, outputCount: 2);
+
+    /// The same fee in whole numbers of any size: the rate over 1,074
+    /// virtual bytes, rounded up, and no more than [most].
+    int exact(int rateSat) {
+      final koinu =
+          (BigInt.from(rateSat) * BigInt.from(1074) + BigInt.from(999)) ~/
+              BigInt.from(1000);
+      return koinu > BigInt.from(most) ? most : koinu.toInt();
+    }
+
+    test('is priced to the koinu where the rate times the size is past 64 '
+        'bits and the fee is not', () {
+      // From 8,587,869,680,497,930 koinu/kB the product does not fit.
+      expect(fee(8587869680497929), 9223372036854776);
+      expect(fee(8587869680497930), 9223372036854777);
+      expect(fee(9000000000000000), 9666000000000000,
+          reason: '90,000,000 SOQ/kB');
+      expect(fee(400000000000000000), 429600000000000000,
+          reason: '4,000,000,000 SOQ/kB');
+      expect(fee(1234567890123456789), 1325925913992592592);
+      for (final rateSat in [
+        1000000,
+        1234560,
+        8587869680497928,
+        8587869680497931,
+        17175739360995859,
+        999999999999999999,
+        1862197392923649000,
+      ]) {
+        expect(fee(rateSat), exact(rateSat), reason: '$rateSat koinu/kB');
+      }
+    });
+
+    test('is held at the most a transaction carries, and a higher rate '
+        'never prices less', () {
+      expect(fee(1862197392923649905), 1999999999999999998);
+      expect(fee(1862197392923649906), most);
+      expect(fee(1862197392923649907), most);
+      expect(fee(2000000000000000000), most, reason: '20,000,000,000 SOQ/kB');
+      expect(fee(0x7fffffffffffffff), most);
+
+      var last = 0;
+      for (final rateSat in [
+        1000000,
+        100000000000,
+        8587869680497929,
+        8587869680497930,
+        9000000000000000,
+        18446744073709551,
+        400000000000000000,
+        1862197392923649905,
+        1862197392923649906,
+        0x7fffffffffffffff,
+      ]) {
+        expect(fee(rateSat), greaterThanOrEqualTo(last),
+            reason: '$rateSat koinu/kB');
+        last = fee(rateSat);
+      }
+    });
+
+    test('90,000,000 SOQ/kB is quoted to a wallet that holds its fee, and '
+        'the send pays it', () async {
+      final w = _Wallet();
+      await w.coins(1, 100000000 * _koinu);
+
+      final quote =
+          w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: 9e7)!;
+      expect(quote.feeSat, 9666000000000000, reason: '96,660,000 SOQ');
+
+      await w.send(50000000, feePerKb: 9e7, maxFeeSat: quote.feeSat);
+      expect(w.sent.outputs.first.valueSat, 50000000);
+      expect(w.feePaid, 9666000000000000);
+    });
+
+    // 100,000,000,000 SOQ/kB is past the largest whole number of koinu. Its
+    // fee, and that of 20,000,000,000 SOQ/kB, is more than a transaction
+    // carries. 4,000,000,000 and 90,000,000 SOQ/kB cost 4,296,000,000 and
+    // 96,660,000 SOQ. No product may wrap into a fee that is small, or
+    // under nothing.
+    for (final rate in [1e11, 2e10, 4e9, 9e7]) {
+      test('$rate SOQ/kB quotes nothing to a wallet of 3,000,000 SOQ, and '
+          'sends nothing', () async {
         final w = _Wallet();
         await w.coins(3, 1000000 * _koinu);
 
