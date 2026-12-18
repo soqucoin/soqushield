@@ -447,7 +447,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // rule, applied where it decides.
     if (wallet.balance <= 0) {
       setState(() => _inFlight = false);
-      _showError('Insufficient SOQ balance');
+      // Nothing confirmed, and something on its way in (the figure Home
+      // shows is above nothing): the wallet holds a balance it cannot spend
+      // yet, and is told that.
+      _showError(toKoinu(wallet.displayBalance) > 0
+          ? notSpendableYetMessage()
+          : 'Insufficient SOQ balance');
       return;
     }
     // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote the
