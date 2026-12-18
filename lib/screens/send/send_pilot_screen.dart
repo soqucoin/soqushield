@@ -202,6 +202,14 @@ int toKoinu(double soq) => (soq * 100000000).round();
 bool exceedsBalance(int amountSat, double fee, double balance) =>
     amountSat + toKoinu(fee) > toKoinu(balance);
 
+/// Whether [soq], a figure the wallet holds as a double, is more than [sat]
+/// koinu. A figure that is no finite number of koinu, as an indexer could
+/// answer, is not more than anything: it is no balance.
+bool holdsMoreThan(double soq, int sat) {
+  final koinu = soq * 100000000;
+  return koinu.isFinite && koinu.round() > sat;
+}
+
 /// [koinu] as SOQ, exact to the koinu, with trailing zeros past the fourth
 /// decimal dropped. Nothing is rounded up, so the figure always fits.
 String formatKoinu(int koinu) {
@@ -456,7 +464,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // Nothing confirmed, and something on its way in (the figure Home
       // shows is above nothing): the wallet holds a balance it cannot spend
       // yet, and is told that.
-      _showError(toKoinu(wallet.displayBalance) > 0
+      _showError(holdsMoreThan(wallet.displayBalance, 0)
           ? notSpendableYetMessage()
           : 'Insufficient SOQ balance');
       return;
@@ -538,7 +546,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       // change, a payment on its way in, a coin not read yet), and the
       // wallet is not said to miss the fee or to hold too little.
       final notSpendableYet = ceiling != null &&
-          ceiling.heldSat < toKoinu(wallet.displayBalance);
+          holdsMoreThan(wallet.displayBalance, ceiling.heldSat);
       _showError(named != null
           ? 'Not enough for the amount plus the network fee. '
               'The most you can send is ${formatKoinu(named)} '
