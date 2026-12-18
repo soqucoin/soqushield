@@ -38,7 +38,9 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 const _koinu = 100000000;
-const _floor = 0.001;
+
+/// The least rate a send is priced at, in SOQ/kB of virtual size.
+const _floor = 0.01;
 
 /// The heaviest transaction a send builds, as the standard lane counts it:
 /// the node wallet's MAX_WALLET_TX_LANE_WEIGHT and the SDK's
@@ -53,15 +55,15 @@ const _most = 25;
 const _refusal = 'TooManyInputs';
 
 /// What the send screen says over 30 coins of 1 SOQ: 25 of them less the fee
-/// of spending them, 24.906172 SOQ.
+/// of spending them, 24.75496 SOQ.
 const _mostMessage =
     'This amount takes more of the payments this wallet received than one '
-    'transaction can spend. The most you can send at once is 24.906172 SOQ.';
+    'transaction can spend. The most you can send at once is 24.75496 SOQ.';
 
 /// What the send screen says over 30 coins of 1 SOQ of an amount more than
 /// all of them carry: not enough, and the most one send carries.
 const _notEnoughMessage = 'Not enough for the amount plus the network fee. '
-    'The most you can send at once is 24.906172 SOQ.';
+    'The most you can send at once is 24.75496 SOQ.';
 
 /// What the send screen says when the most one send carries is under the
 /// smallest amount a send carries, 0.01 SOQ.
@@ -69,8 +71,10 @@ const _tooSmallMessage = 'The payments this wallet received are too small '
     'to send the smallest amount (0.01 SOQ) in one transaction.';
 
 /// The fee the builder prices for [inputs] inputs and two outputs at the
-/// relay floor, in koinu.
-int _feeAtFloor(int inputs) => ((10 + inputs * 3750 + 2 * 34) * 100).ceil();
+/// least rate, in koinu: 1,000 a virtual byte, a quarter of the weight
+/// rounded up, and one byte of margin.
+int _feeAtFloor(int inputs) =>
+    1000 * ((4 * (96 + 41 * inputs) + 2 + 3741 * inputs + 3) ~/ 4 + 1);
 
 /// The weight of the serialized transaction [raw] as a node counts it in its
 /// standard lane: four times the virtual size, the weight (three times the
@@ -310,7 +314,7 @@ void main() {
       final ceiling = w.builder.soqSendCeiling(feePerKb: _floor);
 
       expect(ceiling.mostSat, _most * _koinu - _feeAtFloor(_most));
-      expect(ceiling.mostSat, 2490617200);
+      expect(ceiling.mostSat, 2475496000);
       expect(ceiling.heldToWeight, isTrue,
           reason: 'the 30 coins would carry more in a heavier transaction');
       expect(ceiling.mostAtAnyWeightSat, 30 * _koinu - _feeAtFloor(30));
@@ -363,7 +367,7 @@ void main() {
     test('leaves out coins worth less than the fee their input adds, and '
         'forty of them beside two large coins are not the weight holding it '
         'down', () async {
-      // An input adds 375,000 koinu of fee at the floor.
+      // An input adds about 976,000 koinu of fee at the least rate.
       final ceiling = await over([(2, _koinu), (40, 100000)]);
 
       expect(ceiling.mostSat, 2 * _koinu - _feeAtFloor(2));
@@ -473,15 +477,36 @@ void main() {
   });
 
   group('the send screen over 30 coins of 1 SOQ', () {
-    /// The screen with [amount] typed and SEND tapped.
+    /// [amount] typed in the open screen's amount field, and SEND tapped.
+    Future<void> typeAndTap(WidgetTester tester, String amount) async {
+      await tester.enterText(find.byType(TextField).at(0), amount);
+      await tester.pump();
+
+      final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
+      await tester.ensureVisible(send);
+      await tester.pump();
+      await tester.tap(send);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    /// The screen over [coins] coins of [coinSat] koinu, and [smallCoins] of
+    /// [smallCoinSat] beside them, with [amount] typed and SEND tapped.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
-        {int coins = 30, int coinSat = _koinu, bool refuseAtSend = false}) async {
+        {int coins = 30,
+        int coinSat = _koinu,
+        int smallCoins = 0,
+        int smallCoinSat = 0,
+        bool refuseAtSend = false}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
       await w.coins(coins, coinSat);
+      await w.coins(smallCoins, smallCoinSat);
       final wallet = _QuotingWallet(w,
-          balanceSat: coins * coinSat, refuseAtSend: refuseAtSend);
+          balanceSat: coins * coinSat + smallCoins * smallCoinSat,
+          refuseAtSend: refuseAtSend);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -497,16 +522,7 @@ void main() {
       ));
       await tester.pump();
       await tester.enterText(find.byType(TextField).at(1), _address);
-      await tester.enterText(find.byType(TextField).at(0), amount);
-      await tester.pump();
-
-      final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
-      await tester.ensureVisible(send);
-      await tester.pump();
-      await tester.tap(send);
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+      await typeAndTap(tester, amount);
       return (w: w, wallet: wallet, auth: auth);
     }
 
@@ -553,10 +569,65 @@ void main() {
       await leave(tester);
     });
 
-    // 25 coins of 415,000 koinu carry 992,200 less their fee, and 30 of
-    // 380,000 carry 117,200: either is under the smallest amount a send
+    // All 30 coins less the fee of spending them carry 29.70615 SOQ. Up to
+    // that the coins cover the amount, in more of them than one transaction
+    // spends; one koinu more and they do not cover it.
+    testWidgets('29.70615 SOQ, what all 30 coins carry, is answered with '
+        'the most one send carries', (tester) async {
+      final s = await tapSend(tester, '29.70615');
+
+      expect(find.text(_mostMessage), findsOneWidget);
+      expect(find.textContaining('Not enough'), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('29.70615001 SOQ, one koinu more than all 30 coins carry, is '
+        'answered as not enough', (tester) async {
+      final s = await tapSend(tester, '29.70615001');
+
+      expect(find.text(_notEnoughMessage), findsOneWidget);
+      expect(find.textContaining('than one transaction can spend'),
+          findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // 25 coins of 1,020,160 koinu carry exactly 0.01 SOQ less their fee, the
+    // smallest amount a send carries, and all 30 carry 1,219,800 koinu: the
+    // most one send carries is named, and it is sent.
+    testWidgets('0.011 SOQ over 30 coins of 1020160 koinu is answered with '
+        '0.01 SOQ as the most one send carries', (tester) async {
+      final s = await tapSend(tester, '0.011', coinSat: 1020160);
+
+      expect(
+          find.text('This amount takes more of the payments this wallet '
+              'received than one transaction can spend. The most you can '
+              'send at once is 0.0100 SOQ.'),
+          findsOneWidget);
+      expect(find.text(_tooSmallMessage), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('0.01 SOQ over 30 coins of 1020160 koinu asks the credential '
+        'and is sent from 25 coins', (tester) async {
+      final s = await tapSend(tester, '0.01', coinSat: 1020160);
+
+      expect(find.text(_tooSmallMessage), findsNothing);
+      expect(s.auth.prompts, 1);
+      expect(s.w.sent.inputs, hasLength(_most));
+      expect(s.w.sent.outputs.map((o) => o.valueSat), [1000000]);
+      await leave(tester);
+    });
+
+    // 25 coins of 1,020,000 koinu carry 996,000 less their fee, and 25 of
+    // 985,000 carry 121,000: either is under the smallest amount a send
     // carries, so no figure is named.
-    for (final (count, coinSat) in [(100, 415000), (30, 380000)]) {
+    for (final (count, coinSat) in [(100, 1020000), (30, 985000)]) {
       testWidgets('0.01 SOQ over $count coins of $coinSat koinu is answered '
           'as coins too small for one send, with no figure', (tester) async {
         final s = await tapSend(tester, '0.01', coins: count, coinSat: coinSat);
@@ -572,13 +643,13 @@ void main() {
 
     testWidgets('the figure the message names is sent as typed, from 25 '
         'coins', (tester) async {
-      final s = await tapSend(tester, '24.906172');
+      final s = await tapSend(tester, '24.75496');
 
       expect(find.textContaining('than one transaction can spend'),
           findsNothing);
       expect(s.auth.prompts, 1);
       expect(s.w.sent.inputs, hasLength(_most));
-      expect(s.w.sent.outputs.map((o) => o.valueSat), [2490617200]);
+      expect(s.w.sent.outputs.map((o) => o.valueSat), [2475496000]);
       await leave(tester);
     });
 
@@ -618,6 +689,65 @@ void main() {
       expect(find.textContaining('than one transaction can spend'),
           findsNothing);
       expect(s.auth.prompts, 0);
+      await leave(tester);
+    });
+
+    // Three coins of 1 SOQ carry 2.96973 SOQ: all three less the fee of
+    // spending them, 3,027,000 koinu. The balance less the two-input fee the
+    // screen stands on with no quote is 2.9795 SOQ, which no quote covers.
+    testWidgets('over three coins, 5 SOQ is answered with what the three '
+        'carry, and that figure asks the credential and is sent as typed',
+        (tester) async {
+      final s = await tapSend(tester, '5', coins: 3);
+
+      expect(
+          find.text('Not enough for the amount plus the network fee. '
+              'The most you can send is 2.96973 SOQ.'),
+          findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+
+      await typeAndTap(tester, '2.96973');
+
+      expect(s.auth.prompts, 1);
+      expect(s.wallet.approvals, hasLength(1));
+      expect(s.w.sent.inputs, hasLength(3));
+      expect(s.w.sent.outputs.map((o) => o.valueSat), [296973000]);
+      await leave(tester);
+    });
+
+    // 25 coins of 1 SOQ and five of 0.001 SOQ. Each small coin is worth
+    // less than the fee its input adds, so the weight is not what holds the
+    // wallet down, and the most is the 25 less their fee. The balance less
+    // the two-input fee is 24.9845 SOQ, which no quote covers.
+    testWidgets('over 25 coins of 1 SOQ and five under the fee of their '
+        'input, 25 SOQ is answered with what the 25 carry', (tester) async {
+      final s = await tapSend(tester, '25',
+          coins: 25, smallCoins: 5, smallCoinSat: 100000);
+
+      expect(
+          find.text('Not enough for the amount plus the network fee. '
+              'The most you can send is 24.75496 SOQ.'),
+          findsOneWidget);
+      expect(find.textContaining('than one transaction can spend'),
+          findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // 30 coins of 0.009 SOQ, each worth less than the fee its input adds
+    // (about 976,000 koinu): no send from them covers its own fee. The
+    // balance less the two-input fee is 0.2495 SOQ, which is not named.
+    testWidgets('over coins each under the fee of its input, 0.05 SOQ is '
+        'answered as not covering the fee, with no figure', (tester) async {
+      final s = await tapSend(tester, '0.05', coinSat: 900000);
+
+      expect(find.text('Not enough to cover the network fee.'),
+          findsOneWidget);
+      expect(find.textContaining('The most you can send'), findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
       await leave(tester);
     });
   });
@@ -709,7 +839,7 @@ void main() {
       await wallet.refreshFeeRate();
 
       final ceiling = wallet.sendCeiling()!;
-      expect(ceiling.mostSat, 2490617200);
+      expect(ceiling.mostSat, 2475496000);
       expect(ceiling.heldToWeight, isTrue);
       expect(wallet.quoteFee(amountSat: ceiling.mostSat)?.inputCount, _most);
       expect(wallet.quoteFee(amountSat: ceiling.mostSat + 1), isNull);
@@ -798,7 +928,7 @@ class _QuotingWallet extends MockWalletNotifier {
 }
 
 /// The REST bridge and the RPC endpoint in one: [coins] confirmed coins of
-/// [coinSat] koinu each for [address], tip 777 and the relay floor for every
+/// [coinSat] koinu each for [address], tip 777 and the least rate for every
 /// `estimatesmartfee`. Keeps each RPC method it is asked and the raw
 /// transaction it is asked to broadcast.
 class _Gateway {
