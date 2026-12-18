@@ -1610,7 +1610,8 @@ class SendCeiling {
   final int mostAtAnyWeightSat;
 
   /// What the coins the wallet can spend now hold, in koinu, before any
-  /// fee. A balance figure above it counts koinu no send can take yet.
+  /// fee. What the wallet holds above it, with what the mempool moves
+  /// counted, no send can take yet.
   final int heldSat;
 
   /// Whether [TxBuilder.maxTxLaneWeight] is what holds [mostSat] down: the
