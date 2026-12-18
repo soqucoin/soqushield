@@ -10,10 +10,11 @@
 // payment builder prices (tx.Transaction.EstimateFee), in whole koinu,
 // rounded up.
 //
-// Where a case sends, its figures are measured on the bytes the gateway was
-// asked to broadcast: the virtual size by walking them, the fee as the coins
-// in less the outputs. The other cases read the builder's own figure, a
-// quote, the node client's answer or the screen.
+// The size and the fee of each send a case makes are measured on the bytes
+// the gateway was asked to broadcast: the virtual size by walking them, the
+// fee as the coins in less the outputs. Every other figure (a quote, the
+// most a send carries, a fee set against whole numbers, the node client's
+// answer, the screen) is read from the builder or the screen.
 
 import 'dart:convert';
 import 'dart:typed_data';
