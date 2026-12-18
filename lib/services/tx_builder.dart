@@ -156,18 +156,18 @@ class TxBuilder {
     final rate = feeRateSatPerKb < minFeeRateSatPerKb
         ? minFeeRateSatPerKb
         : feeRateSatPerKb;
-    // ⛔ NO PRODUCT THAT WRAPS. A rate this high, from a gateway that answers
-    // anything, has a fee past what 64 bits hold. It is priced at the most a
-    // transaction carries, which no wallet covers, so the send is not quoted
-    // and not made. The product is never left to wrap into a figure that is
-    // small, or under nothing.
-    if (rate > (_maxInt - 999) ~/ priced) return maxMoneySat;
-    // Whole koinu, rounded up.
-    final feeSat = (rate * priced + 999) ~/ 1000;
+    // ⛔ NO PRODUCT THAT WRAPS. A gateway can answer any rate, and the rate
+    // times the size is past 64 bits long before the fee is. So the rate is
+    // taken in two parts, its whole koinu a virtual byte and the thousandths
+    // left over, and neither product can wrap: the fee is exact, in whole
+    // koinu rounded up, up to the most a transaction carries, and is held
+    // there. It never wraps into a figure that is small, or under nothing.
+    final wholeSat = rate ~/ 1000;
+    if (wholeSat > maxMoneySat ~/ priced) return maxMoneySat;
+    final feeSat =
+        wholeSat * priced + ((rate % 1000) * priced + 999) ~/ 1000;
     return feeSat > maxMoneySat ? maxMoneySat : feeSat;
   }
-
-  static const int _maxInt = 0x7fffffffffffffff;
 
   /// The most fee a send pays when its caller states no bound: the standard
   /// two-input, two-output transaction at the least rate, 2,050,000 koinu.

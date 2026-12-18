@@ -462,6 +462,10 @@ void main() {
       expect(await answered(null), 0.01);
     });
 
+    test('with no estimate is the least rate the builder prices', () {
+      expect(RpcService.noEstimateFeeRate, TxBuilder.minFeeRateSoqPerKb);
+    });
+
     test('is the node\'s rate when it has one', () async {
       expect(await answered(0.01), 0.01);
       expect(await answered(0.02), 0.02);
