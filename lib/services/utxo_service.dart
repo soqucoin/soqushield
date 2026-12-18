@@ -558,10 +558,10 @@ class UtxoService {
   /// Select UTXOs for spending the given amount (in koinu), against a FIXED
   /// fee that does not depend on how many inputs are chosen.
   ///
-  /// ⛔ Only correct when the fee really is fixed. A Dilithium input is ~3,750
-  /// bytes — about 375,000 koinu of fee at the relay floor — so for a real
-  /// send the fee is a FUNCTION of the input count and this overload will
-  /// under-collect. Use [selectUtxosForVariableFee] there.
+  /// ⛔ Only correct when the fee really is fixed. An ML-DSA-44 input is
+  /// about 976 virtual bytes, about 976,000 koinu of fee at the least rate,
+  /// so for a real send the fee is a FUNCTION of the input count and this
+  /// overload will under-collect. Use [selectUtxosForVariableFee] there.
   ///
   /// Returns null if insufficient funds.
   List<Utxo>? selectUtxos(int targetSat, int feeSat,
@@ -577,10 +577,10 @@ class UtxoService {
   ///
   /// ⛔ WHY THIS EXISTS. The old selection took a fee computed for a GUESSED
   /// two inputs, then the builder re-computed the real fee from the real input
-  /// count and never re-selected. Each extra Dilithium input adds ~375,000
-  /// koinu of fee, so any send needing three or more inputs could come up
-  /// short against its own fee and throw InsufficientFunds — while the wallet
-  /// plainly held the money. A wallet funded by many small payouts could not
+  /// count and never re-selected. Each extra ML-DSA-44 input adds fee (about
+  /// 976,000 koinu at the least rate), so any send needing three or more
+  /// inputs could come up short against its own fee and throw
+  /// InsufficientFunds — while the wallet plainly held the money. A wallet funded by many small payouts could not
   /// spend at all: 1.0 SOQ across 100 coins of 0.01 refused a 0.2 SOQ send.
   /// The fee has to be inside the selection loop, not applied after it.
   ///

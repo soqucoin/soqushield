@@ -31,9 +31,11 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 const _koinu = 100000000;
-const _floor = 0.001;
 
-/// A gateway at the relay floor that counts the rate requests and keeps
+/// The least rate a send is priced at, in SOQ/kB of virtual size.
+const _floor = 0.01;
+
+/// A gateway at the least rate that counts the rate requests and keeps
 /// what it is asked to broadcast.
 class _Gateway {
   final parents = TestParents();
@@ -147,23 +149,23 @@ void main() {
 
     await expectLater(_send(b, 4.9), throwsA(isA<FeeAboveQuoteException>()));
     expect(gateway.broadcast, isNull);
-    expect(TxBuilder.defaultMaxFeeSat, 757800);
+    expect(TxBuilder.defaultMaxFeeSat, 2050000);
   });
 
   test('change under the dust threshold is in the quote and in the fee paid',
       () async {
-    // One coin of 1.004828 SOQ, sending 1 SOQ: the modelled fee at the floor
-    // is 382,800 koinu and the change, 100,000 koinu, is dust that stays in
-    // the transaction as fee.
-    final coins = [_koinu + 482800];
+    // One coin of 1.01174 SOQ, sending 1 SOQ: the modelled fee at the least
+    // rate is 1,074,000 koinu and the change, 100,000 koinu, is dust that
+    // stays in the transaction as fee.
+    final coins = [_koinu + 1174000];
     final gateway = _Gateway();
     final b = await _wallet(gateway, coins);
 
     final quote = b.quoteSoqFee(amountSat: _koinu, feePerKb: _floor);
-    expect(quote!.feeSat, 482800);
+    expect(quote!.feeSat, 1174000);
 
     await expectLater(
-      _send(b, 1.0, feePerKb: _floor, maxFeeSat: 382800),
+      _send(b, 1.0, feePerKb: _floor, maxFeeSat: 1074000),
       throwsA(isA<FeeAboveQuoteException>()),
       reason: 'the modelled fee is not the fee paid',
     );
@@ -260,8 +262,8 @@ void main() {
   });
 
   testWidgets('the fee shown is never below the quote', (tester) async {
-    // Ten inputs at the floor: 3,764,800 koinu, 0.037648 SOQ. Rounded to
-    // the nearest fourth place it would read 0.0376, below the fee paid.
+    // A quote of 3,764,800 koinu, 0.037648 SOQ. Rounded to the nearest
+    // fourth place it would read 0.0376, below the fee paid.
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(ProviderScope(
       overrides: [

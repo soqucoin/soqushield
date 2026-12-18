@@ -1296,8 +1296,10 @@ class WalletNotifier extends Notifier<WalletState> {
 
   /// Ask the network for the fee rate the next send is priced at, and keep
   /// it unless a request made after this one has already answered. On no
-  /// answer the rate is the relay floor, the least a transaction can pay, so
-  /// a gateway outage never raises a fee. Returns the rate kept.
+  /// answer, and on an answer under it, the rate is the least rate a send is
+  /// priced at ([TxBuilder.minFeeRateSatPerKb]): a gateway outage never
+  /// raises a fee, and the rate kept is the rate the quote is priced at.
+  /// Returns the rate kept.
   Future<double> refreshFeeRate() async {
     final request = ++_feeRequestsMade;
     double rate;
@@ -1305,10 +1307,10 @@ class WalletNotifier extends Notifier<WalletState> {
       rate = await _rpcService.estimateSmartFee(6);
     } catch (e) {
       debugPrint('FEE: estimateSmartFee failed, pricing at the floor: $e');
-      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+      rate = TxBuilder.minFeeRateSoqPerKb;
     }
-    if (!rate.isFinite || rate <= 0) {
-      rate = TxBuilder.minRelayFeeSatPerKb / 100000000;
+    if (!rate.isFinite || rate < TxBuilder.minFeeRateSoqPerKb) {
+      rate = TxBuilder.minFeeRateSoqPerKb;
     }
     if (request > _feeRequestKept) {
       _feeRequestKept = request;

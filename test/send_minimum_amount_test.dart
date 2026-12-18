@@ -5,9 +5,9 @@
 // a send of less fails at broadcast, after the credential. It takes a
 // transaction from a peer only when the fee covers 1,000,000 koinu more for
 // each output under 1,000,000 koinu (0.01 SOQ), which a send is not priced
-// for: a send of 279,500 to 999,999 koinu whose change is paid out, priced
-// at the relay floor, is taken by the node it is broadcast to and by none of
-// its peers. One whose change under the limit is left as fee can pay that,
+// for: a send of 279,500 to 999,999 koinu from one coin whose change is paid
+// out, priced at the least rate, is taken by the node it is broadcast to and
+// by none of its peers. One whose change under the limit is left as fee can pay that,
 // and peers relay it; the floor refuses it too. A send under 0.01 SOQ is
 // refused: by the send screen before the credential, and by the builder
 // before any request and before anything is signed.
@@ -37,7 +37,10 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 const _koinu = 100000000;
-const _floor = 0.001;
+
+/// The least rate a send is priced at, in SOQ/kB of virtual size. One input
+/// and two outputs pay 1,074,000 koinu at it, two inputs 2,050,000.
+const _floor = 0.01;
 
 /// 0.01 SOQ, in koinu.
 const _least = 1000000;
@@ -242,7 +245,7 @@ void main() {
 
     /// The screen over a wallet of [coins] coins (one unless given) of
     /// [coinSat] koinu each (10 SOQ unless given) at [rate] SOQ/kB (the
-    /// relay floor unless given), whose balance figure is [balanceSat] (what
+    /// least rate unless given), whose balance figure is [balanceSat] (what
     /// the coins hold unless given), with [amount] typed and SEND tapped.
     /// [unconfirmed] are coins the tracker holds at no confirmations, as it
     /// holds a send's change until a block takes the send. [pendingSat] is
@@ -329,38 +332,38 @@ void main() {
       await leave(tester);
     });
 
-    // One coin of 0.015 SOQ at 0.001 SOQ/kB. 0.02 has no quote. The coin
-    // less its one-input fee (0.003828 SOQ) carries 0.011172 SOQ, and that
+    // One coin of 0.025 SOQ at the least rate. 0.02 has no quote. The coin
+    // less its one-input fee (0.01074 SOQ) carries 0.01426 SOQ, and that
     // is named. The balance less the two-input fee the screen stands on
-    // with no quote (0.0076 SOQ) is under 0.01, and is not what it can send.
-    testWidgets('0.02 SOQ from a wallet of 0.015 SOQ is answered with what '
+    // with no quote (0.0205 SOQ) is under 0.01, and is not what it can send.
+    testWidgets('0.02 SOQ from a wallet of 0.025 SOQ is answered with what '
         'the coin carries, and that figure asks the credential and is sent '
         'as typed', (tester) async {
-      final s = await tapSend(tester, '0.02', coinSat: 1500000);
+      final s = await tapSend(tester, '0.02', coinSat: 2500000);
 
       expect(
           find.text('Not enough for the amount plus the network fee. '
-              'The most you can send is 0.011172 SOQ.'),
+              'The most you can send is 0.01426 SOQ.'),
           findsOneWidget);
       expect(find.textContaining('holds too little'), findsNothing);
       expect(s.auth.prompts, 0);
       expect(s.wallet.approvals, isEmpty);
       expect(s.w.broadcast, isNull);
 
-      await typeAndTap(tester, '0.011172');
+      await typeAndTap(tester, '0.01426');
 
       expect(s.auth.prompts, 1);
       expect(s.wallet.approvals, hasLength(1));
-      expect(s.w.outputs, [1117200]);
+      expect(s.w.outputs, [1426000]);
       await leave(tester);
     });
 
     // A coin that carries exactly 0.01 SOQ less its one-input fee is named
     // as the most; one koinu less carries under the least, and no figure is
     // named.
-    testWidgets('0.02 SOQ from a wallet of 0.013828 SOQ names 0.0100 SOQ as '
+    testWidgets('0.02 SOQ from a wallet of 0.02074 SOQ names 0.0100 SOQ as '
         'the most, and 0.01 SOQ then asks the credential', (tester) async {
-      final s = await tapSend(tester, '0.02', coinSat: 1382800);
+      final s = await tapSend(tester, '0.02', coinSat: 2074000);
 
       expect(
           find.text('Not enough for the amount plus the network fee. '
@@ -377,9 +380,9 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('0.02 SOQ from a wallet of 0.01382799 SOQ names no figure',
+    testWidgets('0.02 SOQ from a wallet of 0.02073999 SOQ names no figure',
         (tester) async {
-      final s = await tapSend(tester, '0.02', coinSat: 1382799);
+      final s = await tapSend(tester, '0.02', coinSat: 2073999);
 
       expect(find.textContaining('The most you can send'), findsNothing);
       expect(
@@ -392,17 +395,17 @@ void main() {
       await leave(tester);
     });
 
-    // One coin of 0.05 SOQ at 0.01 SOQ/kB: the two-input fee (0.076 SOQ) is
-    // more than the balance. The coin less its one-input fee (0.03828 SOQ)
-    // carries 0.01172 SOQ, and that is named.
-    testWidgets('0.05 SOQ from a wallet of 0.05 SOQ at 0.01 SOQ/kB is '
+    // One coin of 0.15 SOQ at 0.1 SOQ/kB: the two-input fee (0.205 SOQ) is
+    // more than the balance. The coin less its one-input fee (0.1074 SOQ)
+    // carries 0.0426 SOQ, and that is named.
+    testWidgets('0.2 SOQ from a wallet of 0.15 SOQ at 0.1 SOQ/kB is '
         'answered with what the coin carries, and that figure asks the '
         'credential and is sent as typed', (tester) async {
-      final s = await tapSend(tester, '0.05', coinSat: 5000000, rate: 0.01);
+      final s = await tapSend(tester, '0.2', coinSat: 15000000, rate: 0.1);
 
       expect(
           find.text('Not enough for the amount plus the network fee. '
-              'The most you can send is 0.01172 SOQ.'),
+              'The most you can send is 0.0426 SOQ.'),
           findsOneWidget);
       expect(find.textContaining('Not enough to cover the network fee'),
           findsNothing);
@@ -411,21 +414,21 @@ void main() {
       expect(s.wallet.approvals, isEmpty);
       expect(s.w.broadcast, isNull);
 
-      await typeAndTap(tester, '0.01172');
+      await typeAndTap(tester, '0.0426');
 
       expect(s.auth.prompts, 1);
       expect(s.wallet.approvals, hasLength(1));
-      expect(s.w.outputs, [1172000]);
+      expect(s.w.outputs, [4260000]);
       await leave(tester);
     });
 
-    // One coin of 0.04 SOQ at 0.01 SOQ/kB covers its one-input fee and
-    // 0.00172 SOQ more, under the least a send carries. The fee is covered:
+    // One coin of 0.11 SOQ at 0.1 SOQ/kB covers its one-input fee and
+    // 0.0026 SOQ more, under the least a send carries. The fee is covered:
     // what the wallet holds is too little for the least with it.
-    testWidgets('0.05 SOQ from a wallet of 0.04 SOQ at 0.01 SOQ/kB is told '
+    testWidgets('0.2 SOQ from a wallet of 0.11 SOQ at 0.1 SOQ/kB is told '
         'it holds too little, not that the fee is not covered',
         (tester) async {
-      final s = await tapSend(tester, '0.05', coinSat: 4000000, rate: 0.01);
+      final s = await tapSend(tester, '0.2', coinSat: 11000000, rate: 0.1);
 
       expect(
           find.text('The wallet holds too little to send the smallest amount '
@@ -439,11 +442,11 @@ void main() {
       await leave(tester);
     });
 
-    // One coin of 0.03 SOQ at 0.01 SOQ/kB is worth less than its one-input
+    // One coin of 0.1 SOQ at 0.1 SOQ/kB is worth less than its one-input
     // fee.
-    testWidgets('control: 0.05 SOQ from a wallet of 0.03 SOQ at 0.01 SOQ/kB '
+    testWidgets('control: 0.2 SOQ from a wallet of 0.1 SOQ at 0.1 SOQ/kB '
         'says the fee is not covered', (tester) async {
-      final s = await tapSend(tester, '0.05', coinSat: 3000000, rate: 0.01);
+      final s = await tapSend(tester, '0.2', coinSat: 10000000, rate: 0.1);
 
       expect(find.text('Not enough to cover the network fee.'),
           findsOneWidget);
@@ -453,18 +456,18 @@ void main() {
       await leave(tester);
     });
 
-    // A balance figure under what the coins hold: two coins of 0.03 SOQ and
-    // a balance of 0.016 SOQ. 0.04 has a quote, from both coins, and with
-    // its two-input fee (0.007578 SOQ) is more than the balance; the balance
-    // less that fee is under 0.01. 0.01 with its one-input fee (0.003828
+    // A balance figure under what the coins hold: two coins of 0.05 SOQ and
+    // a balance of 0.025 SOQ. 0.06 has a quote, from both coins, and with
+    // its two-input fee (0.0205 SOQ) is more than the balance; the balance
+    // less that fee is under 0.01. 0.01 with its one-input fee (0.01074
     // SOQ) fits the balance: the screen names no figure and does not say
     // the wallet holds too little.
     testWidgets('control: an amount its quote covers and the balance does '
         'not, where 0.01 SOQ fits the balance, is answered with a smaller '
         'amount may fit, and 0.01 SOQ then asks the credential',
         (tester) async {
-      final s = await tapSend(tester, '0.04',
-          coinSat: 3000000, coins: 2, balanceSat: 1600000);
+      final s = await tapSend(tester, '0.06',
+          coinSat: 5000000, coins: 2, balanceSat: 2500000);
 
       expect(find.text(_smallerMayFit), findsOneWidget);
       expect(find.textContaining('holds too little'), findsNothing);

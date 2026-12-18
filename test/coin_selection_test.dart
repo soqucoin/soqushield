@@ -1,7 +1,8 @@
 // Coin selection against a fee that grows with the input count.
 //
-// A Dilithium input is ~3,750 bytes — about 375,000 koinu of fee at the relay
-// floor — so the fee is a FUNCTION of how many coins are chosen. Selection
+// An input signed with ML-DSA-44 is about 976 virtual bytes, about 976,000
+// koinu of fee at the least rate a send is priced at, so the fee is a
+// FUNCTION of how many coins are chosen. Selection
 // used to price a guessed two inputs and the builder then re-priced the real
 // count without re-selecting, so a send needing three or more inputs could
 // come up short against its own fee and be refused while the wallet plainly
@@ -24,26 +25,31 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 
-/// The relay floor, in koinu/kB — what a fee is never allowed below.
-const _floorPerKb = 100000;
+/// The least rate a send is priced at, in koinu per kB of virtual size:
+/// what a fee is never allowed below.
+const _floorPerKb = 1000000;
 
-/// What [inputCount] inputs and [outputCount] outputs cost at the floor.
+/// What [inputCount] inputs and [outputCount] outputs cost at the floor:
+/// their virtual size, a quarter of the weight rounded up, and one byte of
+/// margin.
 int _feeAtFloor(int inputCount, int outputCount) {
-  final size = 10 + (inputCount * 3750) + (outputCount * 34);
-  return ((_floorPerKb * size) / 1000).ceil();
+  final weight = 4 * (10 + 41 * inputCount + 43 * outputCount) +
+      2 +
+      3741 * inputCount;
+  return _floorPerKb * ((weight + 3) ~/ 4 + 1) ~/ 1000;
 }
 
 /// The parents of the coins [_wallet] and [_add] make.
 final _parents = TestParents();
 
-/// A node that quotes the relay floor and accepts whatever it is handed.
+/// A node that quotes the least rate and accepts whatever it is handed.
 /// [broadcast] captures the raw hex the builder actually sent.
 RpcService _rpc({void Function(String hex)? broadcast}) => RpcService(
       client: rpcMock((body) async {
         switch (body['method']) {
           case 'estimatesmartfee':
             return http.Response(
-                json.encode({'result': {'feerate': 0.001}, 'error': null}), 200);
+                json.encode({'result': {'feerate': 0.01}, 'error': null}), 200);
           case 'getrawtransaction':
             return http.Response(
                 json.encode(_parents.answer(body['params'] as List)), 200);
@@ -123,25 +129,26 @@ void main() {
   setUp(installSecureStorageMock);
 
   group('a wallet of many small coins can spend', () {
-    test('1.0 SOQ across 100 coins of 0.01 sends 0.15 SOQ', () async {
+    test('2.0 SOQ across 100 coins of 0.02 sends 0.25 SOQ', () async {
       // The shape that was refused as short of funds: largest-first needs 25
-      // inputs, whose real fee is ~0.094 SOQ. 0.15 + 0.094 = 0.244 SOQ out
-      // of 1.0 held. 25 inputs are the most one transaction takes
+      // inputs, whose real fee is ~0.245 SOQ. 0.25 + 0.245 = 0.495 SOQ out
+      // of 2.0 held. 25 inputs are the most one transaction takes
       // (TxBuilder.maxTxLaneWeight); test/send_input_cap_test.dart holds a
       // send that needs more.
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
-      final utxos = await _wallet(rpc, 100, 1000000); // 0.01 SOQ each
-      expect(utxos.soqBalance, closeTo(1.0, 1e-9));
+      final utxos = await _wallet(rpc, 100, 2000000); // 0.02 SOQ each
+      expect(utxos.soqBalance, closeTo(2.0, 1e-9));
 
-      final txid = await _send(TxBuilder(rpc, utxos), 0.15);
+      final txid = await _send(TxBuilder(rpc, utxos), 0.25);
       expect(txid, TxParser.parse(raw!).txid);
       expect(TxParser.parse(raw!).inputs, hasLength(25));
     });
 
     test('3.0 SOQ across 60 coins of 0.05 sends 1.0 SOQ', () async {
-      // A second shape the old code refused: it stopped at 21 inputs, priced
-      // for 2, and came up short against the 21-input fee. 22 inputs covers it.
+      // A second shape the old code refused: it priced two inputs, stopped
+      // early, and came up short against the fee of the inputs it had taken.
+      // 25 inputs cover it.
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
       final utxos = await _wallet(rpc, 60, 5000000); // 0.05 SOQ each
@@ -162,17 +169,18 @@ void main() {
     test('a multi-input send deducts exactly its own fee', () async {
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
-      // Coins of 0.05 SOQ: the 22 this send takes leave 1,742,200 koinu,
-      // change the builder pays out. Coins of 0.01 SOQ always leave less
-      // than 0.01 SOQ, which stays in the fee.
-      final utxos = await _wallet(rpc, 60, 5000000);
+      // Coins of 0.1 SOQ: the 12 this send takes leave 8,187,000 koinu,
+      // change the builder pays out. Coins of 0.05 SOQ would leave 496,000,
+      // under 0.01 SOQ, which stays in the fee.
+      final utxos = await _wallet(rpc, 60, 10000000);
       await _send(TxBuilder(rpc, utxos), 1.0);
 
       // Read the broadcast transaction back with the app's own parser: the
       // fee is what went in minus what came out, and it must equal the fee
       // function evaluated at the REAL input count.
       final tx = TxParser.parse(raw!);
-      final inSat = tx.inputs.length * 5000000;
+      expect(tx.inputs, hasLength(12));
+      final inSat = tx.inputs.length * 10000000;
       final outSat =
           tx.outputs.fold<int>(0, (sum, o) => sum + o.valueSat);
       final feePaid = inSat - outSat;
@@ -215,7 +223,7 @@ void main() {
 
     test('coins worth less than their own input fee refuse, and terminate',
         () async {
-      // Each 0.001 SOQ coin costs ~0.00375 SOQ of fee to spend, so adding
+      // Each 0.001 SOQ coin costs ~0.0098 SOQ of fee to spend, so adding
       // coins makes the shortfall WIDEN. Selection must stop, not spin.
       final rpc = _rpc();
       final utxos = await _wallet(rpc, 200, 100000); // 0.001 SOQ each = 0.2 SOQ
@@ -232,10 +240,10 @@ void main() {
       // 3 USDSOQ coins of 0.4 fund a 1.0 USDSOQ send. Those three inputs cost
       // fee on the SOQ side even though they carry none of their own, so the
       // SOQ selection has to price 3 + its own count. A callback that dropped
-      // u.length would price one SOQ input (~0.00038 SOQ), take a single
-      // 0.01 coin, and leave the transaction under-funded against its real
-      // size — five inputs cost ~0.0189 SOQ.
-      const soqCoin = 1000000; // 0.01 SOQ
+      // u.length would price one SOQ input (~0.0112 SOQ), take a single
+      // 0.03 coin, and leave the transaction under-funded against its real
+      // size: five inputs cost ~0.0502 SOQ.
+      const soqCoin = 3000000; // 0.03 SOQ
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
       final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
@@ -247,8 +255,8 @@ void main() {
 
       final tx = TxParser.parse(raw!);
       final soqFeeInputs = tx.inputs.length - 3;
-      expect(soqFeeInputs, greaterThan(1),
-          reason: 'one SOQ coin of 0.01 cannot pay the fee for a transaction '
+      expect(soqFeeInputs, 2,
+          reason: 'one SOQ coin of 0.03 cannot pay the fee for a transaction '
               'that already carries three USDSOQ inputs');
 
       // The fee actually paid covers the REAL input count, and the USDSOQ
