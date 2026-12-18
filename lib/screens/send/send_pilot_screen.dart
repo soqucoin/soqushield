@@ -202,6 +202,14 @@ int toKoinu(double soq) => (soq * 100000000).round();
 bool exceedsBalance(int amountSat, double fee, double balance) =>
     amountSat + toKoinu(fee) > toKoinu(balance);
 
+/// Whether [soq], a figure the wallet holds as a double, is more than [sat]
+/// koinu. A figure that is no finite number of koinu, as an indexer could
+/// answer, is not more than anything: it is no balance.
+bool holdsMoreThan(double soq, int sat) {
+  final koinu = soq * 100000000;
+  return koinu.isFinite && koinu.round() > sat;
+}
+
 /// [koinu] as SOQ, exact to the koinu, with trailing zeros past the fourth
 /// decimal dropped. Nothing is rounded up, so the figure always fits.
 String formatKoinu(int koinu) {
@@ -260,6 +268,15 @@ String tooSmallForOneSendMessage(String ticker) =>
     'The payments this wallet received are too small to send the smallest '
     'amount (${formatKoinuPlain(TxBuilder.softDustSat)} $ticker) in one '
     'transaction.';
+
+/// What the screen says when the wallet holds koinu it cannot spend now (a
+/// send's change before a block takes the send, a payment on its way in, or
+/// a coin the wallet has not read yet) and the coins it can spend do not
+/// cover the amount: no figure, and not that the wallet holds too little.
+String notSpendableYetMessage() =>
+    'Part of this balance cannot be spent yet, and the rest does not cover '
+    'this amount and the network fee. A payment can be spent once the '
+    'network confirms it. Try again in a few minutes.';
 
 class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     with TickerProviderStateMixin, InstrumentFigureMixin {
@@ -438,7 +455,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // rule, applied where it decides.
     if (wallet.balance <= 0) {
       setState(() => _inFlight = false);
-      _showError('Insufficient SOQ balance');
+      // Nothing confirmed, and something on its way in (the figure Home
+      // shows is above nothing): the wallet holds a balance it cannot spend
+      // yet, and is told that.
+      _showError(holdsMoreThan(wallet.displayBalance, 0)
+          ? notSpendableYetMessage()
+          : 'Insufficient SOQ balance');
       return;
     }
     // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote the
@@ -467,8 +489,10 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // types the figure they choose, and the next tap quotes that. A most
     // under the least a send carries is not named; an amount above what the
     // coins carry at any weight is not enough, not too many coins.
+    final ceiling = quote == null
+        ? ref.read(walletProvider.notifier).sendCeiling()
+        : null;
     if (quote == null) {
-      final ceiling = ref.read(walletProvider.notifier).sendCeiling();
       if (ceiling != null &&
           ceiling.heldToWeight &&
           amountSat > ceiling.mostSat) {
@@ -484,26 +508,49 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     }
     if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
-      final most = toKoinu(wallet.balance) - toKoinu(fee);
-      // A most under the least a send carries is an amount the check above
-      // refuses: it is not offered. With no quote, [fee] is the standing
-      // two-input figure, so that most can be under the least, or under
-      // nothing, while the least, quoted with the inputs it takes, fits: the
-      // wallet is then not said to hold too little or to miss the fee.
-      final leastQuote = most >= TxBuilder.softDustSat
-          ? null
-          : _quoteFor(TxBuilder.softDustSat);
-      final leastFits = leastQuote != null &&
-          !exceedsBalance(
-              TxBuilder.softDustSat, _feeFor(leastQuote), wallet.balance);
-      _showError(most >= TxBuilder.softDustSat
+      final balanceMost = toKoinu(wallet.balance) - toKoinu(fee);
+      // With no quote, the most is what the coins carry in one send, read
+      // with the inputs it takes: the largest amount the next tap quotes.
+      // [fee] is then the standing two-input figure, and the balance less
+      // it can be an amount no quote covers.
+      final coinMost = ceiling?.mostSat;
+      // ⛔ WITH NO QUOTE, A FIGURE IS NAMED HERE ONLY WHEN THE NEXT TAP
+      // TAKES IT AS AN AMOUNT. What the coins carry is more than the balance
+      // covers when the tracker holds a coin the balance figure no longer
+      // counts: the balance less the standing fee is then tried, and named
+      // on the same condition. The balance less the fee is named without it
+      // for an amount its quote covers and the balance does not, or when
+      // the wallet reads no most.
+      final int? named = coinMost == null
+          ? (balanceMost >= TxBuilder.softDustSat ? balanceMost : null)
+          : _nextTapTakes(coinMost, wallet.balance)
+              ? coinMost
+              : _nextTapTakes(balanceMost, wallet.balance)
+                  ? balanceMost
+                  : null;
+      // With no figure to name, the least a send carries, quoted with the
+      // inputs it takes, may still fit: the wallet is then not said to hold
+      // too little or to miss the fee.
+      final leastFits = named == null &&
+          _nextTapTakes(TxBuilder.softDustSat, wallet.balance);
+      // The wallet holds the balance with what the mempool moves counted,
+      // the figure Home shows: after a send, the change, since the balance
+      // alone still counts the coins the send spent. Above what the
+      // spendable coins hold, it counts koinu no send can take yet (a send's
+      // change, a payment on its way in, a coin not read yet), and the
+      // wallet is not said to miss the fee or to hold too little.
+      final notSpendableYet = ceiling != null &&
+          holdsMoreThan(wallet.displayBalance, ceiling.heldSat);
+      _showError(named != null
           ? 'Not enough for the amount plus the network fee. '
-              'The most you can send is ${formatKoinu(most)} '
+              'The most you can send is ${formatKoinu(named)} '
               '${wallet.network.ticker}.'
           : leastFits
               ? 'Not enough for the amount plus the network fee. '
                   'A smaller amount may fit.'
-          : most > 0
+          : notSpendableYet
+              ? notSpendableYetMessage()
+          : (coinMost ?? balanceMost) > 0
               ? 'The wallet holds too little to send the smallest amount '
                   '(${formatKoinuPlain(TxBuilder.softDustSat)} '
                   '${wallet.network.ticker}) and the network fee.'
@@ -554,6 +601,17 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
 
     // CRITICAL: await so the build cycle runs between phase transitions.
     await _broadcastTransaction(recipient, amountSat, quote);
+  }
+
+  /// Whether the next tap takes [amountSat] as an amount: it is no less
+  /// than the least a send carries, the wallet quotes it, and the balance
+  /// figure covers it with the quote's fee. The tap's other checks, a chain
+  /// tip and the credential, are not read here.
+  bool _nextTapTakes(int amountSat, double balance) {
+    if (amountSat < TxBuilder.softDustSat) return false;
+    final quote = _quoteFor(amountSat);
+    return quote != null &&
+        !exceedsBalance(amountSat, _feeFor(quote), balance);
   }
 
   /// Whether [a] and [b] hold the send to the same amount, rate and fee.
