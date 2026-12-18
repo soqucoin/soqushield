@@ -37,7 +37,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// The least rate a send is priced at, in SOQ/kB of virtual size.
 const _floor = 0.01;
@@ -71,7 +71,7 @@ const _tooSmallMessage = 'The payments this wallet received are too small '
     'to send the smallest amount (0.01 SOQ) in one transaction.';
 
 /// The fee the builder prices for [inputs] inputs and two outputs at the
-/// least rate, in koinu: 1,000 a virtual byte, a quarter of the weight
+/// least rate, in shors: 1,000 a virtual byte, a quarter of the weight
 /// rounded up, and one byte of margin.
 int _feeAtFloor(int inputs) =>
     1000 * ((4 * (96 + 41 * inputs) + 2 + 3741 * inputs + 3) ~/ 4 + 1);
@@ -152,7 +152,7 @@ class _Wallet {
   late final UtxoService utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   late final TxBuilder builder = TxBuilder(rpc, utxos);
 
-  /// [count] confirmed coins of [sat] koinu each.
+  /// [count] confirmed coins of [sat] shors each.
   Future<void> coins(int count, int sat,
       {AssetType asset = AssetType.soq}) async {
     for (var i = 0; i < count; i++) {
@@ -160,7 +160,7 @@ class _Wallet {
       await utxos.addUtxo(Utxo(
         txid: txid,
         vout: 0,
-        value: sat / _koinu,
+        value: sat / _shorsPerSoq,
         valueSat: sat,
         scriptPubKey: '5120${'bb' * 32}',
         address: _address,
@@ -171,7 +171,7 @@ class _Wallet {
   }
 
   Future<String> send(int amountSat,
-          {int maxFeeSat = 10 * _koinu, AssetType asset = AssetType.soq}) =>
+          {int maxFeeSat = 10 * _shorsPerSoq, AssetType asset = AssetType.soq}) =>
       builder.sendTransaction(
         toAddress: _address,
         amountSat: amountSat,
@@ -197,13 +197,13 @@ void main() {
   group('a SOQ send from 30 coins of 1 SOQ', () {
     Future<_Wallet> wallet() async {
       final w = _Wallet();
-      await w.coins(30, _koinu);
+      await w.coins(30, _shorsPerSoq);
       return w;
     }
 
     // 25.5 SOQ and its fee take 26 coins, 29 SOQ takes 30.
-    for (final amountSat in [255 * _koinu ~/ 10, 29 * _koinu]) {
-      test('a send of ${amountSat / _koinu} SOQ is refused before any '
+    for (final amountSat in [255 * _shorsPerSoq ~/ 10, 29 * _shorsPerSoq]) {
+      test('a send of ${amountSat / _shorsPerSoq} SOQ is refused before any '
           'request, and nothing is broadcast, kept or held', () async {
         final w = await wallet();
 
@@ -222,10 +222,10 @@ void main() {
       final w = await wallet();
 
       // 24 coins do not cover 24.5 SOQ and a fee; 25 do.
-      await w.send(245 * _koinu ~/ 10);
+      await w.send(245 * _shorsPerSoq ~/ 10);
 
       expect(w.sent.inputs, hasLength(_most));
-      expect(w.sent.outputs.first.valueSat, 245 * _koinu ~/ 10);
+      expect(w.sent.outputs.first.valueSat, 245 * _shorsPerSoq ~/ 10);
       expect(_laneWeight(w.broadcast!), lessThanOrEqualTo(_bound));
       expect(_laneWeight(w.broadcast!), 98012);
       expect(TxBuilder.laneWeightFor(inputCount: _most, outputCount: 2), 98012);
@@ -234,12 +234,12 @@ void main() {
     test('one coin more than the control spends would be over the bound',
         () async {
       final w = await wallet();
-      await w.send(245 * _koinu ~/ 10);
+      await w.send(245 * _shorsPerSoq ~/ 10);
       final at25 = _laneWeight(w.broadcast!);
 
       final one = _Wallet();
-      await one.coins(2, _koinu);
-      await one.send(_koinu ~/ 2);
+      await one.coins(2, _shorsPerSoq);
+      await one.send(_shorsPerSoq ~/ 2);
       final at1 = _laneWeight(one.broadcast!);
       expect(one.sent.inputs, hasLength(1));
       expect(one.sent.outputs, hasLength(2));
@@ -257,7 +257,7 @@ void main() {
       final w = await wallet();
 
       await expectLater(
-          w.send(29 * _koinu, maxFeeSat: 1000 * _koinu), _overTheBound);
+          w.send(29 * _shorsPerSoq, maxFeeSat: 1000 * _shorsPerSoq), _overTheBound);
 
       expect(w.asked, isEmpty);
       expect(w.broadcast, isNull);
@@ -268,7 +268,7 @@ void main() {
       final w = await wallet();
 
       await expectLater(
-        w.send(255 * _koinu ~/ 10),
+        w.send(255 * _shorsPerSoq ~/ 10),
         throwsA(isA<Exception>().having((e) => '$e', 'what it says',
             allOf(contains('26'), contains('$_most')))),
       );
@@ -277,12 +277,12 @@ void main() {
     test('after the refusal a send that fits goes out from the same coins',
         () async {
       final w = await wallet();
-      await expectLater(w.send(29 * _koinu), _overTheBound);
+      await expectLater(w.send(29 * _shorsPerSoq), _overTheBound);
 
-      await w.send(245 * _koinu ~/ 10);
+      await w.send(245 * _shorsPerSoq ~/ 10);
 
       expect(w.sent.inputs, hasLength(_most));
-      expect(w.sent.outputs.first.valueSat, 245 * _koinu ~/ 10);
+      expect(w.sent.outputs.first.valueSat, 245 * _shorsPerSoq ~/ 10);
     });
 
     test('no quote for a send over the bound, so no screen can approve it',
@@ -290,9 +290,9 @@ void main() {
       final w = await wallet();
 
       expect(
-          w.builder.quoteSoqFee(amountSat: 255 * _koinu ~/ 10, feePerKb: _floor),
+          w.builder.quoteSoqFee(amountSat: 255 * _shorsPerSoq ~/ 10, feePerKb: _floor),
           isNull);
-      expect(w.builder.quoteSoqFee(amountSat: 29 * _koinu, feePerKb: _floor),
+      expect(w.builder.quoteSoqFee(amountSat: 29 * _shorsPerSoq, feePerKb: _floor),
           isNull);
     });
 
@@ -300,7 +300,7 @@ void main() {
       final w = await wallet();
 
       final quote = w.builder
-          .quoteSoqFee(amountSat: 245 * _koinu ~/ 10, feePerKb: _floor);
+          .quoteSoqFee(amountSat: 245 * _shorsPerSoq ~/ 10, feePerKb: _floor);
 
       expect(quote, isNotNull);
       expect(quote!.inputCount, _most);
@@ -313,11 +313,11 @@ void main() {
 
       final ceiling = w.builder.soqSendCeiling(feePerKb: _floor);
 
-      expect(ceiling.mostSat, _most * _koinu - _feeAtFloor(_most));
+      expect(ceiling.mostSat, _most * _shorsPerSoq - _feeAtFloor(_most));
       expect(ceiling.mostSat, 2475496000);
       expect(ceiling.heldToWeight, isTrue,
           reason: 'the 30 coins would carry more in a heavier transaction');
-      expect(ceiling.mostAtAnyWeightSat, 30 * _koinu - _feeAtFloor(30));
+      expect(ceiling.mostAtAnyWeightSat, 30 * _shorsPerSoq - _feeAtFloor(30));
       final atMost = w.builder
           .quoteSoqFee(amountSat: ceiling.mostSat, feePerKb: _floor);
       expect(atMost?.inputCount, _most);
@@ -351,26 +351,26 @@ void main() {
 
     test('from three coins is all three less their fee, and the weight does '
         'not hold it down', () async {
-      final ceiling = await over([(3, _koinu)]);
+      final ceiling = await over([(3, _shorsPerSoq)]);
 
-      expect(ceiling.mostSat, 3 * _koinu - _feeAtFloor(3));
+      expect(ceiling.mostSat, 3 * _shorsPerSoq - _feeAtFloor(3));
       expect(ceiling.heldToWeight, isFalse);
     });
 
     test('from exactly 25 coins is all of them less their fee', () async {
-      final ceiling = await over([(_most, _koinu)]);
+      final ceiling = await over([(_most, _shorsPerSoq)]);
 
-      expect(ceiling.mostSat, _most * _koinu - _feeAtFloor(_most));
+      expect(ceiling.mostSat, _most * _shorsPerSoq - _feeAtFloor(_most));
       expect(ceiling.heldToWeight, isFalse);
     });
 
     test('leaves out coins worth less than the fee their input adds, and '
         'forty of them beside two large coins are not the weight holding it '
         'down', () async {
-      // An input adds about 976,000 koinu of fee at the least rate.
-      final ceiling = await over([(2, _koinu), (40, 100000)]);
+      // An input adds about 976,000 shors of fee at the least rate.
+      final ceiling = await over([(2, _shorsPerSoq), (40, 100000)]);
 
-      expect(ceiling.mostSat, 2 * _koinu - _feeAtFloor(2));
+      expect(ceiling.mostSat, 2 * _shorsPerSoq - _feeAtFloor(2));
       expect(ceiling.heldToWeight, isFalse);
     });
 
@@ -403,16 +403,16 @@ void main() {
         'three', () async {
       // One coin spent whole: the recipient's output alone.
       final whole = _Wallet();
-      await whole.coins(1, _koinu);
-      await whole.send(_koinu - _feeAtFloor(1));
+      await whole.coins(1, _shorsPerSoq);
+      await whole.send(_shorsPerSoq - _feeAtFloor(1));
       expect(whole.sent.outputs, hasLength(1));
       expect(TxBuilder.laneWeightFor(inputCount: 1, outputCount: 1),
           _laneWeight(whole.broadcast!));
 
       // One coin of two: the recipient and the change.
       final two = _Wallet();
-      await two.coins(2, _koinu);
-      await two.send(_koinu ~/ 2);
+      await two.coins(2, _shorsPerSoq);
+      await two.send(_shorsPerSoq ~/ 2);
       expect(two.sent.inputs, hasLength(1));
       expect(two.sent.outputs, hasLength(2));
       expect(TxBuilder.laneWeightFor(inputCount: 1, outputCount: 2),
@@ -420,9 +420,9 @@ void main() {
 
       // USDSOQ: its recipient, its change and the fee coin's change.
       final usd = _Wallet();
-      await usd.coins(3, _koinu, asset: AssetType.usdsoq);
-      await usd.coins(1, 10 * _koinu);
-      await usd.send(25 * _koinu ~/ 10, asset: AssetType.usdsoq);
+      await usd.coins(3, _shorsPerSoq, asset: AssetType.usdsoq);
+      await usd.coins(1, 10 * _shorsPerSoq);
+      await usd.send(25 * _shorsPerSoq ~/ 10, asset: AssetType.usdsoq);
       expect(usd.sent.inputs, hasLength(4));
       expect(usd.sent.outputs, hasLength(3));
       expect(TxBuilder.laneWeightFor(inputCount: 4, outputCount: 3),
@@ -433,25 +433,25 @@ void main() {
   test('control: large coins are taken first, so 30 small coins beside two '
       'large ones do not refuse a send the large ones cover', () async {
     final w = _Wallet();
-    await w.coins(30, _koinu ~/ 100);
-    await w.coins(2, 50 * _koinu);
+    await w.coins(30, _shorsPerSoq ~/ 100);
+    await w.coins(2, 50 * _shorsPerSoq);
 
-    await w.send(60 * _koinu);
+    await w.send(60 * _shorsPerSoq);
 
     expect(w.sent.inputs, hasLength(2));
-    expect(w.sent.outputs.first.valueSat, 60 * _koinu);
+    expect(w.sent.outputs.first.valueSat, 60 * _shorsPerSoq);
   });
 
   group('a USDSOQ send', () {
     test('whose USDSOQ coins and fee coin together are 26 is refused before '
         'any request', () async {
       final w = _Wallet();
-      await w.coins(30, _koinu, asset: AssetType.usdsoq);
-      await w.coins(1, 10 * _koinu);
+      await w.coins(30, _shorsPerSoq, asset: AssetType.usdsoq);
+      await w.coins(1, 10 * _shorsPerSoq);
 
       // 24.5 USDSOQ takes 25 USDSOQ coins, and the fee one SOQ coin.
       await expectLater(
-          w.send(245 * _koinu ~/ 10, asset: AssetType.usdsoq), _overTheBound);
+          w.send(245 * _shorsPerSoq ~/ 10, asset: AssetType.usdsoq), _overTheBound);
 
       expect(w.asked, isEmpty);
       expect(w.broadcast, isNull);
@@ -462,14 +462,14 @@ void main() {
     test('control: 24 USDSOQ coins and the fee coin go out in three outputs '
         'under the bound', () async {
       final w = _Wallet();
-      await w.coins(30, _koinu, asset: AssetType.usdsoq);
-      await w.coins(1, 10 * _koinu);
+      await w.coins(30, _shorsPerSoq, asset: AssetType.usdsoq);
+      await w.coins(1, 10 * _shorsPerSoq);
 
-      await w.send(235 * _koinu ~/ 10, asset: AssetType.usdsoq);
+      await w.send(235 * _shorsPerSoq ~/ 10, asset: AssetType.usdsoq);
 
       expect(w.sent.inputs, hasLength(_most));
       expect(w.sent.outputs, hasLength(3));
-      expect(w.sent.outputs.first.valueSat, 235 * _koinu ~/ 10);
+      expect(w.sent.outputs.first.valueSat, 235 * _shorsPerSoq ~/ 10);
       expect(_laneWeight(w.broadcast!), lessThanOrEqualTo(_bound));
       expect(TxBuilder.laneWeightFor(inputCount: _most, outputCount: 3),
           _laneWeight(w.broadcast!));
@@ -491,12 +491,12 @@ void main() {
       }
     }
 
-    /// The screen over [coins] coins of [coinSat] koinu, and [smallCoins] of
+    /// The screen over [coins] coins of [coinSat] shors, and [smallCoins] of
     /// [smallCoinSat] beside them, with [amount] typed and SEND tapped.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
         {int coins = 30,
-        int coinSat = _koinu,
+        int coinSat = _shorsPerSoq,
         int smallCoins = 0,
         int smallCoinSat = 0,
         bool refuseAtSend = false}) async {
@@ -571,7 +571,7 @@ void main() {
 
     // All 30 coins less the fee of spending them carry 29.70615 SOQ. Up to
     // that the coins cover the amount, in more of them than one transaction
-    // spends; one koinu more and they do not cover it.
+    // spends; one shor more and they do not cover it.
     testWidgets('29.70615 SOQ, what all 30 coins carry, is answered with '
         'the most one send carries', (tester) async {
       final s = await tapSend(tester, '29.70615');
@@ -583,7 +583,7 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('29.70615001 SOQ, one koinu more than all 30 coins carry, is '
+    testWidgets('29.70615001 SOQ, one shor more than all 30 coins carry, is '
         'answered as not enough', (tester) async {
       final s = await tapSend(tester, '29.70615001');
 
@@ -595,10 +595,10 @@ void main() {
       await leave(tester);
     });
 
-    // 25 coins of 1,020,160 koinu carry exactly 0.01 SOQ less their fee, the
-    // smallest amount a send carries, and all 30 carry 1,219,800 koinu: the
+    // 25 coins of 1,020,160 shors carry exactly 0.01 SOQ less their fee, the
+    // smallest amount a send carries, and all 30 carry 1,219,800 shors: the
     // most one send carries is named, and it is sent.
-    testWidgets('0.011 SOQ over 30 coins of 1020160 koinu is answered with '
+    testWidgets('0.011 SOQ over 30 coins of 1020160 shors is answered with '
         '0.01 SOQ as the most one send carries', (tester) async {
       final s = await tapSend(tester, '0.011', coinSat: 1020160);
 
@@ -613,7 +613,7 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('0.01 SOQ over 30 coins of 1020160 koinu asks the credential '
+    testWidgets('0.01 SOQ over 30 coins of 1020160 shors asks the credential '
         'and is sent from 25 coins', (tester) async {
       final s = await tapSend(tester, '0.01', coinSat: 1020160);
 
@@ -624,11 +624,11 @@ void main() {
       await leave(tester);
     });
 
-    // 25 coins of 1,020,000 koinu carry 996,000 less their fee, and 25 of
+    // 25 coins of 1,020,000 shors carry 996,000 less their fee, and 25 of
     // 985,000 carry 121,000: either is under the smallest amount a send
     // carries, so no figure is named.
     for (final (count, coinSat) in [(100, 1020000), (30, 985000)]) {
-      testWidgets('0.01 SOQ over $count coins of $coinSat koinu is answered '
+      testWidgets('0.01 SOQ over $count coins of $coinSat shors is answered '
           'as coins too small for one send, with no figure', (tester) async {
         final s = await tapSend(tester, '0.01', coins: count, coinSat: coinSat);
 
@@ -676,7 +676,7 @@ void main() {
       expect(s.auth.prompts, 1);
       expect(s.wallet.approvals, hasLength(1));
       expect(s.w.sent.inputs, hasLength(_most));
-      expect(s.w.sent.outputs.first.valueSat, 245 * _koinu ~/ 10);
+      expect(s.w.sent.outputs.first.valueSat, 245 * _shorsPerSoq ~/ 10);
       await leave(tester);
     });
 
@@ -693,7 +693,7 @@ void main() {
     });
 
     // Three coins of 1 SOQ carry 2.96973 SOQ: all three less the fee of
-    // spending them, 3,027,000 koinu. The balance less the two-input fee the
+    // spending them, 3,027,000 shors. The balance less the two-input fee the
     // screen stands on with no quote is 2.9795 SOQ, which no quote covers.
     testWidgets('over three coins, 5 SOQ is answered with what the three '
         'carry, and that figure asks the credential and is sent as typed',
@@ -737,7 +737,7 @@ void main() {
     });
 
     // 30 coins of 0.009 SOQ, each worth less than the fee its input adds
-    // (about 976,000 koinu): no send from them covers its own fee. The
+    // (about 976,000 shors): no send from them covers its own fee. The
     // balance less the two-input fee is 0.2495 SOQ, which is not named.
     testWidgets('over coins each under the fee of its input, 0.05 SOQ is '
         'answered as not covering the fee, with no figure', (tester) async {
@@ -776,7 +776,7 @@ void main() {
       secureStore['soq_network_v2'] = SoqNetwork.mainnet.name;
       secureStore['soq_mainnet_switch_v1'] = 'kept';
 
-      gateway = _Gateway(address, coins: 30, coinSat: _koinu);
+      gateway = _Gateway(address, coins: 30, coinSat: _shorsPerSoq);
       // The services create their HTTP clients when the provider is built.
       container = http.runWithClient(() {
         final c = ProviderContainer();
@@ -806,9 +806,9 @@ void main() {
       await expectLater(
         wallet.sendTransaction(
           toAddress: address,
-          amountSat: 29 * _koinu,
+          amountSat: 29 * _shorsPerSoq,
           feePerKb: _floor,
-          maxFeeSat: 10 * _koinu,
+          maxFeeSat: 10 * _shorsPerSoq,
         ),
         _overTheBound,
       );
@@ -827,8 +827,8 @@ void main() {
       final wallet = container.read(walletProvider.notifier);
       await wallet.refreshFeeRate();
 
-      expect(wallet.quoteFee(amountSat: 29 * _koinu), isNull);
-      expect(wallet.quoteFee(amountSat: 245 * _koinu ~/ 10)?.inputCount, _most);
+      expect(wallet.quoteFee(amountSat: 29 * _shorsPerSoq), isNull);
+      expect(wallet.quoteFee(amountSat: 245 * _shorsPerSoq ~/ 10)?.inputCount, _most);
     });
 
     test('the provider reads the most one send carries once it has a rate',
@@ -849,18 +849,18 @@ void main() {
         'with the amount as handed', () async {
       final wallet = container.read(walletProvider.notifier);
       await wallet.refreshFeeRate();
-      final quote = wallet.quoteFee(amountSat: 245 * _koinu ~/ 10)!;
+      final quote = wallet.quoteFee(amountSat: 245 * _shorsPerSoq ~/ 10)!;
 
       await wallet.sendTransaction(
         toAddress: address,
-        amountSat: 245 * _koinu ~/ 10,
+        amountSat: 245 * _shorsPerSoq ~/ 10,
         feePerKb: quote.feePerKb,
         maxFeeSat: quote.feeSat,
       );
 
       final tx = TxParser.parse(gateway.broadcast!);
       expect(tx.inputs, hasLength(_most));
-      expect(tx.outputs.first.valueSat, 245 * _koinu ~/ 10);
+      expect(tx.outputs.first.valueSat, 245 * _shorsPerSoq ~/ 10);
       expect(_laneWeight(gateway.broadcast!), lessThanOrEqualTo(_bound));
     });
   });
@@ -873,7 +873,7 @@ class _QuotingWallet extends MockWalletNotifier {
   _QuotingWallet(this.wallet,
       {required int balanceSat, this.refuseAtSend = false})
       : super(WalletState(
-          balance: balanceSat / _koinu,
+          balance: balanceSat / _shorsPerSoq,
           blockHeight: 100,
           keys: WalletKeys(
             publicKey: Uint8List(WalletKeys.pubKeySize),
@@ -928,7 +928,7 @@ class _QuotingWallet extends MockWalletNotifier {
 }
 
 /// The REST bridge and the RPC endpoint in one: [coins] confirmed coins of
-/// [coinSat] koinu each for [address], tip 777 and the least rate for every
+/// [coinSat] shors each for [address], tip 777 and the least rate for every
 /// `estimatesmartfee`. Keeps each RPC method it is asked and the raw
 /// transaction it is asked to broadcast.
 class _Gateway {
@@ -972,7 +972,7 @@ class _Gateway {
             'soq': {
               'confirmed': coins * coinSat,
               'unconfirmed': 0,
-              'confirmed_soq': coins * coinSat / _koinu,
+              'confirmed_soq': coins * coinSat / _shorsPerSoq,
               'unconfirmed_soq': 0.0,
             }
           });
@@ -985,7 +985,7 @@ class _Gateway {
                 {
                   'txid': txid,
                   'vout': 0,
-                  'value_soq': coinSat / _koinu,
+                  'value_soq': coinSat / _shorsPerSoq,
                   'value': coinSat,
                   'height': 100,
                 }

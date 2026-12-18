@@ -27,10 +27,10 @@ import 'package:soqushield/services/tx_parser.dart';
 
 import 'lite_test_support.dart';
 
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 const _floor = 0.001;
 
-int _sat(double soq) => (soq * _koinu).round();
+int _sat(double soq) => (soq * _shorsPerSoq).round();
 
 /// The REST bridge and the RPC endpoint in one, for [address], with tip 777
 /// and the floor rate for every `estimatesmartfee`.
@@ -56,7 +56,7 @@ class _Gateway {
   final String recipient;
   final parents = TestParents();
 
-  /// The confirmed coins [address] holds: (txid, output) to koinu.
+  /// The confirmed coins [address] holds: (txid, output) to shors.
   final confirmed = <(String, int), int>{};
 
   /// The transactions broadcast and not confirmed. Each pays [recipient] at
@@ -72,7 +72,7 @@ class _Gateway {
   /// While true the bridge answers the unspent list alone with a 502.
   bool coinListDown = false;
 
-  /// A payment on its way to [address], in koinu, that the balance counts
+  /// A payment on its way to [address], in shors, that the balance counts
   /// as unconfirmed.
   int incoming = 0;
 
@@ -142,7 +142,7 @@ class _Gateway {
                   'vout': [
                     for (final (n, o) in tx.outputs.indexed)
                       {
-                        'value': o.valueSat / _koinu,
+                        'value': o.valueSat / _shorsPerSoq,
                         'n': n,
                         'scriptPubKey': {
                           'hex': hex.encode(o.scriptPubKey),
@@ -156,7 +156,7 @@ class _Gateway {
                 if (confirmed.containsKey(coin) && !_spent.contains(coin)) {
                   return _result({
                     'confirmations': 678,
-                    'value': confirmed[coin]! / _koinu,
+                    'value': confirmed[coin]! / _shorsPerSoq,
                   });
                 }
                 for (final tx in mempool) {
@@ -165,7 +165,7 @@ class _Gateway {
                       coin.$2 < tx.outputs.length) {
                     return _result({
                       'confirmations': 0,
-                      'value': tx.outputs[coin.$2].valueSat / _koinu,
+                      'value': tx.outputs[coin.$2].valueSat / _shorsPerSoq,
                     });
                   }
                 }
@@ -183,8 +183,8 @@ class _Gateway {
             'soq': {
               'confirmed': sat,
               'unconfirmed': _unconfirmed + incoming,
-              'confirmed_soq': sat / _koinu,
-              'unconfirmed_soq': (_unconfirmed + incoming) / _koinu,
+              'confirmed_soq': sat / _shorsPerSoq,
+              'unconfirmed_soq': (_unconfirmed + incoming) / _shorsPerSoq,
             }
           });
         }
@@ -207,7 +207,7 @@ class _Gateway {
                   {
                     'txid': coin.key.$1,
                     'vout': coin.key.$2,
-                    'value_soq': coin.value / _koinu,
+                    'value_soq': coin.value / _shorsPerSoq,
                     'value': coin.value,
                     'height': 100,
                   },
@@ -216,7 +216,7 @@ class _Gateway {
                   {
                     'txid': tx.txid,
                     'vout': n,
-                    'value_soq': o.valueSat / _koinu,
+                    'value_soq': o.valueSat / _shorsPerSoq,
                     'value': o.valueSat,
                     'height': 0,
                   },
@@ -295,7 +295,7 @@ void main() {
     } while (gateway.requests != seen);
   }
 
-  /// Opens the wallet on a gateway holding [coins], confirmed, in koinu.
+  /// Opens the wallet on a gateway holding [coins], confirmed, in shors.
   Future<void> open(List<int> coins) async {
     gateway = _Gateway(address, recipient, coins);
     // The services create their HTTP clients when the provider is built.
@@ -313,7 +313,7 @@ void main() {
   }
 
   /// Sends [amount] SOQ to [recipient] at the quote the screen would draw,
-  /// and returns what the send takes: the amount and that fee, in koinu.
+  /// and returns what the send takes: the amount and that fee, in shors.
   Future<int> send(double amount) async {
     await wallet().refreshFeeRate();
     final quote = wallet().quoteFee(amountSat: _sat(amount))!;
@@ -343,7 +343,7 @@ void main() {
   }
 
   /// Fires the twelve ticks of [fast], lets the refresh each one starts run
-  /// to its end, and expects Home to show [sat] koinu after every one.
+  /// to its end, and expects Home to show [sat] shors after every one.
   Future<void> expectThroughFastRefresh(_HeldTimer fast, int sat) async {
     for (var tick = 1; tick <= 12; tick++) {
       fast.fire();
@@ -377,19 +377,19 @@ void main() {
 
   test('after a send the home figure is the holdings less the amount and '
       'the fee, once', () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     expect(state().displayBalance, 10.0);
 
     final out = await send(1.0);
 
     final s = state();
-    expect(_sat(s.displayBalance), 10 * _koinu - out,
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
   });
 
   test('the first refresh after a send moves neither figure', () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     final out = await send(1.0);
     final sent = state();
 
@@ -398,7 +398,7 @@ void main() {
     await wallet().refreshBalance();
 
     final s = state();
-    expect(_sat(s.balance), 10 * _koinu);
+    expect(_sat(s.balance), 10 * _shorsPerSoq);
     expect(_sat(s.pendingBalance), -out);
     expect(_sat(sent.balance), _sat(s.balance),
         reason: 'the send screen reads this figure: the refresh must not '
@@ -409,7 +409,7 @@ void main() {
 
   test('a second send before the first confirms takes both off the home '
       'figure', () async {
-    await open([10 * _koinu, 5 * _koinu]);
+    await open([10 * _shorsPerSoq, 5 * _shorsPerSoq]);
     final first = await send(1.0);
     await wallet().refreshBalance();
 
@@ -418,14 +418,14 @@ void main() {
     final second = await send(2.0);
 
     final s = state();
-    expect(_sat(s.displayBalance), 15 * _koinu - first - second,
+    expect(_sat(s.displayBalance), 15 * _shorsPerSoq - first - second,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
   });
 
   test('control: a refresh that read the balance before the send and ends '
       'after it leaves the home figure where the send put it', () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
 
     // The refresh has the balance, from before the send, and waits for the
     // tip. It ends after the send's write, and nothing at its end may drop
@@ -440,7 +440,7 @@ void main() {
     await refresh;
 
     final s = state();
-    expect(_sat(s.displayBalance), 10 * _koinu - out,
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
   });
@@ -448,28 +448,28 @@ void main() {
   test('with no backend answering after the send, the home figure stays '
       'where the send put it, through the fast refresh and past its end',
       () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     final (out, fast) = await sendHoldingFastRefresh(1.0);
     gateway.bridgeDown = true;
     gateway.nodeDown = true;
 
-    await expectThroughFastRefresh(fast, 10 * _koinu - out);
+    await expectThroughFastRefresh(fast, 10 * _shorsPerSoq - out);
   });
 
   test('a send still unconfirmed when the fast refresh ends stays off the '
       'home figure', () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     final (out, fast) = await sendHoldingFastRefresh(1.0);
 
     // Every tick but the last asks the indexer, which holds the send in its
     // mempool.
-    await expectThroughFastRefresh(fast, 10 * _koinu - out);
+    await expectThroughFastRefresh(fast, 10 * _shorsPerSoq - out);
   });
 
   test('with the balance service down after the send, the node fallback '
       'leaves the home figure where the send put it, before the send '
       'confirms and after', () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     final out = await send(1.0);
     gateway.bridgeDown = true;
 
@@ -477,14 +477,14 @@ void main() {
     // coin it spent and holds its change, unconfirmed.
     await wallet().refreshBalance();
     var s = state();
-    expect(_sat(s.displayBalance), 10 * _koinu - out,
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
 
     gateway.mine();
     await wallet().refreshBalance();
     s = state();
-    expect(_sat(s.displayBalance), 10 * _koinu - out,
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
     expect(_sat(s.pendingBalance), 0, reason: 'nothing is left to settle');
@@ -493,29 +493,29 @@ void main() {
   test('a refresh whose balance answered and whose coin list failed keeps '
       'the balance service\'s figures, a payment on its way in among them',
       () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     // 5 SOQ on its way in. The balance counts it. The tracker learns a coin
     // from the coin list, which fails, so the node fallback runs without it.
-    gateway.incoming = 5 * _koinu;
+    gateway.incoming = 5 * _shorsPerSoq;
     gateway.coinListDown = true;
 
     await wallet().refreshBalance();
     final s = state();
-    expect(_sat(s.displayBalance), 15 * _koinu,
+    expect(_sat(s.displayBalance), 15 * _shorsPerSoq,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
-    expect(_sat(s.pendingBalance), 5 * _koinu);
+    expect(_sat(s.pendingBalance), 5 * _shorsPerSoq);
   });
 
   test('the same refresh after a send leaves the home figure where the send '
       'put it', () async {
-    await open([10 * _koinu]);
+    await open([10 * _shorsPerSoq]);
     final out = await send(1.0);
     gateway.coinListDown = true;
 
     await wallet().refreshBalance();
     final s = state();
-    expect(_sat(s.displayBalance), 10 * _koinu - out,
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
   });

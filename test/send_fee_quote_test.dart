@@ -30,7 +30,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// The least rate a send is priced at, in SOQ/kB of virtual size.
 const _floor = 0.01;
@@ -79,7 +79,7 @@ Future<TxBuilder> _wallet(_Gateway gateway, List<int> coinsSat) async {
     await utxos.addUtxo(Utxo(
       txid: txid,
       vout: 0,
-      value: coinsSat[i] / _koinu,
+      value: coinsSat[i] / _shorsPerSoq,
       valueSat: coinsSat[i],
       scriptPubKey: '5120${'bb' * 32}',
       address: _address,
@@ -93,7 +93,7 @@ Future<String> _send(TxBuilder b, double amountSoq,
         {double? feePerKb, int? maxFeeSat}) =>
     b.sendTransaction(
       toAddress: _address,
-      amountSat: (amountSoq * _koinu).round(),
+      amountSat: (amountSoq * _shorsPerSoq).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
@@ -101,7 +101,7 @@ Future<String> _send(TxBuilder b, double amountSoq,
       maxFeeSat: maxFeeSat,
     );
 
-/// The fee, in koinu, of the broadcast transaction: coins in less outputs.
+/// The fee, in shors, of the broadcast transaction: coins in less outputs.
 int _feePaid(String raw) {
   final tx = TxParser.parse(raw);
   final inSat =
@@ -117,10 +117,10 @@ void main() {
   test('a ten-input send with its quote pays the quoted fee and asks for no '
       'rate', () async {
     final gateway = _Gateway();
-    final coins = List.filled(10, _koinu ~/ 2);
+    final coins = List.filled(10, _shorsPerSoq ~/ 2);
     final b = await _wallet(gateway, coins);
 
-    final quote = b.quoteSoqFee(amountSat: 49 * _koinu ~/ 10, feePerKb: _floor);
+    final quote = b.quoteSoqFee(amountSat: 49 * _shorsPerSoq ~/ 10, feePerKb: _floor);
     expect(quote, isNotNull);
     expect(quote!.inputCount, 10);
 
@@ -134,7 +134,7 @@ void main() {
   test('a quote below the fee the coins need refuses the send before any '
       'broadcast', () async {
     final gateway = _Gateway();
-    final b = await _wallet(gateway, List.filled(10, _koinu ~/ 2));
+    final b = await _wallet(gateway, List.filled(10, _shorsPerSoq ~/ 2));
 
     await expectLater(
       _send(b, 4.9, feePerKb: _floor, maxFeeSat: 760000),
@@ -145,7 +145,7 @@ void main() {
 
   test('with no quote a send is held to the default bound', () async {
     final gateway = _Gateway();
-    final b = await _wallet(gateway, List.filled(10, _koinu ~/ 2));
+    final b = await _wallet(gateway, List.filled(10, _shorsPerSoq ~/ 2));
 
     await expectLater(_send(b, 4.9), throwsA(isA<FeeAboveQuoteException>()));
     expect(gateway.broadcast, isNull);
@@ -155,13 +155,13 @@ void main() {
   test('change under the dust threshold is in the quote and in the fee paid',
       () async {
     // One coin of 1.01174 SOQ, sending 1 SOQ: the modelled fee at the least
-    // rate is 1,074,000 koinu and the change, 100,000 koinu, is dust that
+    // rate is 1,074,000 shors and the change, 100,000 shors, is dust that
     // stays in the transaction as fee.
-    final coins = [_koinu + 1174000];
+    final coins = [_shorsPerSoq + 1174000];
     final gateway = _Gateway();
     final b = await _wallet(gateway, coins);
 
-    final quote = b.quoteSoqFee(amountSat: _koinu, feePerKb: _floor);
+    final quote = b.quoteSoqFee(amountSat: _shorsPerSoq, feePerKb: _floor);
     expect(quote!.feeSat, 1174000);
 
     await expectLater(
@@ -262,7 +262,7 @@ void main() {
   });
 
   testWidgets('the fee shown is never below the quote', (tester) async {
-    // A quote of 3,764,800 koinu, 0.037648 SOQ. Rounded to the nearest
+    // A quote of 3,764,800 shors, 0.037648 SOQ. Rounded to the nearest
     // fourth place it would read 0.0376, below the fee paid.
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(ProviderScope(

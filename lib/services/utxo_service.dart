@@ -322,13 +322,13 @@ class UtxoService {
   /// Total confirmed balance in SOQ (all assets combined).
   double get balance => Utxo.totalValue(spendable);
 
-  /// Total confirmed balance in koinu (all assets combined).
+  /// Total confirmed balance in shors (all assets combined).
   int get balanceSat => Utxo.totalValueSat(spendable);
 
   /// SOQ-only balance.
   double get soqBalance => Utxo.totalValue(spendableSoq);
 
-  /// SOQ-only balance in koinu.
+  /// SOQ-only balance in shors.
   int get soqBalanceSat => Utxo.totalValueSat(spendableSoq);
 
   /// USDSOQ balance.
@@ -555,11 +555,11 @@ class UtxoService {
     }
   }
 
-  /// Select UTXOs for spending the given amount (in koinu), against a FIXED
+  /// Select UTXOs for spending the given amount (in shors), against a FIXED
   /// fee that does not depend on how many inputs are chosen.
   ///
   /// ⛔ Only correct when the fee really is fixed. An ML-DSA-44 input is
-  /// about 976 virtual bytes, about 976,000 koinu of fee at the least rate,
+  /// about 976 virtual bytes, about 976,000 shors of fee at the least rate,
   /// so for a real send the fee is a FUNCTION of the input count and this
   /// overload will under-collect. Use [selectUtxosForVariableFee] there.
   ///
@@ -571,14 +571,14 @@ class UtxoService {
   /// Select UTXOs for [targetSat] when the fee GROWS with the input count.
   ///
   /// [feeForInputs] is handed the number of inputs selected so far and returns
-  /// the fee, in koinu, a transaction with that many inputs would pay. The
+  /// the fee, in shors, a transaction with that many inputs would pay. The
   /// scan re-tests the target after every coin, so selection stops at the
   /// first input count that genuinely covers amount + its own fee.
   ///
   /// ⛔ WHY THIS EXISTS. The old selection took a fee computed for a GUESSED
   /// two inputs, then the builder re-computed the real fee from the real input
   /// count and never re-selected. Each extra ML-DSA-44 input adds fee (about
-  /// 976,000 koinu at the least rate), so any send needing three or more
+  /// 976,000 shors at the least rate), so any send needing three or more
   /// inputs could come up short against its own fee and throw
   /// InsufficientFunds — while the wallet plainly held the money. A wallet funded by many small payouts could not
   /// spend at all: 1.0 SOQ across 100 coins of 0.01 refused a 0.2 SOQ send.

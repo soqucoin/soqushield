@@ -1,13 +1,13 @@
-// The amount a send carries is the amount written in the field, to the koinu.
+// The amount a send carries is the amount written in the field, to the shor.
 //
-// The send screen reads the field's text to a whole number of koinu and
+// The send screen reads the field's text to a whole number of shors and
 // hands that number to the wallet, which hands it to the fee quote and to
 // the transaction builder: it is the value of the payee output. A binary
-// fraction stops holding every koinu at 33,554,432 SOQ (2^25), so nothing on
+// fraction stops holding every shor at 33,554,432 SOQ (2^25), so nothing on
 // that path may hold the amount as one. A figure no transaction can carry as
 // written (more than eight decimal places, zero, more than the supply
 // ceiling) is refused before the device credential, and the SENT screen
-// writes its figure from the koinu sent.
+// writes its figure from the shors sent.
 
 import 'dart:async';
 import 'dart:convert';
@@ -36,31 +36,31 @@ import 'package:soqushield/theme/instrument.dart';
 import 'lite_test_support.dart';
 
 const _own = 'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
-/// The supply ceiling the send screen holds an amount to, in koinu.
-const _ceilingSat = 20000000000 * _koinu;
+/// The supply ceiling the send screen holds an amount to, in shors.
+const _ceilingSat = 20000000000 * _shorsPerSoq;
 
 const _tooManyDecimals =
     'Write the amount with no more than eight decimal places';
 
-/// The koinu a send of the amount field's [text] carries, or null when the
+/// The shors a send of the amount field's [text] carries, or null when the
 /// send screen refuses the text.
-int? _koinuOf(String text) => readAmount(text).koinu;
+int? _shorsOf(String text) => readAmount(text).shors;
 
 /// [text], digits around one separator at most and no more than eight of
-/// them after it, in koinu: the digits, with the decimals filled to eight,
+/// them after it, in shors: the digits, with the decimals filled to eight,
 /// read as one whole number. Exact at any size, and no part of the screen's
 /// own reading.
-BigInt _exactKoinu(String text) {
+BigInt _exactShors(String text) {
   final parts = text.split(RegExp('[.,]'));
   final decimals = parts.length > 1 ? parts[1] : '';
   return BigInt.parse('0${parts[0]}${decimals.padRight(8, '0')}');
 }
 
-/// [koinu] written as SOQ with all eight decimals.
-String _eightDecimals(int koinu) =>
-    '${koinu ~/ _koinu}.${(koinu % _koinu).toString().padLeft(8, '0')}';
+/// [shors] written as SOQ with all eight decimals.
+String _eightDecimals(int shors) =>
+    '${shors ~/ _shorsPerSoq}.${(shors % _shorsPerSoq).toString().padLeft(8, '0')}';
 
 /// A figure of random digits: a whole part of up to eleven digits, leading
 /// zeros among them, and up to eight decimals, with or without a digit on
@@ -92,7 +92,7 @@ WalletState _wallet() => WalletState(
       isLoading: false,
     );
 
-/// A wallet that keeps the koinu each fee quote and each send is made for.
+/// A wallet that keeps the shors each fee quote and each send is made for.
 class _RecordingWallet extends MockWalletNotifier {
   _RecordingWallet() : super(_wallet());
   final quoted = <int>[];
@@ -206,11 +206,11 @@ class _Builder {
   late final TxBuilder builder = TxBuilder(_rpc, _utxos);
 
   Future<void> fund() {
-    const coinSat = 50000000 * _koinu;
+    const coinSat = 50000000 * _shorsPerSoq;
     return _utxos.addUtxo(Utxo(
       txid: _parents.pay(coinSat, '5120${'bb' * 32}'),
       vout: 0,
-      value: coinSat / _koinu,
+      value: coinSat / _shorsPerSoq,
       valueSat: coinSat,
       scriptPubKey: '5120${'bb' * 32}',
       address: _own,
@@ -231,7 +231,7 @@ class _Builder {
         maxFeeSat: quote?.feeSat,
       );
 
-  /// The value of the payee output of the broadcast transaction, in koinu.
+  /// The value of the payee output of the broadcast transaction, in shors.
   int get paid => TxParser.parse(broadcast!).outputs.first.valueSat;
 }
 
@@ -243,8 +243,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('the amount field read to koinu', () {
-    test('a figure of up to eight decimal places reads to its own koinu, at '
+  group('the amount field read to shors', () {
+    test('a figure of up to eight decimal places reads to its own shor, at '
         'every size up to the supply ceiling', () {
       final rnd = Random(7);
       final figures = [
@@ -252,25 +252,25 @@ void main() {
         '33554431.99999999',
         '33554432.00039595',
         '40000000.00003988',
-        '90071992.54740993', // one koinu past 2^53
+        '90071992.54740993', // one shor past 2^53
         '19999999999.99999999',
         '20000000000',
         // Eight decimals at even steps up from 2^25 SOQ and down from the
         // ceiling, then random digits at every size.
         for (var i = 0; i < 20000; i++)
-          _eightDecimals((1 << 25) * _koinu + i * 7919),
+          _eightDecimals((1 << 25) * _shorsPerSoq + i * 7919),
         for (var i = 0; i < 20000; i++)
           _eightDecimals(_ceilingSat - i * 104729),
         for (var i = 0; i < 20000; i++) _randomFigure(rnd),
       ];
       final wrong = <String>[];
       for (final text in figures) {
-        final exact = _exactKoinu(text);
+        final exact = _exactShors(text);
         final want =
             exact == BigInt.zero || exact > BigInt.from(_ceilingSat)
                 ? null
                 : exact.toInt();
-        final got = _koinuOf(text);
+        final got = _shorsOf(text);
         if (got != want) wrong.add('$text read as $got, not $want');
       }
       expect(wrong.length, 0,
@@ -288,12 +288,12 @@ void main() {
         '0.000000000',
       ]) {
         expect(amountRefusal(text), _tooManyDecimals, reason: text);
-        expect(_koinuOf(text), isNull, reason: text);
+        expect(_shorsOf(text), isNull, reason: text);
       }
     });
 
     test('a figure above the supply ceiling is refused, however long', () {
-      expect(_koinuOf('20000000000'), _ceilingSat);
+      expect(_shorsOf('20000000000'), _ceilingSat);
       for (final text in [
         '20000000000.00000001',
         '20000000001',
@@ -301,33 +301,33 @@ void main() {
         '184467440737.09551616',
         '9' * 40,
       ]) {
-        expect(_koinuOf(text), isNull, reason: text);
+        expect(_shorsOf(text), isNull, reason: text);
       }
     });
 
     test('a lone comma is read as the decimal point, as the field writes it',
         () {
-      expect(_koinuOf('12,5'), 1250000000);
-      expect(_koinuOf(',5'), 50000000);
-      expect(_koinuOf('5,'), 500000000);
+      expect(_shorsOf('12,5'), 1250000000);
+      expect(_shorsOf(',5'), 50000000);
+      expect(_shorsOf('5,'), 500000000);
     });
 
     test('control: zero, however it is written, is no amount', () {
       for (final text in ['', '.', '0', '00', '0.', '.0', '0.00000000']) {
-        expect(_koinuOf(text), isNull, reason: '"$text"');
+        expect(_shorsOf(text), isNull, reason: '"$text"');
       }
     });
 
-    test('control: an amount written another way reads to the same koinu',
+    test('control: an amount written another way reads to the same shor',
         () {
       for (final text in ['12.5', '12.50', '12.50000000', '012.5']) {
-        expect(_koinuOf(text), 1250000000, reason: text);
+        expect(_shorsOf(text), 1250000000, reason: text);
       }
       for (final text in ['.5', '0.5', '0.50', '00.5']) {
-        expect(_koinuOf(text), 50000000, reason: text);
+        expect(_shorsOf(text), 50000000, reason: text);
       }
       for (final text in ['5', '5.', '5.0', '05']) {
-        expect(_koinuOf(text), 500000000, reason: text);
+        expect(_shorsOf(text), 500000000, reason: text);
       }
     });
   });
@@ -348,7 +348,7 @@ void main() {
     });
 
     testWidgets('a typed 40000000.00003988 is sent for 4000000000003988 '
-        'koinu, and its fee was quoted for that figure', (tester) async {
+        'shors, and its fee was quoted for that figure', (tester) async {
       // Wide enough for the readout of seventeen characters in the test
       // font, whose every glyph is as wide as it is tall.
       tester.view.physicalSize = const Size(2000, 1200);
@@ -373,7 +373,7 @@ void main() {
       prompt.answer.complete(AuthOutcome.success);
       await _settle(tester);
 
-      expect(wallet.sent, [_koinu]);
+      expect(wallet.sent, [_shorsPerSoq]);
       expect(find.text('SENT'), findsOneWidget);
       expect(find.text('1 SOQ'), findsOneWidget);
       expect(find.text('2 SOQ'), findsNothing);
@@ -381,7 +381,7 @@ void main() {
     });
 
     // The last two are written the same way whether the figure comes from
-    // the koinu or from the field.
+    // the shors or from the field.
     for (final (typed, shown, control) in [
       ('12.50', '12.5 SOQ', ''),
       ('.5', '0.5 SOQ', ''),
@@ -390,16 +390,16 @@ void main() {
       ('1250', '1250 SOQ', 'control: '),
     ]) {
       testWidgets('${control}the SENT screen writes a typed $typed as '
-          '$shown, from the koinu sent', (tester) async {
+          '$shown, from the shors sent', (tester) async {
         final wallet = await _send(tester, typed);
-        expect(wallet.sent, [_exactKoinu(typed).toInt()]);
+        expect(wallet.sent, [_exactShors(typed).toInt()]);
         expect(find.text('SENT'), findsOneWidget);
         expect(find.text(shown), findsOneWidget);
         await _tearDownTree(tester);
       });
     }
 
-    testWidgets('control: a typed 12,5 is sent for 1250000000 koinu',
+    testWidgets('control: a typed 12,5 is sent for 1250000000 shors',
         (tester) async {
       final wallet = await _send(tester, '12,5');
       expect(wallet.sent, [1250000000]);
@@ -423,7 +423,7 @@ void main() {
   });
 
   group('the transaction builder', () {
-    // Under 33,554,432 SOQ a binary fraction still holds every koinu.
+    // Under 33,554,432 SOQ a binary fraction still holds every shor.
     for (final (text, control) in [
       ('0.01000001', 'control: '),
       ('1.12345678', 'control: '),
@@ -431,13 +431,13 @@ void main() {
       ('40000000.00003988', ''),
     ]) {
       test('${control}the payee output of a send of $text carries its '
-          'koinu, and the fee was quoted for that figure', () async {
+          'shors, and the fee was quoted for that figure', () async {
         final w = _Builder();
         await w.fund();
         final quote =
-            w.builder.quoteSoqFee(amountSat: _koinuOf(text)!, feePerKb: 0.001)!;
-        await w.send(_koinuOf(text)!, quote: quote);
-        expect(w.paid, _exactKoinu(text).toInt());
+            w.builder.quoteSoqFee(amountSat: _shorsOf(text)!, feePerKb: 0.001)!;
+        await w.send(_shorsOf(text)!, quote: quote);
+        expect(w.paid, _exactShors(text).toInt());
         expect(quote.amountSat, w.paid);
       });
     }

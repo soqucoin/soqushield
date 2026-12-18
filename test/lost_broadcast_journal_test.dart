@@ -20,7 +20,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 final _journalKey =
     WalletRecord.scopeKey(WalletRecord.primaryId, 'soq_pending_broadcast_mainnet');
 
@@ -120,10 +120,10 @@ class _Wallet {
   Future<void> fund() async {
     for (var i = 1; i <= 2; i++) {
       await utxos.addUtxo(Utxo(
-        txid: gateway.parents.pay(100 * _koinu, '5120${'bb' * 32}'),
+        txid: gateway.parents.pay(100 * _shorsPerSoq, '5120${'bb' * 32}'),
         vout: 0,
         value: 100.0,
-        valueSat: 100 * _koinu,
+        valueSat: 100 * _shorsPerSoq,
         scriptPubKey: '5120${'bb' * 32}',
         address: _address,
         confirmations: 6,
@@ -136,7 +136,7 @@ class _Wallet {
     try {
       await builder.sendTransaction(
         toAddress: _address,
-        amountSat: 50 * _koinu,
+        amountSat: 50 * _shorsPerSoq,
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,
@@ -231,7 +231,7 @@ void main() {
       hex: 'aa',
       txid: 'b' * 64,
       toAddress: _address,
-      amountSat: _koinu,
+      amountSat: _shorsPerSoq,
       createdAt: DateTime(2026, 12, 3),
     );
     await utxos.setPendingBroadcast(record);
@@ -257,7 +257,7 @@ void main() {
       hex: 'aa',
       txid: 'b' * 64,
       toAddress: _address,
-      amountSat: _koinu,
+      amountSat: _shorsPerSoq,
       createdAt: DateTime(2026, 12, 3),
     );
     await utxos.setPendingBroadcast(record);
@@ -286,7 +286,7 @@ void main() {
           hex: hex,
           txid: txid,
           toAddress: _address,
-          amountSat: 50 * _koinu,
+          amountSat: 50 * _shorsPerSoq,
           createdAt: DateTime(2026, 12, 4),
         );
 

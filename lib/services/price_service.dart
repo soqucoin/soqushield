@@ -11,7 +11,7 @@
 /// SOQ is worth and carries nothing else.
 ///
 /// Nothing the wallet DOES is derived from the answer: amounts, fees and coin
-/// selection stay in koinu. A price the app cannot read is simply not shown,
+/// selection stay in shors. A price the app cannot read is simply not shown,
 /// never a fallback zero.
 ///
 /// Copyright 2026 Soqucoin Labs Inc.
