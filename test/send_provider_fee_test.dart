@@ -33,6 +33,9 @@ class _Gateway {
 
   final String address;
   double rate = _floor;
+
+  /// The gateway answers `estimatesmartfee` with no node behind it.
+  bool rateFails = false;
   int feeRequests = 0;
 
   /// How many times the coin list was fetched.
@@ -58,6 +61,7 @@ class _Gateway {
             switch (body['method']) {
               case 'estimatesmartfee':
                 feeRequests++;
+                if (rateFails) return http.Response('bad gateway', 502);
                 return _ok({
                   'result': {'feerate': rate},
                   'error': null,
@@ -354,5 +358,57 @@ void main() {
     expect(secureStorageCalls.where((call) => call.contains('mnemonic')),
         isNotEmpty);
     expect(TxParser.parse(gateway.broadcast!).outputs.first.valueSat, 1000000);
+  });
+
+  group('the rate the wallet keeps for a send', () {
+    // What the gateway answers, and the rate kept: no rate under 0.01 SOQ/kB,
+    // the least a send is priced at.
+    for (final (answer, kept) in [(-1.0, 0.01), (0.004, 0.01), (0.001, 0.01)]) {
+      test('is 0.01 SOQ/kB when the node answers $answer, and the send pays '
+          '1,074,000 koinu', () async {
+        final wallet = container.read(walletProvider.notifier);
+        gateway.rate = answer;
+
+        expect(await wallet.refreshFeeRate(), kept);
+        final quote = wallet.quoteFee(amountSat: _koinu)!;
+        expect(quote.feePerKb, kept, reason: 'the rate the quote is priced at');
+        expect(quote.feeSat, 1074000,
+            reason: 'one input and two outputs are 1,073 virtual bytes');
+
+        await wallet.sendTransaction(
+          toAddress: address,
+          amountSat: _koinu,
+          feePerKb: quote.feePerKb,
+          maxFeeSat: quote.feeSat,
+        );
+        expect(gateway.feePaid, 1074000);
+      });
+    }
+
+    test('is 0.01 SOQ/kB when the gateway does not answer', () async {
+      final wallet = container.read(walletProvider.notifier);
+      gateway.rateFails = true;
+
+      expect(await wallet.refreshFeeRate(), 0.01);
+      expect(wallet.quoteFee(amountSat: _koinu)!.feeSat, 1074000);
+    });
+
+    test('is the node\'s rate when that is above 0.01 SOQ/kB, and the send '
+        'pays it', () async {
+      final wallet = container.read(walletProvider.notifier);
+      gateway.rate = 0.02;
+
+      expect(await wallet.refreshFeeRate(), 0.02);
+      final quote = wallet.quoteFee(amountSat: _koinu)!;
+      expect(quote.feeSat, 2148000);
+
+      await wallet.sendTransaction(
+        toAddress: address,
+        amountSat: _koinu,
+        feePerKb: quote.feePerKb,
+        maxFeeSat: quote.feeSat,
+      );
+      expect(gateway.feePaid, 2148000);
+    });
   });
 }
