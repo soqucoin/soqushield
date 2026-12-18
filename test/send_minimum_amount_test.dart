@@ -52,9 +52,9 @@ const _smallerMayFit =
     'Not enough for the amount plus the network fee. A smaller amount may '
     'fit.';
 
-/// What the send screen says when the balance figure counts koinu the
-/// wallet cannot spend now and the coins it can spend do not cover the
-/// amount.
+/// What the send screen says when the wallet holds koinu it cannot spend
+/// now (the balance with what the mempool moves counted is above what its
+/// spendable coins hold) and the coins it can spend do not cover the amount.
 const _notSpendableYet =
     'Part of this balance cannot be spent yet, and the rest does not cover '
     'this amount and the network fee. A payment can be spent once the '
@@ -248,7 +248,8 @@ void main() {
     /// holds a send's change until a block takes the send. [pendingSat] is
     /// what the mempool moves (nothing unless given): a send lowers it by
     /// its amount and fee while the balance figure still counts the coins
-    /// it spent.
+    /// it spent. [pendingSoq] is that figure as the indexer answered it,
+    /// for an answer that is no number of koinu.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
         {int coinSat = 10 * _koinu,
@@ -256,6 +257,7 @@ void main() {
         List<int> unconfirmed = const [],
         int? balanceSat,
         int pendingSat = 0,
+        double? pendingSoq,
         double rate = _floor}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
@@ -268,6 +270,7 @@ void main() {
       final wallet = _QuotingWallet(w,
           balanceSat: balanceSat ?? coins * coinSat,
           pendingSat: pendingSat,
+          pendingSoq: pendingSoq,
           rate: rate);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
@@ -606,6 +609,38 @@ void main() {
       await leave(tester);
     });
 
+    // A pending figure that is no number of koinu, as an indexer could
+    // answer: the tap still gets its answer, from the balance figure and
+    // the coins, and the wallet is not told to try again.
+    for (final pending in [double.infinity, double.negativeInfinity, 2e300]) {
+      testWidgets('20 SOQ from a coin of 10 SOQ under a pending figure of '
+          '$pending names what the coin carries', (tester) async {
+        final s = await tapSend(tester, '20', pendingSoq: pending);
+
+        expect(tester.takeException(), isNull);
+        expect(
+            find.text('Not enough for the amount plus the network fee. '
+                'The most you can send is '
+                '${formatKoinu(10 * _koinu - _feeOf(1))} SOQ.'),
+            findsOneWidget);
+        expect(find.text(_notSpendableYet), findsNothing);
+        expect(s.auth.prompts, 0);
+        await leave(tester);
+      });
+    }
+
+    testWidgets('1 SOQ from a wallet with nothing confirmed under a pending '
+        'figure of infinity is answered with an insufficient balance',
+        (tester) async {
+      final s = await tapSend(tester, '1',
+          coins: 0, balanceSat: 0, pendingSoq: double.infinity);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Insufficient SOQ balance'), findsOneWidget);
+      expect(s.auth.prompts, 0);
+      await leave(tester);
+    });
+
     // A balance figure of 50 SOQ over a tracker with no coin, as when the
     // balance was answered and the list of coins was not.
     testWidgets('5 SOQ from a balance figure with no coin behind it is '
@@ -746,10 +781,13 @@ void main() {
 /// the rate and the figure the screen handed over kept in [approvals].
 class _QuotingWallet extends MockWalletNotifier {
   _QuotingWallet(this.wallet,
-      {required int balanceSat, int pendingSat = 0, this.rate = _floor})
+      {required int balanceSat,
+      int pendingSat = 0,
+      double? pendingSoq,
+      this.rate = _floor})
       : super(WalletState(
           balance: balanceSat / _koinu,
-          pendingBalance: pendingSat / _koinu,
+          pendingBalance: pendingSoq ?? pendingSat / _koinu,
           blockHeight: 100,
           keys: WalletKeys(
             publicKey: Uint8List(WalletKeys.pubKeySize),
