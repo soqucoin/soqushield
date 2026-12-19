@@ -2,7 +2,7 @@
 
 SoquShield is the self-custodial wallet for Soqucoin, a Layer 1 network built on post-quantum cryptography. Keys are generated and held on the device, and every transaction is signed on the device with ML-DSA-44 (FIPS 204), using the node's own C implementation through FFI. Soqucoin Labs never holds your funds and cannot move them.
 
-This repository is the source of the app on Google Play and the App Store. The latest release is 2.6.1 (build 35). The Releases page carries its APK.
+This repository is the source of the app on Google Play and the App Store. The latest release is 2.8.0 (build 41). The Releases page carries its APK.
 
 ## What the app does
 
@@ -42,14 +42,15 @@ A new wallet is created on Mainnet. Balances and sending are live. Stagenet is t
 ## Get the app
 
 - Google Play: https://play.google.com/store/apps/details?id=org.soqu.soqushield
+- App Store: https://apps.apple.com/us/app/soqushield/id6759628525
 - Android APK: the [Releases](https://github.com/soqucoin/soqushield/releases) page. Every release lists the SHA-256 of its APK, and every APK is signed with the same key, so a release installs over the previous one.
-- iOS: [TestFlight](https://testflight.apple.com/join/tTUHeFmY)
+- iOS test builds: [TestFlight](https://testflight.apple.com/join/tTUHeFmY)
 
 To check a downloaded APK:
 
 ```sh
-shasum -a 256 soqushield-v2.6.1-build35.apk
-apksigner verify --print-certs soqushield-v2.6.1-build35.apk
+shasum -a 256 soqushield-v2.8.0-build41.apk
+apksigner verify --print-certs soqushield-v2.8.0-build41.apk
 ```
 
 The signing certificate's SHA-256 digest is `f274e1a60220ff095f9a4451cd0ac956450e9a0e3b619d44c1da10058830ede5`.
@@ -87,7 +88,7 @@ hook/               the native-assets build hook
 android/, ios/      the platform projects
 ```
 
-`test/derivation_kat_test.dart` pins the key derivation to the vectors the node produces, so the same 24 words give the same address in the app, in the node and in the SOQUPOOL console.
+`test/derivation_kat_test.dart` pins the key derivation to the vectors the node produces, so the same 24 words give the same address in the app and in the node.
 
 ## License
 
