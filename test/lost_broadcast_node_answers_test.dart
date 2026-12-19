@@ -30,7 +30,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 const _journalKey = 'soq_pending_broadcast_mainnet';
 
 /// How the first broadcast is answered once the gateway relayed it.
@@ -44,7 +44,7 @@ class _Gateway {
   final TestParents parents = TestParents();
   late final Map<String, int> coins = {
     for (var i = 1; i <= 3; i++)
-      '${parents.pay(100 * _koinu, '5120${'bb' * 32}')}:0': 100 * _koinu,
+      '${parents.pay(100 * _shorsPerSoq, '5120${'bb' * 32}')}:0': 100 * _shorsPerSoq,
   };
   final List<ParsedTx> relayed = [];
   final Set<String> _relayedHex = {};
@@ -78,7 +78,7 @@ class _Gateway {
                         'txid': c.key.split(':').first,
                         'vout': 0,
                         'value': c.value,
-                        'value_soq': c.value / _koinu,
+                        'value_soq': c.value / _shorsPerSoq,
                         'height': 100,
                       },
                 ],
@@ -181,7 +181,7 @@ class _Wallet {
     try {
       await builder.sendTransaction(
         toAddress: to,
-        amountSat: (amount * _koinu).round(),
+        amountSat: (amount * _shorsPerSoq).round(),
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,
@@ -224,7 +224,7 @@ void main() {
 
     final third = await wallet.send(wallet.recipient, 50);
 
-    expect(wallet.paidTo(wallet.recipient), 50 * _koinu,
+    expect(wallet.paidTo(wallet.recipient), 50 * _shorsPerSoq,
         reason: 'second: $second; third: ${third ?? 'success'}; the '
             'recipient is paid by ${wallet.gateway.relayed.length} '
             'transactions');
@@ -284,7 +284,7 @@ void main() {
 
     expect(first, isNull, reason: 'the node holds the transaction');
     expect(secureStore[_journalKey], isNull);
-    expect(wallet.paidTo(wallet.recipient), 50 * _koinu,
+    expect(wallet.paidTo(wallet.recipient), 50 * _shorsPerSoq,
         reason: 'first: $first; second: ${second ?? 'success'}; the '
             'recipient is paid by ${wallet.gateway.relayed.length} '
             'transactions');

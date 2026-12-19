@@ -7,7 +7,7 @@
 // The least rate a send is priced at is 0.01 SOQ per 1,000 virtual bytes,
 // the node's -blockmintxfee; a node relays from a tenth of it. The fee is
 // the rate over the virtual size and one byte of margin, as the SDK's
-// payment builder prices (tx.Transaction.EstimateFee), in whole koinu,
+// payment builder prices (tx.Transaction.EstimateFee), in whole shors,
 // rounded up.
 //
 // The size and the fee of each send a case makes are measured on the bytes
@@ -41,14 +41,14 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// The least rate a send is priced at, in SOQ per 1,000 virtual bytes: the
 /// node's -blockmintxfee.
 const _least = 0.01;
 
-/// The fee, in koinu, of [virtualSize] virtual bytes at [rateSat] koinu per
-/// 1,000 of them: over one byte of margin, rounded up to a whole koinu.
+/// The fee, in shors, of [virtualSize] virtual bytes at [rateSat] shors per
+/// 1,000 of them: over one byte of margin, rounded up to a whole shor.
 int _feeOver(int virtualSize, {int rateSat = 1000000}) =>
     (rateSat * (virtualSize + 1) + 999) ~/ 1000;
 
@@ -143,7 +143,7 @@ class _Wallet {
   late final UtxoService utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   late final TxBuilder builder = TxBuilder(rpc, utxos);
 
-  /// [count] confirmed coins of [sat] koinu each.
+  /// [count] confirmed coins of [sat] shors each.
   Future<void> coins(int count, int sat) async {
     for (var i = 0; i < count; i++) {
       final txid = parents.pay(sat, '5120${'bb' * 32}');
@@ -151,7 +151,7 @@ class _Wallet {
       await utxos.addUtxo(Utxo(
         txid: txid,
         vout: 0,
-        value: sat / _koinu,
+        value: sat / _shorsPerSoq,
         valueSat: sat,
         scriptPubKey: '5120${'bb' * 32}',
         address: _address,
@@ -173,7 +173,7 @@ class _Wallet {
 
   ParsedTx get sent => TxParser.parse(broadcast!);
 
-  /// The fee of the broadcast transaction, in koinu: coins in less outputs.
+  /// The fee of the broadcast transaction, in shors: coins in less outputs.
   int get feePaid {
     final tx = sent;
     final inSat =
@@ -185,7 +185,7 @@ class _Wallet {
 /// A wallet of one coin of 1 SOQ.
 Future<_Wallet> _oneCoin() async {
   final w = _Wallet();
-  await w.coins(1, _koinu);
+  await w.coins(1, _shorsPerSoq);
   return w;
 }
 
@@ -195,19 +195,19 @@ void main() {
 
   group('at the least rate, the fee paid over the bytes broadcast', () {
     // Inputs, the virtual size of that many with a payee and change, and
-    // the fee: 1,000 koinu a virtual byte, and one byte more.
+    // the fee: 1,000 shors a virtual byte, and one byte more.
     for (final (inputs, virtualSize, feeSat) in [
       (1, 1073, 1074000),
       (2, 2049, 2050000),
       (3, 3026, 3027000),
       (25, 24503, 24504000),
     ]) {
-      test('from $inputs coin${inputs == 1 ? '' : 's'} is $feeSat koinu',
+      test('from $inputs coin${inputs == 1 ? '' : 's'} is $feeSat shors',
           () async {
         final w = _Wallet();
-        await w.coins(inputs, _koinu);
+        await w.coins(inputs, _shorsPerSoq);
         // Every coin is needed, and 0.05 SOQ comes back as change.
-        final amountSat = inputs * _koinu - feeSat - 5000000;
+        final amountSat = inputs * _shorsPerSoq - feeSat - 5000000;
 
         final quote =
             w.builder.quoteSoqFee(amountSat: amountSat, feePerKb: _least);
@@ -227,7 +227,7 @@ void main() {
       });
     }
 
-    test('is one koinu under the quote refused, and the quote sent', () async {
+    test('is one shor under the quote refused, and the quote sent', () async {
       final w = await _oneCoin();
       await expectLater(
         w.send(50000000, feePerKb: _least, maxFeeSat: 1073999),
@@ -241,10 +241,10 @@ void main() {
 
     test('is what the most one send carries leaves out', () async {
       final w = _Wallet();
-      await w.coins(30, _koinu);
+      await w.coins(30, _shorsPerSoq);
       final ceiling = w.builder.soqSendCeiling(feePerKb: _least);
-      expect(ceiling.mostSat, 25 * _koinu - 24504000);
-      expect(ceiling.mostAtAnyWeightSat, 30 * _koinu - _feeOver(29384));
+      expect(ceiling.mostSat, 25 * _shorsPerSoq - 24504000);
+      expect(ceiling.mostAtAnyWeightSat, 30 * _shorsPerSoq - _feeOver(29384));
 
       final quote = w.builder
           .quoteSoqFee(amountSat: ceiling.mostSat, feePerKb: _least)!;
@@ -257,7 +257,7 @@ void main() {
 
   group('a rate under the least is priced at the least', () {
     for (final rate in [0.001, 0.004, 0.00999999, 0.0, -1.0]) {
-      test('$rate SOQ/kB: one input pays 1,074,000 koinu', () async {
+      test('$rate SOQ/kB: one input pays 1,074,000 shors', () async {
         final w = await _oneCoin();
         final quote =
             w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: rate)!;
@@ -271,7 +271,7 @@ void main() {
   });
 
   group('a rate above the least is the rate paid', () {
-    test('0.02 SOQ/kB: one input pays 2,148,000 koinu', () async {
+    test('0.02 SOQ/kB: one input pays 2,148,000 shors', () async {
       final w = await _oneCoin();
       final quote =
           w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: 0.02)!;
@@ -283,8 +283,8 @@ void main() {
           _feeOver(_virtualSize(w.broadcast!), rateSat: 2000000));
     });
 
-    test('a fee that is not a whole koinu is rounded up', () async {
-      // 1,234,560 koinu/kB over 1,074 virtual bytes is 1,325,917.44 koinu.
+    test('a fee that is not a whole shor is rounded up', () async {
+      // 1,234,560 shors/kB over 1,074 virtual bytes is 1,325,917.44 shors.
       final w = await _oneCoin();
       final quote =
           w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: 0.0123456)!;
@@ -296,25 +296,25 @@ void main() {
   });
 
   group('a rate past any real one', () {
-    /// The most koinu one transaction carries: 20,000,000,000 SOQ.
+    /// The most shors one transaction carries: 20,000,000,000 SOQ.
     const most = 2000000000000000000;
 
-    /// The fee of one input and two outputs at [rateSat] koinu per kB.
+    /// The fee of one input and two outputs at [rateSat] shors per kB.
     int fee(int rateSat) => TxBuilder.feeSatFor(
         feeRateSatPerKb: rateSat, inputCount: 1, outputCount: 2);
 
     /// The same fee in whole numbers of any size: the rate over 1,074
     /// virtual bytes, rounded up, and no more than [most].
     int exact(int rateSat) {
-      final koinu =
+      final shors =
           (BigInt.from(rateSat) * BigInt.from(1074) + BigInt.from(999)) ~/
               BigInt.from(1000);
-      return koinu > BigInt.from(most) ? most : koinu.toInt();
+      return shors > BigInt.from(most) ? most : shors.toInt();
     }
 
-    test('is priced to the koinu where the rate times the size is past 64 '
+    test('is priced to the shor where the rate times the size is past 64 '
         'bits and the fee is not', () {
-      // From 8,587,869,680,497,930 koinu/kB the product does not fit.
+      // From 8,587,869,680,497,930 shors/kB the product does not fit.
       expect(fee(8587869680497929), 9223372036854776);
       expect(fee(8587869680497930), 9223372036854777);
       expect(fee(9000000000000000), 9666000000000000,
@@ -331,7 +331,7 @@ void main() {
         999999999999999999,
         1862197392923649000,
       ]) {
-        expect(fee(rateSat), exact(rateSat), reason: '$rateSat koinu/kB');
+        expect(fee(rateSat), exact(rateSat), reason: '$rateSat shors/kB');
       }
     });
 
@@ -357,7 +357,7 @@ void main() {
         0x7fffffffffffffff,
       ]) {
         expect(fee(rateSat), greaterThanOrEqualTo(last),
-            reason: '$rateSat koinu/kB');
+            reason: '$rateSat shors/kB');
         last = fee(rateSat);
       }
     });
@@ -365,7 +365,7 @@ void main() {
     test('90,000,000 SOQ/kB is quoted to a wallet that holds its fee, and '
         'the send pays it', () async {
       final w = _Wallet();
-      await w.coins(1, 100000000 * _koinu);
+      await w.coins(1, 100000000 * _shorsPerSoq);
 
       final quote =
           w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: 9e7)!;
@@ -376,7 +376,7 @@ void main() {
       expect(w.feePaid, 9666000000000000);
     });
 
-    // 100,000,000,000 SOQ/kB is past the largest whole number of koinu. Its
+    // 100,000,000,000 SOQ/kB is past the largest whole number of shors. Its
     // fee, and that of 20,000,000,000 SOQ/kB, is more than a transaction
     // carries. 4,000,000,000 and 90,000,000 SOQ/kB cost 4,296,000,000 and
     // 96,660,000 SOQ. No product may wrap into a fee that is small, or
@@ -385,7 +385,7 @@ void main() {
       test('$rate SOQ/kB quotes nothing to a wallet of 3,000,000 SOQ, and '
           'sends nothing', () async {
         final w = _Wallet();
-        await w.coins(3, 1000000 * _koinu);
+        await w.coins(3, 1000000 * _shorsPerSoq);
 
         expect(w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: rate),
             isNull);
@@ -394,7 +394,7 @@ void main() {
         expect(ceiling.mostAtAnyWeightSat, 0);
 
         await expectLater(
-          w.send(50000000, feePerKb: rate, maxFeeSat: 1000 * _koinu),
+          w.send(50000000, feePerKb: rate, maxFeeSat: 1000 * _shorsPerSoq),
           throwsA(isA<InsufficientFundsException>()),
         );
         expect(w.broadcast, isNull);
@@ -403,10 +403,10 @@ void main() {
 
     test('control: 1,000 SOQ/kB is priced as it stands', () async {
       final w = _Wallet();
-      await w.coins(3, 1000000 * _koinu);
+      await w.coins(3, 1000000 * _shorsPerSoq);
       final quote =
           w.builder.quoteSoqFee(amountSat: 50000000, feePerKb: 1000.0)!;
-      expect(quote.feeSat, 1074 * _koinu);
+      expect(quote.feeSat, 1074 * _shorsPerSoq);
     });
   });
 
@@ -434,17 +434,17 @@ void main() {
       expect(w.feePaid, 1074000);
     });
 
-    test('is held to the two-input figure at the least rate, 2,050,000 koinu',
+    test('is held to the two-input figure at the least rate, 2,050,000 shors',
         () async {
       expect(TxBuilder.defaultMaxFeeSat, 2050000);
 
       // Two inputs at the least rate are the bound, and are sent.
       final two = _Wallet();
-      await two.coins(2, _koinu);
+      await two.coins(2, _shorsPerSoq);
       await two.send(150000000);
       expect(two.feePaid, 2050000);
 
-      // One input at twice the least rate is 2,148,000 koinu: refused.
+      // One input at twice the least rate is 2,148,000 shors: refused.
       final dear = await _oneCoin();
       dear.feerate = 0.02;
       await expectLater(
@@ -503,7 +503,7 @@ void main() {
     }
 
     testWidgets('shows the one-input fee, 0.0108 SOQ, and the send pays '
-        '1,074,000 koinu', (tester) async {
+        '1,074,000 shors', (tester) async {
       final wallet = await open(tester);
       await tester.enterText(find.byType(TextField).at(1), _address);
       await tester.enterText(find.byType(TextField).at(0), '0.5');

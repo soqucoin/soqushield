@@ -299,7 +299,7 @@ void main() {
       expect(fmtMoney(1.4, FiatCurrency.jpy), '¥1');
     });
 
-    test('a few koinu at a sub-cent rate is still not zero', () {
+    test('a few shors at a sub-cent rate is still not zero', () {
       // 0.00001 SOQ at the listing rate: far below 1e-8 of a dollar.
       expect(fmtMoney(0.00001 * _rate, FiatCurrency.usd), r'$0.0000000016');
       // Past the fixed-point limit it goes scientific, still two digits.

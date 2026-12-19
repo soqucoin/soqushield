@@ -22,8 +22,8 @@ import 'package:soqushield/services/tx_parser.dart';
 
 import 'lite_test_support.dart';
 
-const _koinu = 100000000;
-const _coinSat = 10 * _koinu;
+const _shorsPerSoq = 100000000;
+const _coinSat = 10 * _shorsPerSoq;
 
 /// The REST bridge and the RPC endpoint in one: one confirmed coin of 10 SOQ
 /// for [address], its transaction listed in the history, and tip 777. Answers
@@ -67,7 +67,7 @@ class _Gateway {
             'soq': {
               'confirmed': _coinSat,
               'unconfirmed': 0,
-              'confirmed_soq': _coinSat / _koinu,
+              'confirmed_soq': _coinSat / _shorsPerSoq,
               'unconfirmed_soq': 0.0,
             }
           });
@@ -79,7 +79,7 @@ class _Gateway {
               {
                 'txid': coinTxid,
                 'vout': 0,
-                'value_soq': _coinSat / _koinu,
+                'value_soq': _coinSat / _shorsPerSoq,
                 'value': _coinSat,
                 'height': 100,
               }
@@ -173,7 +173,7 @@ void main() {
         [(gateway.coinTxid, TxType.received, 10.0)],
         reason: 'the history lists the coin as a receipt before the send');
 
-    final id = await wallet.sendTransaction(toAddress: recipient, amountSat: _koinu);
+    final id = await wallet.sendTransaction(toAddress: recipient, amountSat: _shorsPerSoq);
 
     expect(gateway.broadcast, isNotNull);
     final sendId = TxParser.parse(gateway.broadcast!).txid;

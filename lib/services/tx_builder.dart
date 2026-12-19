@@ -93,7 +93,7 @@ class TxBuilder {
   TxBuilder(this._rpc, this._utxoService,
       {this.inputCheckDeadline = const Duration(seconds: 60)});
 
-  /// The least rate a send is priced at, in koinu per kB of virtual size:
+  /// The least rate a send is priced at, in shors per kB of virtual size:
   /// 0.01 SOQ/kB, the node's -blockmintxfee (RECOMMENDED_MIN_TX_FEE in its
   /// policy.h). It is the lowest rate a node's block assembly takes outside
   /// the space it keeps for priority, the rate the node's own wallet pays,
@@ -106,34 +106,34 @@ class TxBuilder {
 
   /// The virtual byte added to a transaction's virtual size before its fee
   /// is computed, so a rounding difference against a node's own size never
-  /// leaves a send one koinu under a floor (the SDK's tx.FeeMarginVBytes).
+  /// leaves a send one shor under a floor (the SDK's tx.FeeMarginVBytes).
   static const int feeMarginVBytes = 1;
 
-  /// The most koinu one transaction carries: 20 billion SOQ, the node's
+  /// The most shors one transaction carries: 20 billion SOQ, the node's
   /// MAX_MONEY. A fee is never priced above it.
   static const int maxMoneySat = 2000000000000000000;
 
-  /// The node's soft dust limit, in koinu: 0.01 SOQ. A node takes a
+  /// The node's soft dust limit, in shors: 0.01 SOQ. A node takes a
   /// transaction from a peer only when its fee covers this much more for
   /// each output under the limit, which the fee here is not priced for, and
-  /// it refuses an address output under 279,500 koinu as non-standard.
+  /// it refuses an address output under 279,500 shors as non-standard.
   /// Change under the limit is therefore not paid out: it stays in the
   /// transaction as fee. The quote counts it, as the builder's check of the
   /// fee paid does.
   ///
   /// It is also the least a send carries: the wallet's own floor, set at the
   /// node's soft dust limit (DEFAULT_DUST_LIMIT, COIN / 100, in the node's
-  /// policy.h). Under 279,500 koinu the node refuses a payee output at
+  /// policy.h). Under 279,500 shors the node refuses a payee output at
   /// broadcast. From there to the limit a peer takes the transaction only
   /// when its fee covers the limit once more: a send from one coin whose
   /// change is paid out does not pay that at the least rate, and one whose
-  /// change under the limit is left as fee can (one coin of 2,100,000 koinu
+  /// change under the limit is left as fee can (one coin of 2,100,000 shors
   /// sending 900,000 pays 1,200,000, and peers relay it). The floor refuses
   /// both, so it refuses some sends a peer would relay. A send of less is
   /// refused with [AmountBelowMinimumException].
   static const int softDustSat = 1000000;
 
-  /// The fee, in koinu, a transaction of [inputCount] inputs and
+  /// The fee, in shors, a transaction of [inputCount] inputs and
   /// [outputCount] outputs pays at [feeRateSatPerKb], a rate per kB of
   /// virtual size, and at no less than [minFeeRateSatPerKb]. The one
   /// function every fee figure comes from: the send screen's quote, coin
@@ -143,7 +143,7 @@ class TxBuilder {
   /// the witness counts once and the rest four times. The size priced is
   /// [virtualSizeFor] and [feeMarginVBytes], as the SDK prices a payment
   /// (tx.Transaction.EstimateFee). An input signed with ML-DSA-44 is 3,782
-  /// bytes and about 976 virtual bytes, 976,000 koinu of fee at the least
+  /// bytes and about 976 virtual bytes, 976,000 shors of fee at the least
   /// rate, which is why the count matters.
   static int feeSatFor({
     required int feeRateSatPerKb,
@@ -158,9 +158,9 @@ class TxBuilder {
         : feeRateSatPerKb;
     // ⛔ NO PRODUCT THAT WRAPS. A gateway can answer any rate, and the rate
     // times the size is past 64 bits long before the fee is. So the rate is
-    // taken in two parts, its whole koinu a virtual byte and the thousandths
+    // taken in two parts, its whole shors a virtual byte and the thousandths
     // left over, and neither product can wrap: the fee is exact, in whole
-    // koinu rounded up, up to the most a transaction carries, and is held
+    // shors rounded up, up to the most a transaction carries, and is held
     // there. It never wraps into a figure that is small, or under nothing.
     final wholeSat = rate ~/ 1000;
     if (wholeSat > maxMoneySat ~/ priced) return maxMoneySat;
@@ -170,7 +170,7 @@ class TxBuilder {
   }
 
   /// The most fee a send pays when its caller states no bound: the standard
-  /// two-input, two-output transaction at the least rate, 2,050,000 koinu.
+  /// two-input, two-output transaction at the least rate, 2,050,000 shors.
   /// A send that would pay more has to carry the figure a screen showed for
   /// it, so no caller pays a fee nobody saw.
   static final int defaultMaxFeeSat = feeSatFor(
@@ -302,7 +302,7 @@ class TxBuilder {
   ///
   /// Returns the transaction ID on success, or throws on failure.
   ///
-  /// [amountSat] is the amount in koinu, a whole number of at least
+  /// [amountSat] is the amount in shors, a whole number of at least
   /// [softDustSat]: it is the value of the recipient's output, as handed. No
   /// amount reaches this method as a fraction of a coin.
   /// [feePerKb] is the rate the caller showed, so the fee is priced at the
@@ -321,10 +321,10 @@ class TxBuilder {
     AssetType assetType = AssetType.soq,
     bool confidential = false,
   }) async {
-    // An output of zero koinu or less pays nobody, whoever asks for it.
+    // An output of zero shors or less pays nobody, whoever asks for it.
     if (amountSat <= 0) {
       throw ArgumentError.value(
-          amountSat, 'amountSat', 'A send carries at least one koinu');
+          amountSat, 'amountSat', 'A send carries at least one shor');
     }
     // ⛔ THE LEAST A SEND CARRIES, held here for every caller, before any
     // request and before anything is signed. The amount is refused as it
@@ -365,7 +365,7 @@ class TxBuilder {
     // standard transaction at the floor when it showed none.
     final feeBoundSat = maxFeeSat ?? defaultMaxFeeSat;
 
-    /// The fee, in koinu, a transaction with [inputCount] inputs and
+    /// The fee, in shors, a transaction with [inputCount] inputs and
     /// [outputCount] outputs would pay, at no less than the least rate.
     ///
     /// ⛔ THE SINGLE SOURCE OF FEE TRUTH for this send. Selection, the change
@@ -1633,17 +1633,17 @@ class FeeQuote {
 /// The most one SOQ send carries from the coins held, as
 /// [TxBuilder.soqSendCeiling] reads it.
 class SendCeiling {
-  /// The largest amount one transaction sends, in koinu; zero when no coin
+  /// The largest amount one transaction sends, in shors; zero when no coin
   /// covers the fee of spending it.
   final int mostSat;
 
   /// The largest amount the coins carry in one transaction of any weight,
-  /// in koinu: the coins taken the largest first, less the fee of spending
+  /// in shors: the coins taken the largest first, less the fee of spending
   /// them, leaving out a coin worth less than the fee its input adds. An
   /// amount above it is more than the coins cover with the fee.
   final int mostAtAnyWeightSat;
 
-  /// What the coins the wallet can spend now hold, in koinu, before any
+  /// What the coins the wallet can spend now hold, in shors, before any
   /// fee. What the wallet holds above it, with what the mempool moves
   /// counted, no send can take yet.
   final int heldSat;
@@ -1685,8 +1685,8 @@ class AmountBelowMinimumException implements Exception {
 
   @override
   String toString() =>
-      'AmountBelowMinimum: a send of $amountSat koinu, and the least a send '
-      'carries is $minimumSat koinu';
+      'AmountBelowMinimum: a send of $amountSat shors, and the least a send '
+      'carries is $minimumSat shors';
 }
 
 /// Thrown, before anything is signed, when a coin's reported value is not the

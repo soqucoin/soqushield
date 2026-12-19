@@ -49,7 +49,7 @@ class SoqTransaction {
     this.time,
   });
 
-  /// Total output value in koinu.
+  /// Total output value in shors.
   int get totalOutputSat =>
       outputs.fold(0, (sum, o) => sum + o.valueSat);
 
@@ -129,7 +129,7 @@ class TxOutput {
   /// Value in SOQ or USDSOQ
   final double value;
 
-  /// Value in koinu (1 SOQ = 100,000,000 koinu)
+  /// Value in shors (1 SOQ = 100,000,000 shors)
   final int valueSat;
 
   /// Output index
@@ -195,7 +195,7 @@ class FeeEstimate {
   /// Fee rate in SOQ per kilobyte
   final double feePerKb;
 
-  /// Estimated fee for a given transaction size (in koinu)
+  /// Estimated fee for a given transaction size (in shors)
   final int estimatedFeeSat;
 
   /// Target confirmation blocks

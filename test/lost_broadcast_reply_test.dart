@@ -37,7 +37,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// How the reply to the first broadcast is lost.
 enum _Lost { nothing, connection, proxy }
@@ -51,7 +51,7 @@ class _Gateway {
   /// transaction the gateway serves to `getrawtransaction`, alone or in a
   /// batch, for a builder that reads a coin's value from its parent.
   late final Map<String, int> coins = {
-    for (var i = 1; i <= 3; i++) '${_parent(i, 100 * _koinu)}:0': 100 * _koinu,
+    for (var i = 1; i <= 3; i++) '${_parent(i, 100 * _shorsPerSoq)}:0': 100 * _shorsPerSoq,
   };
   final Map<String, String> _parents = {};
 
@@ -106,7 +106,7 @@ class _Gateway {
                         'txid': coin.key.split(':').first,
                         'vout': 0,
                         'value': coin.value,
-                        'value_soq': coin.value / _koinu,
+                        'value_soq': coin.value / _shorsPerSoq,
                         'height': 100,
                       },
                 ],
@@ -205,7 +205,7 @@ class _Wallet {
     try {
       await builder.sendTransaction(
         toAddress: recipient,
-        amountSat: 50 * _koinu,
+        amountSat: 50 * _shorsPerSoq,
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,
@@ -218,7 +218,7 @@ class _Wallet {
     }
   }
 
-  /// What the relayed transactions pay the recipient, in koinu. The gateway
+  /// What the relayed transactions pay the recipient, in shors. The gateway
   /// relays no two transactions that spend the same coin, so all of them can
   /// confirm.
   int get paidToRecipient {
@@ -242,7 +242,7 @@ void main() {
     final wallet = _Wallet(_Gateway(_Lost.nothing));
     expect(await wallet.send(), isNull);
     expect(wallet.gateway.relayed, hasLength(1));
-    expect(wallet.paidToRecipient, 50 * _koinu);
+    expect(wallet.paidToRecipient, 50 * _shorsPerSoq);
   });
 
   test('the connection drops after the transaction is relayed: the send is '
@@ -258,7 +258,7 @@ void main() {
 
     await wallet.send(); // the user tries again, as the screen says
 
-    expect(wallet.paidToRecipient, 50 * _koinu,
+    expect(wallet.paidToRecipient, 50 * _shorsPerSoq,
         reason: 'the recipient is paid by ${wallet.gateway.relayed.length} '
             'transactions that spend different coins');
   });
@@ -275,7 +275,7 @@ void main() {
 
     await wallet.send();
 
-    expect(wallet.paidToRecipient, 50 * _koinu,
+    expect(wallet.paidToRecipient, 50 * _shorsPerSoq,
         reason: 'the recipient is paid by ${wallet.gateway.relayed.length} '
             'transactions that spend different coins');
   });

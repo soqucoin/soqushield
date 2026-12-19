@@ -20,7 +20,7 @@ import 'package:soqushield/services/utxo_service.dart';
 import 'lite_test_support.dart';
 import 'witness_version_pin_test.dart' show craftAddress;
 
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// The program craftAddress puts in every address: bytes 0..31.
 final _program = hex.encode(List<int>.generate(32, (i) => i));
@@ -62,10 +62,10 @@ Future<_Send> _send(SoqNetwork network, int version) async {
   final own = craftAddress(network.hrp, 1);
   final spk = '5120${'bb' * 32}';
   await utxos.addUtxo(Utxo(
-    txid: parents.pay(10 * _koinu, spk),
+    txid: parents.pay(10 * _shorsPerSoq, spk),
     vout: 0,
     value: 10.0,
-    valueSat: 10 * _koinu,
+    valueSat: 10 * _shorsPerSoq,
     scriptPubKey: spk,
     address: own,
     confirmations: 6,
@@ -108,7 +108,7 @@ void main() {
       expect(send.error, isNull);
       final first = send.broadcast!.outputs.first;
       expect(hex.encode(first.scriptPubKey), scriptOf(version));
-      expect(first.valueSat, _koinu);
+      expect(first.valueSat, _shorsPerSoq);
     });
   }
 

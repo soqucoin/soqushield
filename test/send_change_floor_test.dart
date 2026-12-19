@@ -1,8 +1,8 @@
 // The change a send pays out is change the network relays.
 //
-// A node refuses as non-standard an address output under 279,500 koinu, and
+// A node refuses as non-standard an address output under 279,500 shors, and
 // it takes a transaction from a peer only when the fee covers 1,000,000
-// koinu more for each output under 1,000,000 koinu (0.01 SOQ), which a send
+// shors more for each output under 1,000,000 shors (0.01 SOQ), which a send
 // is not priced for. Change under 0.01 SOQ is therefore left to the fee, and
 // the quote counts it. These cases take the quote as the send screen does,
 // hand the builder its rate and figure, and read the outputs and the fee of
@@ -32,16 +32,16 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// The least rate a send is priced at, in SOQ/kB of virtual size.
 const _floor = 0.01;
 
-/// The fee one input and two outputs pay at the least rate, in koinu: 1,073
-/// virtual bytes and one of margin, at 1,000 koinu each.
+/// The fee one input and two outputs pay at the least rate, in shors: 1,073
+/// virtual bytes and one of margin, at 1,000 shors each.
 const _feeOneInput = 1074000;
 
-/// The fee two inputs and three outputs pay at the least rate, in koinu,
+/// The fee two inputs and three outputs pay at the least rate, in shors,
 /// over 2,092 virtual bytes: a USDSOQ send of one USDSOQ coin, with one SOQ
 /// coin for the fee.
 const _feeUsdsoqSend = 2093000;
@@ -83,7 +83,7 @@ class _Wallet {
     return utxos.addUtxo(Utxo(
       txid: txid,
       vout: 0,
-      value: sat / _koinu,
+      value: sat / _shorsPerSoq,
       valueSat: sat,
       scriptPubKey: '5120${'bb' * 32}',
       address: _address,
@@ -96,7 +96,7 @@ class _Wallet {
           {int? maxFeeSat, AssetType asset = AssetType.soq}) =>
       builder.sendTransaction(
         toAddress: _address,
-        amountSat: (amountSoq * _koinu).round(),
+        amountSat: (amountSoq * _shorsPerSoq).round(),
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,
@@ -109,7 +109,7 @@ class _Wallet {
   List<int> get outputs =>
       TxParser.parse(broadcast!).outputs.map((o) => o.valueSat).toList();
 
-  /// The fee of the broadcast transaction, in koinu: its coins less its
+  /// The fee of the broadcast transaction, in shors: its coins less its
   /// outputs.
   int get feePaid => TxParser.parse(broadcast!)
           .inputs
@@ -120,7 +120,7 @@ class _Wallet {
   /// the send at the quote's rate, held to the quote's figure.
   Future<_Sent> sendAtQuote(int amountSat) async {
     final quote = builder.quoteSoqFee(amountSat: amountSat, feePerKb: _floor)!;
-    await send(amountSat / _koinu, maxFeeSat: quote.feeSat);
+    await send(amountSat / _shorsPerSoq, maxFeeSat: quote.feeSat);
     return (quote: quote, outputs: outputs, feePaid: feePaid);
   }
 }
@@ -130,45 +130,45 @@ void main() {
   setUp(installSecureStorageMock);
 
   group('1 SOQ sent from one coin at the least rate', () {
-    // The coin holds the amount, the 1,074,000 koinu the transaction is
+    // The coin holds the amount, the 1,074,000 shors the transaction is
     // priced at, and the change named.
     Future<_Sent> sendLeaving(int changeSat) async {
       final w = _Wallet();
-      await w.coin(_koinu + _feeOneInput + changeSat);
-      return w.sendAtQuote(_koinu);
+      await w.coin(_shorsPerSoq + _feeOneInput + changeSat);
+      return w.sendAtQuote(_shorsPerSoq);
     }
 
     Future<void> leftToTheFee(int changeSat) async {
       final sent = await sendLeaving(changeSat);
-      expect(sent.outputs, [_koinu], reason: 'the payee and no change');
+      expect(sent.outputs, [_shorsPerSoq], reason: 'the payee and no change');
       expect(sent.quote.feeSat, _feeOneInput + changeSat);
       expect(sent.feePaid, sent.quote.feeSat);
     }
 
     Future<void> paidOut(int changeSat) async {
       final sent = await sendLeaving(changeSat);
-      expect(sent.outputs, [_koinu, changeSat]);
+      expect(sent.outputs, [_shorsPerSoq, changeSat]);
       expect(sent.quote.feeSat, _feeOneInput);
       expect(sent.feePaid, sent.quote.feeSat);
     }
 
     for (final changeSat in [100001, 279499, 279500, 999999]) {
-      test('change of $changeSat koinu is left to the fee, and the quote is '
+      test('change of $changeSat shors is left to the fee, and the quote is '
           'the fee paid', () => leftToTheFee(changeSat));
     }
     for (final changeSat in [1, 100000]) {
-      test('control: change of $changeSat koinu is left to the fee, and the '
+      test('control: change of $changeSat shors is left to the fee, and the '
           'quote is the fee paid', () => leftToTheFee(changeSat));
     }
     for (final changeSat in [1000000, 1000001]) {
-      test('control: change of $changeSat koinu is paid out, and the quote '
+      test('control: change of $changeSat shors is paid out, and the quote '
           'is the fee paid', () => paidOut(changeSat));
     }
 
     test('a bound that leaves the change out refuses the send before any '
         'broadcast', () async {
       final w = _Wallet();
-      await w.coin(_koinu + _feeOneInput + 500000);
+      await w.coin(_shorsPerSoq + _feeOneInput + 500000);
 
       await expectLater(
         w.send(1.0, maxFeeSat: _feeOneInput),
@@ -181,9 +181,9 @@ void main() {
     test('with no bound stated, change that takes the fee above the default '
         'bound refuses the send before any broadcast', () async {
       // The most change that is left to the fee: with it the fee paid is
-      // 2,073,999 koinu, past the 2,050,000 a send with no bound is held to.
+      // 2,073,999 shors, past the 2,050,000 a send with no bound is held to.
       final w = _Wallet();
-      await w.coin(_koinu + _feeOneInput + 999999);
+      await w.coin(_shorsPerSoq + _feeOneInput + 999999);
       expect(_feeOneInput + 999999, greaterThan(TxBuilder.defaultMaxFeeSat));
 
       await expectLater(
@@ -197,17 +197,17 @@ void main() {
     final w = _Wallet();
     await w.coin(1001500000);
 
-    final sent = await w.sendAtQuote(10 * _koinu);
+    final sent = await w.sendAtQuote(10 * _shorsPerSoq);
 
-    expect(sent.outputs, [10 * _koinu]);
+    expect(sent.outputs, [10 * _shorsPerSoq]);
     expect(sent.quote.feeSat, 1500000,
-        reason: '1,074,000 koinu priced and the 426,000 left over');
+        reason: '1,074,000 shors priced and the 426,000 left over');
     expect(sent.feePaid, sent.quote.feeSat);
   });
 
   test('0.25 SOQ sent from coins of 0.02 SOQ leaves what is left over to the '
       'fee quoted', () async {
-    // Each coin adds about 1,024,000 koinu past the fee of its own input.
+    // Each coin adds about 1,024,000 shors past the fee of its own input.
     // 24 of them carry 0.24472 SOQ, so the 25th, the most one transaction
     // takes, covers the send, and what is left over is under 0.01 SOQ:
     // 496,000.
@@ -227,25 +227,25 @@ void main() {
   test('the SOQ change of a USDSOQ send, under 0.01 SOQ, is left to the fee '
       'within the bound', () async {
     final w = _Wallet();
-    await w.coin(_koinu, asset: AssetType.usdsoq);
+    await w.coin(_shorsPerSoq, asset: AssetType.usdsoq);
     await w.coin(_feeUsdsoqSend + 999999);
 
     await w.send(1.0,
         maxFeeSat: _feeUsdsoqSend + 999999, asset: AssetType.usdsoq);
 
-    expect(w.outputs, [_koinu], reason: 'the USDSOQ payee and no change');
+    expect(w.outputs, [_shorsPerSoq], reason: 'the USDSOQ payee and no change');
     expect(w.feePaid, _feeUsdsoqSend + 999999);
   });
 
   test('control: the SOQ change of a USDSOQ send, at 0.01 SOQ, is paid out',
       () async {
     final w = _Wallet();
-    await w.coin(_koinu, asset: AssetType.usdsoq);
+    await w.coin(_shorsPerSoq, asset: AssetType.usdsoq);
     await w.coin(_feeUsdsoqSend + 1000000);
 
     await w.send(1.0, maxFeeSat: _feeUsdsoqSend, asset: AssetType.usdsoq);
 
-    expect(w.outputs, [_koinu, 1000000]);
+    expect(w.outputs, [_shorsPerSoq, 1000000]);
     expect(w.feePaid, _feeUsdsoqSend);
   });
 
@@ -274,7 +274,7 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), '10');
     await tester.pump();
     expect(find.textContaining('FEE ~0.0150 '), findsOneWidget,
-        reason: '1,074,000 koinu priced and the 426,000 left over');
+        reason: '1,074,000 shors priced and the 426,000 left over');
     expect(auth.prompts, 0);
 
     final send = find.widgetWithText(InstrumentButton, 'SEND SOQ');
@@ -287,7 +287,7 @@ void main() {
 
     expect(auth.prompts, 1);
     expect(wallet.approvals, [(_floor, 1500000)]);
-    expect(w.outputs, [10 * _koinu]);
+    expect(w.outputs, [10 * _shorsPerSoq]);
     expect(w.feePaid, 1500000);
     await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
     await tester.pump(const Duration(minutes: 1));
@@ -300,7 +300,7 @@ void main() {
 class _QuotingWallet extends MockWalletNotifier {
   _QuotingWallet(this.wallet, {required int balanceSat})
       : super(WalletState(
-          balance: balanceSat / _koinu,
+          balance: balanceSat / _shorsPerSoq,
           blockHeight: 100,
           keys: WalletKeys(
             publicKey: Uint8List(WalletKeys.pubKeySize),

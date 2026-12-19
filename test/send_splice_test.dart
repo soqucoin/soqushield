@@ -213,7 +213,7 @@ void main() {
 
     final paid = a + b - spliced.outputValues.fold<int>(0, (s, v) => s + v);
     expect(paid, lessThanOrEqualTo(quote.feeSat),
-        reason: 'the screen showed a fee of ${quote.feeSat} koinu and the '
-            'spliced transaction pays $paid koinu');
+        reason: 'the screen showed a fee of ${quote.feeSat} shors and the '
+            'spliced transaction pays $paid shors');
   });
 }

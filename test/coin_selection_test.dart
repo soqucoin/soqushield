@@ -1,7 +1,7 @@
 // Coin selection against a fee that grows with the input count.
 //
 // An input signed with ML-DSA-44 is about 976 virtual bytes, about 976,000
-// koinu of fee at the least rate a send is priced at, so the fee is a
+// shors of fee at the least rate a send is priced at, so the fee is a
 // FUNCTION of how many coins are chosen. Selection
 // used to price a guessed two inputs and the builder then re-priced the real
 // count without re-selecting, so a send needing three or more inputs could
@@ -25,7 +25,7 @@ import 'lite_test_support.dart';
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
 
-/// The least rate a send is priced at, in koinu per kB of virtual size:
+/// The least rate a send is priced at, in shors per kB of virtual size:
 /// what a fee is never allowed below.
 const _floorPerKb = 1000000;
 
@@ -169,7 +169,7 @@ void main() {
     test('a multi-input send deducts exactly its own fee', () async {
       String? raw;
       final rpc = _rpc(broadcast: (h) => raw = h);
-      // Coins of 0.1 SOQ: the 12 this send takes leave 8,187,000 koinu,
+      // Coins of 0.1 SOQ: the 12 this send takes leave 8,187,000 shors,
       // change the builder pays out. Coins of 0.05 SOQ would leave 496,000,
       // under 0.01 SOQ, which stays in the fee.
       final utxos = await _wallet(rpc, 60, 10000000);

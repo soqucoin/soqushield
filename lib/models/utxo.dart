@@ -25,7 +25,7 @@ class Utxo {
   /// Value in SOQ/USDSOQ (whole coins, not satoshis)
   final double value;
 
-  /// Value in koinu (smallest unit — 1 SOQ = 100,000,000 koinu)
+  /// Value in shors (smallest unit — 1 SOQ = 100,000,000 shors)
   final int valueSat;
 
   /// The scriptPubKey hex
@@ -118,7 +118,7 @@ class Utxo {
     return filtered.fold(0.0, (sum, u) => sum + u.value);
   }
 
-  /// Total koinu value of a list of UTXOs (filtered by asset type).
+  /// Total shors value of a list of UTXOs (filtered by asset type).
   static int totalValueSat(List<Utxo> utxos, {AssetType? asset}) {
     final filtered = asset == null ? utxos : utxos.where((u) => u.assetType == asset);
     return filtered.fold(0, (sum, u) => sum + u.valueSat);

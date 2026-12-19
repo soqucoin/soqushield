@@ -580,7 +580,7 @@ void main() {
     testWidgets('an amount that fits the fee exactly passes the gate',
         (tester) async {
       // 0.1 + 0.005 is 0.10500000000000001 in binary floating point. The gate
-      // compares whole koinu, so an amount that exactly fits is not refused.
+      // compares whole shors, so an amount that exactly fits is not refused.
       final auth = FakeAuthService();
       await tester.pumpWidget(_scoped(
         _wallet(SoqNetwork.mainnet, _mainnetAddress)
@@ -603,7 +603,7 @@ void main() {
     testWidgets('the most-you-can-send figure is never rounded up',
         (tester) async {
       // 5.00006 - 0.005 = 4.99506. Four decimals would round that up to
-      // 4.9951, which this same gate refuses. The figure is exact to the koinu.
+      // 4.9951, which this same gate refuses. The figure is exact to the shor.
       final auth = FakeAuthService();
       await tester.pumpWidget(_scoped(
         _wallet(SoqNetwork.mainnet, _mainnetAddress)
@@ -897,6 +897,26 @@ void main() {
     test('has none of the removed screens, providers and services', () {
       for (final path in _removedFiles) {
         expect(File(path).existsSync(), isFalse, reason: '$path must be deleted');
+      }
+    });
+
+    test('the smallest unit is the shor: no file under lib/, test/ or '
+        'integration_test/, nor README.md or CLAUDE.md, names it any other way, in its text or its file name', () {
+      // The old name is built from two pieces so this file does not carry it.
+      final old = 'koi' 'nu';
+      final files = [
+        for (final d in ['lib', 'test', 'integration_test'])
+          if (Directory(d).existsSync()) ...Directory(d).listSync(recursive: true).whereType<File>(),
+        File('README.md'),
+        File('CLAUDE.md'),
+      ];
+      expect(files, isNotEmpty);
+      for (final f in files) {
+        expect(f.path.toLowerCase(), isNot(contains(old)),
+            reason: '${f.path} is named after another unit; the smallest unit is the shor');
+        final text = String.fromCharCodes(f.readAsBytesSync()).toLowerCase();
+        expect(text, isNot(contains(old)),
+            reason: '${f.path} names the unit another way; the smallest unit is the shor');
       }
     });
 

@@ -1319,7 +1319,7 @@ class WalletNotifier extends Notifier<WalletState> {
     return _feePerKb!;
   }
 
-  /// The fee a send of [amountSat] koinu pays right now, from the coins this
+  /// The fee a send of [amountSat] shors pays right now, from the coins this
   /// wallet holds at the rate [refreshFeeRate] fetched: the figure the send
   /// screen shows, and the bound [sendTransaction] holds the send to. Null
   /// before a rate is fetched, or when the coins do not cover the send.
@@ -1341,10 +1341,10 @@ class WalletNotifier extends Notifier<WalletState> {
 
   /// Send a real PQ-signed SOQ transaction to the network. Transparent only.
   ///
-  /// Sends [amountSat] koinu to [toAddress], paying no more than [maxFeeSat]
+  /// Sends [amountSat] shors to [toAddress], paying no more than [maxFeeSat]
   /// at [feePerKb]: the amount, the figure and the rate the screen showed,
   /// taken before the credential and handed through unchanged. The amount
-  /// is a whole number of koinu from the screen to the payee output. A
+  /// is a whole number of shors from the screen to the payee output. A
   /// caller that shows no figure is held to [TxBuilder.defaultMaxFeeSat].
   ///
   /// Returns the transaction ID on success.
@@ -1438,7 +1438,7 @@ class WalletNotifier extends Notifier<WalletState> {
       );
 
       // The history row and the balance are display figures, in SOQ: this
-      // send's is its koinu, divided once.
+      // send's is its shors, divided once.
       final amount = amountSat / 100000000;
 
       // A send settled from an earlier broadcast may already be in the

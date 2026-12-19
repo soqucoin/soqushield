@@ -25,7 +25,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// A gateway that gives each `estimatesmartfee` request the next entry of
 /// [answers] (the last entry repeats) and keeps what it is asked to broadcast.
@@ -67,7 +67,7 @@ class _Gateway {
       });
 }
 
-/// The standing fee the send screen shows, in koinu, as `_feeFor` computes
+/// The standing fee the send screen shows, in shors, as `_feeFor` computes
 /// it: two inputs and two outputs at the rate, which is never priced under
 /// the least rate, and at the least rate when the request fails.
 Future<int> _screenQuote(http.Client gateway) async {
@@ -75,7 +75,7 @@ Future<int> _screenQuote(http.Client gateway) async {
   try {
     final rate = await rpc.estimateSmartFee(6);
     return TxBuilder.feeSatFor(
-      feeRateSatPerKb: (rate * _koinu).round(),
+      feeRateSatPerKb: (rate * _shorsPerSoq).round(),
       inputCount: 2,
       outputCount: 2,
     );
@@ -86,7 +86,7 @@ Future<int> _screenQuote(http.Client gateway) async {
 
 /// Sends [amountSoq] from a wallet of [coins] confirmed coins of [coinSat]
 /// each, the way `_sendLocked` does, with no rate of its own. Returns the fee
-/// of the transaction the gateway was asked to broadcast, in koinu, or null
+/// of the transaction the gateway was asked to broadcast, in shors, or null
 /// when the builder refused and nothing was broadcast.
 Future<int?> _feeOfSend(
   _Gateway gateway, {
@@ -100,7 +100,7 @@ Future<int?> _feeOfSend(
     await utxos.addUtxo(Utxo(
       txid: gateway.parents.pay(coinSat, '5120${'bb' * 32}'),
       vout: 0,
-      value: coinSat / _koinu,
+      value: coinSat / _shorsPerSoq,
       valueSat: coinSat,
       scriptPubKey: '5120${'bb' * 32}',
       address: _address,
@@ -110,7 +110,7 @@ Future<int?> _feeOfSend(
   try {
     await TxBuilder(rpc, utxos).sendTransaction(
       toAddress: _address,
-      amountSat: (amountSoq * _koinu).round(),
+      amountSat: (amountSoq * _shorsPerSoq).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
@@ -136,7 +136,7 @@ void main() {
     final gateway = _Gateway([0.001]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 1, coinSat: 10000 * _koinu, amountSoq: 1.0);
+        coins: 1, coinSat: 10000 * _shorsPerSoq, amountSoq: 1.0);
 
     expect(quoted, 2050000);
     expect(paid, 1074000, reason: 'one input at the least rate');
@@ -151,13 +151,13 @@ void main() {
     final gateway = _Gateway([0.001, 2600.0]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 1, coinSat: 10000 * _koinu, amountSoq: 1.0);
+        coins: 1, coinSat: 10000 * _shorsPerSoq, amountSoq: 1.0);
 
     expect(quoted, 2050000);
     expect(gateway.feeRequests, 2);
     expect(paid == null || paid <= quoted, isTrue,
-        reason: 'the screen showed a fee of $quoted koinu and the broadcast '
-            'transaction pays $paid koinu');
+        reason: 'the screen showed a fee of $quoted shors and the broadcast '
+            'transaction pays $paid shors');
   });
 
   test(
@@ -168,12 +168,12 @@ void main() {
     final gateway = _Gateway([null, 2600.0]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 1, coinSat: 10000 * _koinu, amountSoq: 1.0);
+        coins: 1, coinSat: 10000 * _shorsPerSoq, amountSoq: 1.0);
 
     expect(quoted, 2050000);
     expect(paid == null || paid <= quoted, isTrue,
-        reason: 'the screen showed a fee of $quoted koinu and the broadcast '
-            'transaction pays $paid koinu');
+        reason: 'the screen showed a fee of $quoted shors and the broadcast '
+            'transaction pays $paid shors');
   });
 
   test('ten inputs and one rate: the send pays no more than the quote',
@@ -183,11 +183,11 @@ void main() {
     final gateway = _Gateway([0.001]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 10, coinSat: _koinu ~/ 2, amountSoq: 4.9);
+        coins: 10, coinSat: _shorsPerSoq ~/ 2, amountSoq: 4.9);
 
     expect(quoted, 2050000);
     expect(paid, isNull,
-        reason: 'ten inputs are 9,860,000 koinu, over the bound of a send '
+        reason: 'ten inputs are 9,860,000 shors, over the bound of a send '
             'that states none');
   });
 }

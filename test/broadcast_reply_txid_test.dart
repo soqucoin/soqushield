@@ -24,7 +24,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// A gateway that gives the relay floor as the rate, serves the parent of
 /// each coin, answers every broadcast with [reply] and keeps what it was
@@ -66,10 +66,10 @@ Future<String?> _idOfSend(_Gateway gateway) async {
   final utxos = UtxoService(rpc, network: SoqNetwork.mainnet);
   final spk = '5120${'bb' * 32}';
   await utxos.addUtxo(Utxo(
-    txid: gateway.parents.pay(100 * _koinu, spk),
+    txid: gateway.parents.pay(100 * _shorsPerSoq, spk),
     vout: 0,
     value: 100.0,
-    valueSat: 100 * _koinu,
+    valueSat: 100 * _shorsPerSoq,
     scriptPubKey: spk,
     address: _address,
     confirmations: 6,

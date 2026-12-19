@@ -30,7 +30,7 @@ import 'package:soqushield/services/utxo_service.dart';
 
 import 'lite_test_support.dart';
 
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 const _mainnetKey = 'soq_pending_broadcast_mainnet';
 const _historyKey = 'soqshield_tx_history_mainnet';
 const _tip = 777;
@@ -77,7 +77,7 @@ class _Gateway {
   final TestParents parents = TestParents();
   late final Map<String, int> coins = {
     for (var i = 1; i <= 3; i++)
-      '${parents.pay(100 * _koinu, ownScript)}:0': 100 * _koinu,
+      '${parents.pay(100 * _shorsPerSoq, ownScript)}:0': 100 * _shorsPerSoq,
   };
   final Set<String> relayedHex = {};
   final Map<String, String> byTxid = {};
@@ -98,7 +98,7 @@ class _Gateway {
           if (p.startsWith('/api/v2/multi-balance/')) {
             return _ok({
               'soq': {
-                'confirmed': 300 * _koinu,
+                'confirmed': 300 * _shorsPerSoq,
                 'unconfirmed': 0,
                 'confirmed_soq': 300.0,
                 'unconfirmed_soq': 0.0,
@@ -115,7 +115,7 @@ class _Gateway {
                       'txid': c.key.split(':').first,
                       'vout': int.parse(c.key.split(':').last),
                       'value': c.value,
-                      'value_soq': c.value / _koinu,
+                      'value_soq': c.value / _shorsPerSoq,
                       'height': 100,
                     }
               ]
@@ -265,8 +265,8 @@ void main() {
         .scriptPubKeyForAddress(mainnetAddress));
     final gw = _Gateway(mainnetAddress, ownScript);
     if (deposit) {
-      final id = gw.parents.pay(5 * _koinu, ownScript);
-      gw.coins['$id:0'] = 5 * _koinu;
+      final id = gw.parents.pay(5 * _shorsPerSoq, ownScript);
+      gw.coins['$id:0'] = 5 * _shorsPerSoq;
       gw.history.add({'txid': id, 'height': 700, 'confirmed': true});
     }
     await bootWith(gw.client);
@@ -283,7 +283,7 @@ void main() {
     final changeSat = tx.outputs[changeAt].valueSat;
     final spentSat = tx.inputs.fold<int>(
         0, (sum, i) => sum + gw.coins['${i.prevTxid}:${i.prevVout}']!);
-    final feeSat = spentSat - 50 * _koinu - changeSat;
+    final feeSat = spentSat - 50 * _shorsPerSoq - changeSat;
     expect(feeSat, greaterThan(0));
 
     gw.byTxid[txid] = raw;
@@ -300,10 +300,10 @@ void main() {
     expect(row.confirmations, 8);
     if (rawLookups == 0) {
       expect(row.type, TxType.received);
-      expect(row.amount, changeSat / _koinu);
+      expect(row.amount, changeSat / _shorsPerSoq);
     } else {
       expect(row.type, TxType.sent);
-      expect(row.amount, (50 * _koinu + feeSat) / _koinu);
+      expect(row.amount, (50 * _shorsPerSoq + feeSat) / _shorsPerSoq);
     }
     return (gw: gw, notifier: notifier, txid: txid, row: row);
   }

@@ -55,11 +55,11 @@ void main() {
     for (final held in ['1.250.5', '1,250.5', '1.250,5', '12.5,', '1..5']) {
       expect(amountRefusal(held),
           'Write the amount with one decimal separator and no grouping');
-      expect(readAmount(held).koinu, isNull);
+      expect(readAmount(held).shors, isNull);
     }
     expect(amountRefusal('12.5'), isNull);
-    expect(readAmount('12.5').koinu, 1250000000);
-    expect(readAmount('').koinu, isNull);
+    expect(readAmount('12.5').shors, 1250000000);
+    expect(readAmount('').shors, isNull);
   });
 
   test('one separator with three digits after a group of one to three '
@@ -74,14 +74,14 @@ void main() {
     ]) {
       expect(amountRefusal(held),
           'Write the amount as $whole or as $decimal, without grouping');
-      expect(readAmount(held).koinu, isNull);
+      expect(readAmount(held).shors, isNull);
       // The same digits, as a whole number and with three of them decimals.
-      expect(readAmount(whole).koinu, int.parse(whole) * 100000000,
+      expect(readAmount(whole).shors, int.parse(whole) * 100000000,
           reason: whole);
-      expect(readAmount(decimal).koinu, int.parse(whole) * 100000,
+      expect(readAmount(decimal).shors, int.parse(whole) * 100000,
           reason: decimal);
     }
-    for (final (held, koinu) in [
+    for (final (held, shors) in [
       ('1.25', 125000000),
       ('1250', 125000000000),
       ('0.500', 50000000),
@@ -91,7 +91,7 @@ void main() {
       ('12.50', 1250000000),
     ]) {
       expect(amountRefusal(held), isNull, reason: held);
-      expect(readAmount(held).koinu, koinu);
+      expect(readAmount(held).shors, shors);
     }
   });
 
@@ -137,7 +137,7 @@ void main() {
       expect(amountRefusal(out.text),
           'Write the amount with the digits 0 to 9 and one point or comma',
           reason: reason);
-      expect(readAmount(out.text).koinu, isNull, reason: reason);
+      expect(readAmount(out.text).shors, isNull, reason: reason);
     }
   });
 
@@ -149,7 +149,7 @@ void main() {
           held, _v(held.text + key, held.text.length + key.length));
     }
     expect(held.text, '12\u066B5');
-    expect(readAmount(held.text).koinu, isNull);
+    expect(readAmount(held.text).shors, isNull);
   });
 
   test('whitespace is dropped', () {

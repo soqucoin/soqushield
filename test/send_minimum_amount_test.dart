@@ -1,11 +1,11 @@
 // The least a send carries is the wallet's own floor, 0.01 SOQ, the node's
 // soft dust limit.
 //
-// A node refuses as non-standard an address output under 279,500 koinu, so
+// A node refuses as non-standard an address output under 279,500 shors, so
 // a send of less fails at broadcast, after the credential. It takes a
-// transaction from a peer only when the fee covers 1,000,000 koinu more for
-// each output under 1,000,000 koinu (0.01 SOQ), which a send is not priced
-// for: a send of 279,500 to 999,999 koinu from one coin whose change is paid
+// transaction from a peer only when the fee covers 1,000,000 shors more for
+// each output under 1,000,000 shors (0.01 SOQ), which a send is not priced
+// for: a send of 279,500 to 999,999 shors from one coin whose change is paid
 // out, priced at the least rate, is taken by the node it is broadcast to and
 // by none of its peers. One whose change under the limit is left as fee can pay that,
 // and peers relay it; the floor refuses it too. A send under 0.01 SOQ is
@@ -36,13 +36,13 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// The least rate a send is priced at, in SOQ/kB of virtual size. One input
-/// and two outputs pay 1,074,000 koinu at it, two inputs 2,050,000.
+/// and two outputs pay 1,074,000 shors at it, two inputs 2,050,000.
 const _floor = 0.01;
 
-/// 0.01 SOQ, in koinu.
+/// 0.01 SOQ, in shors.
 const _least = 1000000;
 
 /// What the builder says of an amount under the least, and what the send
@@ -55,7 +55,7 @@ const _smallerMayFit =
     'Not enough for the amount plus the network fee. A smaller amount may '
     'fit.';
 
-/// What the send screen says when the wallet holds koinu it cannot spend
+/// What the send screen says when the wallet holds shors it cannot spend
 /// now (the balance with what the mempool moves counted is above what its
 /// spendable coins hold) and the coins it can spend do not cover the amount.
 const _notSpendableYet =
@@ -64,9 +64,9 @@ const _notSpendableYet =
     'network confirms it. Try again in a few minutes.';
 
 /// The fee of a transaction of [inputs] inputs with a payee and a change
-/// output at [_floor], in koinu, as the builder prices it.
+/// output at [_floor], in shors, as the builder prices it.
 int _feeOf(int inputs) => TxBuilder.feeSatFor(
-      feeRateSatPerKb: (_floor * _koinu).round(),
+      feeRateSatPerKb: (_floor * _shorsPerSoq).round(),
       inputCount: inputs,
       outputCount: 2,
     );
@@ -105,7 +105,7 @@ class _Wallet {
     return utxos.addUtxo(Utxo(
       txid: txid,
       vout: 0,
-      value: sat / _koinu,
+      value: sat / _shorsPerSoq,
       valueSat: sat,
       scriptPubKey: '5120${'bb' * 32}',
       address: _address,
@@ -150,7 +150,7 @@ void main() {
   group('a SOQ send from one coin of 10 SOQ', () {
     Future<_Wallet> wallet() async {
       final w = _Wallet();
-      await w.coin(10 * _koinu);
+      await w.coin(10 * _shorsPerSoq);
       return w;
     }
 
@@ -158,7 +158,7 @@ void main() {
     // under its cost of an output, and a node refuses each at broadcast.
     // 279,500 and 999,999 it takes, and its peers do not.
     for (final amountSat in [1, 99999, 100000, 279499, 279500, 999999]) {
-      test('a send of $amountSat koinu is refused before any request, and '
+      test('a send of $amountSat shors is refused before any request, and '
           'nothing is broadcast or kept', () async {
         final w = await wallet();
 
@@ -172,7 +172,7 @@ void main() {
     }
 
     for (final amountSat in [_least, _least + 1]) {
-      test('control: a send of $amountSat koinu goes out, and its first '
+      test('control: a send of $amountSat shors goes out, and its first '
           'output is the amount', () async {
         final w = await wallet();
 
@@ -186,7 +186,7 @@ void main() {
         () async {
       final w = await wallet();
 
-      await expectLater(w.send(999999, maxFeeSat: 5 * _koinu), _belowTheLeast);
+      await expectLater(w.send(999999, maxFeeSat: 5 * _shorsPerSoq), _belowTheLeast);
 
       expect(w.asked, isEmpty);
       expect(w.broadcast, isNull);
@@ -198,18 +198,18 @@ void main() {
       await expectLater(
         w.sendAtQuote(999999),
         throwsA(isA<Exception>().having(
-            (e) => '$e', 'what it says', contains('$_least koinu'))),
+            (e) => '$e', 'what it says', contains('$_least shors'))),
       );
     });
   });
 
   test('a USDSOQ send under 0.01 is refused before any request', () async {
     final w = _Wallet();
-    await w.coin(_koinu, asset: AssetType.usdsoq);
-    await w.coin(10 * _koinu);
+    await w.coin(_shorsPerSoq, asset: AssetType.usdsoq);
+    await w.coin(10 * _shorsPerSoq);
 
     await expectLater(
-      w.send(999999, maxFeeSat: _koinu, asset: AssetType.usdsoq),
+      w.send(999999, maxFeeSat: _shorsPerSoq, asset: AssetType.usdsoq),
       _belowTheLeast,
     );
 
@@ -220,10 +220,10 @@ void main() {
   test('control: a USDSOQ send of 0.01 goes out, and its first output is the '
       'amount', () async {
     final w = _Wallet();
-    await w.coin(_koinu, asset: AssetType.usdsoq);
-    await w.coin(10 * _koinu);
+    await w.coin(_shorsPerSoq, asset: AssetType.usdsoq);
+    await w.coin(10 * _shorsPerSoq);
 
-    await w.send(_least, maxFeeSat: _koinu, asset: AssetType.usdsoq);
+    await w.send(_least, maxFeeSat: _shorsPerSoq, asset: AssetType.usdsoq);
 
     expect(w.outputs.first, _least);
   });
@@ -244,7 +244,7 @@ void main() {
     }
 
     /// The screen over a wallet of [coins] coins (one unless given) of
-    /// [coinSat] koinu each (10 SOQ unless given) at [rate] SOQ/kB (the
+    /// [coinSat] shors each (10 SOQ unless given) at [rate] SOQ/kB (the
     /// least rate unless given), whose balance figure is [balanceSat] (what
     /// the coins hold unless given), with [amount] typed and SEND tapped.
     /// [unconfirmed] are coins the tracker holds at no confirmations, as it
@@ -252,10 +252,10 @@ void main() {
     /// what the mempool moves (nothing unless given): a send lowers it by
     /// its amount and fee while the balance figure still counts the coins
     /// it spent. [pendingSoq] is that figure as the indexer answered it,
-    /// for an answer that is no number of koinu.
+    /// for an answer that is no number of shors.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
-        {int coinSat = 10 * _koinu,
+        {int coinSat = 10 * _shorsPerSoq,
         int coins = 1,
         List<int> unconfirmed = const [],
         int? balanceSat,
@@ -359,7 +359,7 @@ void main() {
     });
 
     // A coin that carries exactly 0.01 SOQ less its one-input fee is named
-    // as the most; one koinu less carries under the least, and no figure is
+    // as the most; one shor less carries under the least, and no figure is
     // named.
     testWidgets('0.02 SOQ from a wallet of 0.02074 SOQ names 0.0100 SOQ as '
         'the most, and 0.01 SOQ then asks the credential', (tester) async {
@@ -494,9 +494,9 @@ void main() {
         (tester) async {
       final s = await tapSend(tester, '5',
           coins: 0,
-          unconfirmed: [99 * _koinu - _feeOf(1)],
-          balanceSat: 100 * _koinu,
-          pendingSat: -(_koinu + _feeOf(1)));
+          unconfirmed: [99 * _shorsPerSoq - _feeOf(1)],
+          balanceSat: 100 * _shorsPerSoq,
+          pendingSat: -(_shorsPerSoq + _feeOf(1)));
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.textContaining('cover the network fee'), findsNothing);
@@ -516,9 +516,9 @@ void main() {
         'not said to hold too little', (tester) async {
       final s = await tapSend(tester, '5',
           coinSat: 1200000,
-          unconfirmed: [99 * _koinu - _feeOf(1)],
-          balanceSat: 100 * _koinu + 1200000,
-          pendingSat: -(_koinu + _feeOf(1)));
+          unconfirmed: [99 * _shorsPerSoq - _feeOf(1)],
+          balanceSat: 100 * _shorsPerSoq + 1200000,
+          pendingSat: -(_shorsPerSoq + _feeOf(1)));
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.textContaining('holds too little'), findsNothing);
@@ -536,7 +536,7 @@ void main() {
         'answered with the fee not covered, and not with a balance that '
         'cannot be spent yet', (tester) async {
       final s = await tapSend(tester, '5',
-          coins: 0, balanceSat: 100 * _koinu, pendingSat: -100 * _koinu);
+          coins: 0, balanceSat: 100 * _shorsPerSoq, pendingSat: -100 * _shorsPerSoq);
 
       expect(find.text('Not enough to cover the network fee.'), findsOneWidget);
       expect(find.text(_notSpendableYet), findsNothing);
@@ -552,8 +552,8 @@ void main() {
         'balance that cannot be spent yet', (tester) async {
       final s = await tapSend(tester, '5',
           coinSat: 1200000,
-          balanceSat: 100 * _koinu + 1200000,
-          pendingSat: -100 * _koinu);
+          balanceSat: 100 * _shorsPerSoq + 1200000,
+          pendingSat: -100 * _shorsPerSoq);
 
       expect(
           find.text('The wallet holds too little to send the smallest amount '
@@ -572,9 +572,9 @@ void main() {
         'answered with a balance that cannot be spent yet', (tester) async {
       final s = await tapSend(tester, '1',
           coinSat: 1200000,
-          unconfirmed: [5 * _koinu],
+          unconfirmed: [5 * _shorsPerSoq],
           balanceSat: 1200000,
-          pendingSat: 5 * _koinu);
+          pendingSat: 5 * _shorsPerSoq);
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.textContaining('holds too little'), findsNothing);
@@ -590,9 +590,9 @@ void main() {
         'answered with a balance that cannot be spent yet', (tester) async {
       final s = await tapSend(tester, '1',
           coins: 0,
-          unconfirmed: [5 * _koinu],
+          unconfirmed: [5 * _shorsPerSoq],
           balanceSat: 0,
-          pendingSat: 5 * _koinu);
+          pendingSat: 5 * _shorsPerSoq);
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.text('Insufficient SOQ balance'), findsNothing);
@@ -612,7 +612,7 @@ void main() {
       await leave(tester);
     });
 
-    // A pending figure that is no number of koinu, as an indexer could
+    // A pending figure that is no number of shors, as an indexer could
     // answer: the tap still gets its answer, from the balance figure and
     // the coins, and the wallet is not told to try again.
     for (final pending in [double.infinity, double.negativeInfinity, 2e300]) {
@@ -624,7 +624,7 @@ void main() {
         expect(
             find.text('Not enough for the amount plus the network fee. '
                 'The most you can send is '
-                '${formatKoinu(10 * _koinu - _feeOf(1))} SOQ.'),
+                '${formatShors(10 * _shorsPerSoq - _feeOf(1))} SOQ.'),
             findsOneWidget);
         expect(find.text(_notSpendableYet), findsNothing);
         expect(s.auth.prompts, 0);
@@ -648,7 +648,7 @@ void main() {
     // balance was answered and the list of coins was not.
     testWidgets('5 SOQ from a balance figure with no coin behind it is '
         'answered with a balance that cannot be spent yet', (tester) async {
-      final s = await tapSend(tester, '5', coins: 0, balanceSat: 50 * _koinu);
+      final s = await tapSend(tester, '5', coins: 0, balanceSat: 50 * _shorsPerSoq);
 
       expect(find.text(_notSpendableYet), findsOneWidget);
       expect(find.textContaining('cover the network fee'), findsNothing);
@@ -664,21 +664,21 @@ void main() {
     testWidgets('control: 5 SOQ from a coin of 3 SOQ beside unconfirmed '
         'change names what the coin carries, and that figure is sent as '
         'typed', (tester) async {
-      final most = 3 * _koinu - _feeOf(1);
+      final most = 3 * _shorsPerSoq - _feeOf(1);
       final s = await tapSend(tester, '5',
-          coinSat: 3 * _koinu,
-          unconfirmed: [96 * _koinu - _feeOf(1)],
-          balanceSat: 103 * _koinu,
-          pendingSat: -(4 * _koinu + _feeOf(1)));
+          coinSat: 3 * _shorsPerSoq,
+          unconfirmed: [96 * _shorsPerSoq - _feeOf(1)],
+          balanceSat: 103 * _shorsPerSoq,
+          pendingSat: -(4 * _shorsPerSoq + _feeOf(1)));
 
       expect(
           find.text('Not enough for the amount plus the network fee. '
-              'The most you can send is ${formatKoinu(most)} SOQ.'),
+              'The most you can send is ${formatShors(most)} SOQ.'),
           findsOneWidget);
       expect(find.text(_notSpendableYet), findsNothing);
       expect(s.auth.prompts, 0);
 
-      await typeAndTap(tester, formatKoinu(most));
+      await typeAndTap(tester, formatShors(most));
 
       expect(s.auth.prompts, 1);
       expect(s.wallet.approvals, hasLength(1));
@@ -693,9 +693,9 @@ void main() {
     testWidgets('5 SOQ from coins that hold more than the balance figure '
         'names a figure the balance covers, and that figure asks the '
         'credential and is sent as typed', (tester) async {
-      final overCoins = 2 * _koinu - _feeOf(2);
+      final overCoins = 2 * _shorsPerSoq - _feeOf(2);
       final s = await tapSend(tester, '5',
-          coinSat: _koinu, coins: 2, balanceSat: _koinu);
+          coinSat: _shorsPerSoq, coins: 2, balanceSat: _shorsPerSoq);
 
       final said = tester
           .widgetList<Text>(find.textContaining('The most you can send is '))
@@ -703,12 +703,12 @@ void main() {
           .data!;
       final figure =
           RegExp(r'is (\d+\.\d+) SOQ\.$').firstMatch(said)!.group(1)!;
-      final named = readAmount(figure).koinu!;
+      final named = readAmount(figure).shors!;
       // The balance less a standing fee: under the balance, and by no more
       // than two two-input fees.
-      expect(named, lessThan(_koinu));
-      expect(named, greaterThan(_koinu - 2 * _feeOf(2)));
-      expect(find.textContaining(formatKoinu(overCoins)), findsNothing);
+      expect(named, lessThan(_shorsPerSoq));
+      expect(named, greaterThan(_shorsPerSoq - 2 * _feeOf(2)));
+      expect(find.textContaining(formatShors(overCoins)), findsNothing);
       expect(s.auth.prompts, 0);
       expect(s.wallet.approvals, isEmpty);
 
@@ -721,14 +721,14 @@ void main() {
     });
 
     // The same coins under a balance figure that covers 0.01 SOQ with its
-    // one-input fee and 1,000 koinu more: the balance less the standing
+    // one-input fee and 1,000 shors more: the balance less the standing
     // two-input fee is under 0.01 SOQ, so no figure is named, and 0.01 SOQ
     // fits.
     testWidgets('5 SOQ from coins that hold more than a balance figure near '
         '0.01 SOQ names no figure, and 0.01 SOQ then asks the credential',
         (tester) async {
       final s = await tapSend(tester, '5',
-          coinSat: _koinu, coins: 2, balanceSat: _least + _feeOf(1) + 1000);
+          coinSat: _shorsPerSoq, coins: 2, balanceSat: _least + _feeOf(1) + 1000);
 
       expect(find.text(_smallerMayFit), findsOneWidget);
       expect(find.textContaining('The most you can send'), findsNothing);
@@ -742,10 +742,10 @@ void main() {
     });
 
     // The line between a wallet that holds too little and one that does not
-    // cover the fee, to the koinu: a coin worth the fee of its input carries
-    // nothing, and one koinu more carries one koinu.
+    // cover the fee, to the shor: a coin worth the fee of its input carries
+    // nothing, and one shor more carries one shor.
     testWidgets('0.02 SOQ from a coin worth the fee of its input is answered '
-        'with the fee not covered, and from one koinu more with a wallet '
+        'with the fee not covered, and from one shor more with a wallet '
         'that holds too little', (tester) async {
       var s = await tapSend(tester, '0.02', coinSat: _feeOf(1));
 
@@ -789,8 +789,8 @@ class _QuotingWallet extends MockWalletNotifier {
       double? pendingSoq,
       this.rate = _floor})
       : super(WalletState(
-          balance: balanceSat / _koinu,
-          pendingBalance: pendingSoq ?? pendingSat / _koinu,
+          balance: balanceSat / _shorsPerSoq,
+          pendingBalance: pendingSoq ?? pendingSat / _shorsPerSoq,
           blockHeight: 100,
           keys: WalletKeys(
             publicKey: Uint8List(WalletKeys.pubKeySize),
