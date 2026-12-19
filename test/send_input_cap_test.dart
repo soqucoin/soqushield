@@ -492,20 +492,24 @@ void main() {
     }
 
     /// The screen over [coins] coins of [coinSat] shors, and [smallCoins] of
-    /// [smallCoinSat] beside them, with [amount] typed and SEND tapped.
+    /// [smallCoinSat] beside them, with [amount] typed and SEND tapped. The
+    /// balance figure is what the coins hold, or [balanceSat] when the two
+    /// differ.
     Future<({_Wallet w, _QuotingWallet wallet, FakeAuthService auth})> tapSend(
         WidgetTester tester, String amount,
         {int coins = 30,
         int coinSat = _shorsPerSoq,
         int smallCoins = 0,
         int smallCoinSat = 0,
+        int? balanceSat,
         bool refuseAtSend = false}) async {
       SharedPreferences.setMockInitialValues({});
       final w = _Wallet();
       await w.coins(coins, coinSat);
       await w.coins(smallCoins, smallCoinSat);
       final wallet = _QuotingWallet(w,
-          balanceSat: coins * coinSat + smallCoins * smallCoinSat,
+          balanceSat:
+              balanceSat ?? coins * coinSat + smallCoins * smallCoinSat,
           refuseAtSend: refuseAtSend);
       final auth = FakeAuthService();
       await tester.pumpWidget(ProviderScope(
@@ -590,6 +594,49 @@ void main() {
       expect(find.text(_notEnoughMessage), findsOneWidget);
       expect(find.textContaining('than one transaction can spend'),
           findsNothing);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // The balance figure counts 10 SOQ while the wallet still holds 30 coins
+    // of 1 SOQ, a coin list read before the balance moved. What 25 of them
+    // carry, 24.75496 SOQ, is more than the balance covers, so the next tap
+    // refuses it as an amount: it is not named.
+    testWidgets('over a balance of 10 SOQ, 29 SOQ is not answered with a '
+        'figure the balance does not cover', (tester) async {
+      final s = await tapSend(tester, '29', balanceSat: 10 * _shorsPerSoq);
+
+      expect(find.textContaining('24.75496'), findsNothing);
+      expect(find.textContaining('than one transaction can spend'),
+          findsNothing);
+      expect(
+          find.text('Not enough for the amount plus the network fee. '
+              'A smaller amount may fit.'),
+          findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.w.broadcast, isNull);
+
+      // The figure left unnamed is refused when typed.
+      await typeAndTap(tester, '24.75496');
+
+      expect(find.textContaining('Not enough for the amount plus the network '
+          'fee'), findsOneWidget);
+      expect(s.auth.prompts, 0);
+      expect(s.wallet.approvals, isEmpty);
+      expect(s.w.broadcast, isNull);
+      await leave(tester);
+    });
+
+    // Over the same coins and a balance of 10 SOQ, 31 SOQ is more than the
+    // coins carry at any weight. The figure is left unnamed there as well.
+    testWidgets('over a balance of 10 SOQ, 31 SOQ is not answered with a '
+        'figure the balance does not cover', (tester) async {
+      final s = await tapSend(tester, '31', balanceSat: 10 * _shorsPerSoq);
+
+      expect(find.textContaining('24.75496'), findsNothing);
+      expect(find.textContaining('Not enough for the amount plus the network '
+          'fee'), findsOneWidget);
       expect(s.auth.prompts, 0);
       expect(s.w.broadcast, isNull);
       await leave(tester);
