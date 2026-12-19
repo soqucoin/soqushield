@@ -132,6 +132,14 @@ void main() {
       '/seed-backup',
       '/seed-restore',
       '/create-account',
+      // The router reads a location with no leading slash, or with a
+      // trailing one, as the route it names. The guard holds for each form.
+      'settings',
+      'address-book',
+      'send',
+      'seed-backup',
+      '/settings/',
+      '/seed-backup/',
     ]) {
       await t.binding.defaultBinaryMessenger.handlePlatformMessage(
         'flutter/navigation',
