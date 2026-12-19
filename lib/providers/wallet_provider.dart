@@ -224,17 +224,37 @@ class WalletNotifier extends Notifier<WalletState> {
   /// after its own write of the pending figure. [_sendEpoch] moves when a
   /// send begins and when it ends.
   ///
-  /// ⛔ A SEND TAKES ITSELF OFF THE HOME FIGURE ONCE, FROM A PAIR READ BEFORE
-  /// IT BEGAN. A refresh runs beside a send, not under [_walletOp]. A
-  /// balance read while a send is under way may count the send already (its
-  /// transaction is on the network before the builder returns) or not yet,
-  /// and nothing in the answer says which. Written, the first has the send
-  /// taken off twice once the send writes, and the second, when it lands
-  /// after that write, puts the send back. So a refresh writes no balance
-  /// pair that was asked for, answered or computed while a send was under
-  /// way ([_refreshBalance]); the refresh after it writes the chain's.
+  /// ⛔ A SEND THAT TAKES ITSELF OFF THE HOME FIGURE DOES SO ONCE, FROM A
+  /// PAIR ASKED FOR BEFORE IT BEGAN. A refresh runs beside a send, not under
+  /// [_walletOp]. A balance asked for before a send ended may count the send
+  /// already (its transaction is on the network before the builder returns)
+  /// or not yet, and nothing in the answer says which. Written under the
+  /// send's own write, it has the send taken off twice; written over it, it
+  /// may put the send back. So:
+  ///
+  /// - While a send is under way, a refresh writes no balance pair. The
+  ///   indexer's is held ([_heldPair]), and the tracker's is not computed.
+  /// - A send that takes itself off ([_selfOffEpoch]) retires every pair
+  ///   asked for before it ended, the held one among them. The refresh after
+  ///   it writes the chain's.
+  /// - A send that takes nothing off, because it failed or because the
+  ///   indexer already holds its transaction, leaves the figures to the
+  ///   refresh: the held pair is written as the send ends.
   bool _sendUnderWay = false;
   int _sendEpoch = 0;
+
+  /// [_sendEpoch] as the last send that took itself off the pair in [state]
+  /// ended. A pair asked for at an earlier epoch is never written.
+  int _selfOffEpoch = 0;
+
+  /// The indexer's pair a refresh was answered while a send was under way,
+  /// with the epoch it was asked at and the generation of its refresh.
+  ({int askedEpoch, int generation, double balance, double pending})?
+      _heldPair;
+
+  /// True once a node fallback left the tracker's pair unwritten for the
+  /// send under way.
+  bool _trackerPairSkipped = false;
 
   /// The tail of the queue that opening a wallet, switching the network
   /// and sending all run through, one at a time.
@@ -1146,7 +1166,7 @@ class WalletNotifier extends Notifier<WalletState> {
         try {
           // Get balance from ElectrumX (via REST bridge)
           debugPrint('REFRESH[1/3] Fetching balance from ElectrumX...');
-          final sendEpoch = _sendEpoch;
+          final askedEpoch = _sendEpoch;
           final balResult = await _balanceService.getBalance(state.address);
           if (stale()) return;
           debugPrint('REFRESH[1/3] ElectrumX balance: ${balResult.confirmedSoq} SOQ (${balResult.confirmedSat} sat)');
@@ -1159,18 +1179,27 @@ class WalletNotifier extends Notifier<WalletState> {
           // rest of this refresh runs lowers the pending figure, and
           // nothing below puts it back: this answer is from before it.
           //
-          // ⛔ Not written when a send was under way at any point between
-          // the request and this answer ([_sendUnderWay]): the pair may or
-          // may not count that send, and the send takes itself off the pair
-          // already here. The indexer still answered, so the node fallback
-          // below does not write the tracker's pair in its place.
-          if (!_sendUnderWay && sendEpoch == _sendEpoch) {
+          // ⛔ Held while a send is under way, and dropped when a send that
+          // took itself off ended after this pair was asked for
+          // ([_sendUnderWay]): the pair may or may not count that send. The
+          // indexer still answered, so the node fallback below does not
+          // write the tracker's pair in its place.
+          if (_sendUnderWay) {
+            _heldPair = (
+              askedEpoch: askedEpoch,
+              generation: generation,
+              balance: balResult.confirmedSoq,
+              pending: balResult.unconfirmedSoq,
+            );
+            debugPrint('REFRESH[1/3] Balance held: a send is under way');
+          } else if (askedEpoch >= _selfOffEpoch) {
             state = state.copyWith(
               balance: balResult.confirmedSoq,
               pendingBalance: balResult.unconfirmedSoq,
             );
           } else {
-            debugPrint('REFRESH[1/3] Balance not written: a send is under way');
+            debugPrint('REFRESH[1/3] Balance not written: a send took '
+                'itself off since it was asked for');
           }
           indexerAnswered = true;
 
@@ -1225,9 +1254,11 @@ class WalletNotifier extends Notifier<WalletState> {
         // learns only from the indexer's coin list.
         // ⛔ Nor while a send is under way ([_sendUnderWay]): between its
         // broadcast and its bookkeeping the check against the node drops
-        // the coins it spent and the tracker does not hold its change yet,
-        // and the send takes itself off the pair already here.
-        if (!indexerAnswered && !_sendUnderWay) {
+        // the coins it spent and the tracker does not hold its change yet.
+        // A send that takes nothing off asks for a refresh as it ends.
+        if (!indexerAnswered && _sendUnderWay) {
+          _trackerPairSkipped = true;
+        } else if (!indexerAnswered) {
           // The tracker's own pair. Its balance has the coins this wallet's
           // sends spent off already and counts no unconfirmed coin, so the
           // figure beside it is the coins not yet confirmed, a send's change
@@ -1420,14 +1451,18 @@ class WalletNotifier extends Notifier<WalletState> {
 
     state = state.copyWith(isLoading: true, clearError: true);
 
-    // The sends the history lists as this one begins. The builder may hand
-    // back the id of an earlier broadcast of this same payment, which a
-    // refresh has listed and whose balance pair counts it already.
-    final listedBefore = {for (final t in state.recentTransactions) t.txid};
     // ⛔ From here to the end of this send no refresh writes a balance pair
     // ([_sendUnderWay]): the pair in [state] is from before the send.
     _sendUnderWay = true;
     _sendEpoch++;
+    _heldPair = null;
+    _trackerPairSkipped = false;
+    // Whether this send took itself off the pair in [state], by its own
+    // write.
+    var tookItselfOff = false;
+    // Whether this send, having taken nothing off, asks for a refresh as it
+    // ends.
+    var readAgain = false;
     try {
       // 1. Fetch LIVE UTXOs from ElectrumX (not stale local cache)
       debugPrint('SEND[2/6] Fetching live UTXOs from ElectrumX...');
@@ -1456,6 +1491,11 @@ class WalletNotifier extends Notifier<WalletState> {
       }
       final publicKey = _cachedPk!;
       final secretKey = _cachedSk!;
+
+      // The broadcast whose reply was lost, if one is on record. The
+      // builder reads the same record first, and may hand back its id in
+      // place of a new transaction ([settledEarlier] below).
+      final earlier = await _utxoService.pendingBroadcast();
 
       // 3. Build, sign, and broadcast
       debugPrint('SEND[4/6] Building transaction...');
@@ -1492,10 +1532,14 @@ class WalletNotifier extends Notifier<WalletState> {
       // listed with; a sync that could not read the raw transaction lists it
       // as a receipt of its change.
       //
-      // ⛔ The first was listed before this send began, by a refresh whose
-      // balance pair counts it: nothing is taken off. The second was listed
-      // while this send was under way, and the pair in [state] is from
-      // before it: the send comes off here, as it does below.
+      // ⛔ WHICH OF THE TWO IT IS comes from the record of the lost reply,
+      // never from the row: a row says the indexer holds the transaction,
+      // not that the pair in [state] counts it. A transaction first sent by
+      // this send is counted by no pair asked for before it, and the send
+      // comes off here, as it does below. An earlier broadcast the indexer
+      // holds may or may not be counted by the pair in [state]: nothing is
+      // computed, and the indexer is asked again as this send ends.
+      final settledEarlier = earlier != null && earlier.txid == txid;
       final rows = state.recentTransactions;
       final listed = _withOwnSendRow(rows, txid, amount);
       if (listed != null) {
@@ -1503,12 +1547,16 @@ class WalletNotifier extends Notifier<WalletState> {
           state = state.copyWith(recentTransactions: listed);
           await TxHistoryService.save(listed);
         }
-        state = state.copyWith(
-          pendingBalance: listedBefore.contains(txid)
-              ? state.pendingBalance
-              : state.pendingBalance - (amount + feeSoq),
-          isLoading: false,
-        );
+        if (settledEarlier) {
+          readAgain = true;
+          state = state.copyWith(isLoading: false);
+        } else {
+          tookItselfOff = true;
+          state = state.copyWith(
+            pendingBalance: state.pendingBalance - (amount + feeSoq),
+            isLoading: false,
+          );
+        }
         _startFastRefresh();
         return txid;
       }
@@ -1539,6 +1587,7 @@ class WalletNotifier extends Notifier<WalletState> {
       // figure moves by the send, so an earlier send still unconfirmed, or
       // a payment on its way in, stays counted.
       final updatedHistory = [sentTx, ...state.recentTransactions];
+      tookItselfOff = true;
       state = state.copyWith(
         pendingBalance: state.pendingBalance - (amount + feeSoq),
         isLoading: false,
@@ -1588,6 +1637,25 @@ class WalletNotifier extends Notifier<WalletState> {
     } finally {
       _sendUnderWay = false;
       _sendEpoch++;
+      if (tookItselfOff) _selfOffEpoch = _sendEpoch;
+      final held = _heldPair;
+      _heldPair = null;
+      final skipped = _trackerPairSkipped;
+      _trackerPairSkipped = false;
+      if (ref.mounted) {
+        // A send that took nothing off leaves the figures to the refresh:
+        // the pair one was answered meanwhile, and a new one where the
+        // indexer holds the transaction or the tracker's pair was skipped.
+        if (held != null &&
+            held.generation == _refreshGeneration &&
+            held.askedEpoch >= _selfOffEpoch) {
+          state = state.copyWith(
+            balance: held.balance,
+            pendingBalance: held.pending,
+          );
+        }
+        if (readAgain || (skipped && !tookItselfOff)) _refreshBalance();
+      }
     }
     // NOTE: the secret key is the session-scoped _cachedSk. It is NOT zeroed
     // here — the cache is cleared in wipeWallet() and clearKeyCache() when the
