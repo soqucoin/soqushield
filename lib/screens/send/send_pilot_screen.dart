@@ -102,21 +102,45 @@ class DecimalSeparatorFormatter extends TextInputFormatter {
   }
 }
 
-/// Why the amount field's [text] is not sent, or null when the send takes it;
-/// the builder sends it rounded to the koinu. A character other than an ASCII
-/// digit or separator is refused: a
+/// What the amount field's text reads as: [shors], the amount a send of it
+/// carries, or [refusal], why no send is made for it. One of the two is set.
+class AmountReading {
+  const AmountReading._({this.shors, this.refusal});
+
+  final int? shors;
+  final String? refusal;
+}
+
+/// The most a transaction carries, in shors: the consensus MoneyRange cap
+/// (MAX_MONEY, a per-transaction ceiling), 20,000,000,000 SOQ.
+const int maxAmountSat = 20000000000 * 100000000;
+
+/// The amount field's [text] read to shors, in whole numbers only: the
+/// digits before the separator count SOQ and the digits after it, eight at
+/// most, count shors. This is the one place a send's amount comes from. The
+/// shors it returns are handed to the wallet, its fee quote and the
+/// transaction builder as they are, so the transaction carries the figure as
+/// written.
+///
+/// A character other than an ASCII digit or separator is refused: a
 /// separator or digit outside ASCII, a letter or a sign. Two separators are
 /// refused: in 1,250.5 or 1.250,5 one of them
 /// groups thousands, and reading either as the decimal point sends another
 /// amount. One separator after one to three digits not starting with 0, with
 /// exactly three digits after it, is refused too: 1,250 is 1.25 to a writer
 /// who uses a decimal comma and 1250 to one who groups thousands with it.
-String? amountRefusal(String text) {
+/// More than eight digits after the separator are refused, zeros too: no
+/// transaction carries a ninth decimal place. A figure of zero shors is
+/// refused, an empty field among them, and so is one above [maxAmountSat].
+AmountReading readAmount(String text) {
+  AmountReading refuse(String why) => AmountReading._(refusal: why);
   if (RegExp('[^0-9.,]').hasMatch(text)) {
-    return 'Write the amount with the digits 0 to 9 and one point or comma';
+    return refuse(
+        'Write the amount with the digits 0 to 9 and one point or comma');
   }
   if (RegExp('[.,]').allMatches(text).length > 1) {
-    return 'Write the amount with one decimal separator and no grouping';
+    return refuse(
+        'Write the amount with one decimal separator and no grouping');
   }
   final grouped =
       RegExp(r'^([1-9][0-9]{0,2})[.,]([0-9]{3})$').firstMatch(text);
@@ -130,52 +154,129 @@ String? amountRefusal(String text) {
         : frac.length == 3
             ? '$whole.${frac}0'
             : '$whole.$frac';
-    return 'Write the amount as $whole${grouped[2]} or as $decimal, '
-        'without grouping';
+    return refuse('Write the amount as $whole${grouped[2]} or as $decimal, '
+        'without grouping');
   }
-  return null;
+  // What is left is ASCII digits around one separator at most. A point and
+  // a comma both read as the decimal point, so the reading does not rest on
+  // the formatter having written the comma as one.
+  final at = text.indexOf(RegExp('[.,]'));
+  final whole =
+      (at < 0 ? text : text.substring(0, at)).replaceFirst(RegExp('^0+'), '');
+  final decimals = at < 0 ? '' : text.substring(at + 1);
+  if (decimals.length > 8) {
+    return refuse('Write the amount with no more than eight decimal places');
+  }
+  // The ceiling is held on the whole SOQ first, by the count of their
+  // digits and then by their value, so no figure, however long, reaches a
+  // parse or a multiplication that would overflow.
+  const tooMuch = 'Amount exceeds maximum supply';
+  const maxSoq = maxAmountSat ~/ 100000000;
+  if (whole.length > '$maxSoq'.length) return refuse(tooMuch);
+  final soq = int.parse('0$whole');
+  if (soq > maxSoq) return refuse(tooMuch);
+  final shors = soq * 100000000 + int.parse(decimals.padRight(8, '0'));
+  if (shors > maxAmountSat) return refuse(tooMuch);
+  if (shors == 0) return refuse('Enter an amount');
+  return AmountReading._(shors: shors);
 }
 
-/// The amount the field's [text] is handed to the builder as, before the
-/// builder rounds it to the koinu; null when [amountRefusal] refuses it or it
-/// holds no number.
-double? parseAmount(String text) =>
-    amountRefusal(text) == null ? double.tryParse(text) : null;
+/// Why the amount field's [text] is not sent, or null when the send takes
+/// it: the refusal [readAmount] gives.
+String? amountRefusal(String text) => readAmount(text).refusal;
 
-/// A SOQ figure in koinu, rounded to the nearest koinu as the transaction
-/// builder rounds the amount it is handed.
-int toKoinu(double soq) => (soq * 100000000).round();
+/// What the screen says of an amount under the least a send carries
+/// ([TxBuilder.softDustSat]), in the network's [ticker].
+String belowMinimumMessage(String ticker) =>
+    'The smallest amount you can send is '
+    '${formatShorsPlain(TxBuilder.softDustSat)} $ticker.';
 
-/// Whether [amount] plus [fee] is more than [balance], compared in whole koinu
-/// so a binary fraction (0.1 + 0.005 = 0.10500000000000001) never refuses an
-/// amount that fits exactly.
-bool exceedsBalance(double amount, double fee, double balance) =>
-    toKoinu(amount) + toKoinu(fee) > toKoinu(balance);
+/// A SOQ figure the wallet holds as a double, a balance or a fee, in shors,
+/// rounded to the nearest. A send's amount never passes through it:
+/// [readAmount] reads that from the field's text.
+int toShors(double soq) => (soq * 100000000).round();
 
-/// [koinu] as SOQ, exact to the koinu, with trailing zeros past the fourth
+/// Whether [amountSat] plus [fee] is more than [balance], compared in whole
+/// shors so a binary fraction (0.1 + 0.005 = 0.10500000000000001) never
+/// refuses an amount that fits exactly.
+bool exceedsBalance(int amountSat, double fee, double balance) =>
+    amountSat + toShors(fee) > toShors(balance);
+
+/// Whether [soq], a figure the wallet holds as a double, is more than [sat]
+/// shors. A figure that is no finite number of shors, as an indexer could
+/// answer, is not more than anything: it is no balance.
+bool holdsMoreThan(double soq, int sat) {
+  final shors = soq * 100000000;
+  return shors.isFinite && shors.round() > sat;
+}
+
+/// [shors] as SOQ, exact to the shor, with trailing zeros past the fourth
 /// decimal dropped. Nothing is rounded up, so the figure always fits.
-String formatKoinu(int koinu) {
-  final whole = koinu ~/ 100000000;
-  var frac = (koinu % 100000000).toString().padLeft(8, '0');
+String formatShors(int shors) {
+  final whole = shors ~/ 100000000;
+  var frac = (shors % 100000000).toString().padLeft(8, '0');
   while (frac.length > 4 && frac.endsWith('0')) {
     frac = frac.substring(0, frac.length - 1);
   }
   return '$whole.$frac';
 }
 
-/// [koinu] as SOQ to [places] decimal places (at most eight), rounded up, so
+/// [shors] as SOQ, exact to the shor, in the fewest digits: no trailing
+/// zero and, on a whole figure, no point. The SENT screen's figure.
+String formatShorsPlain(int shors) {
+  final whole = shors ~/ 100000000;
+  final frac = (shors % 100000000)
+      .toString()
+      .padLeft(8, '0')
+      .replaceFirst(RegExp(r'0+$'), '');
+  return frac.isEmpty ? '$whole' : '$whole.$frac';
+}
+
+/// [shors] as SOQ to [places] decimal places (at most eight), rounded up, so
 /// a fee shown is never below the fee it stands for.
-String formatKoinuUp(int koinu, int places) {
+String formatShorsUp(int shors, int places) {
   var unit = 1;
   for (var i = places; i < 8; i++) {
     unit *= 10;
   }
-  final up = (koinu + unit - 1) ~/ unit * unit;
+  final up = (shors + unit - 1) ~/ unit * unit;
   final whole = up ~/ 100000000;
   if (places == 0) return '$whole';
   final frac = (up % 100000000).toString().padLeft(8, '0');
   return '$whole.${frac.substring(0, places)}';
 }
+
+/// What the screen says of an amount the wallet holds in more coins than one
+/// transaction spends ([TxBuilder.maxTxLaneWeight]): [mostSat], the most one
+/// send carries, in the network's [ticker].
+String overOneSendMessage(int mostSat, String ticker) =>
+    'This amount takes more of the payments this wallet received than one '
+    'transaction can spend. The most you can send at once is '
+    '${formatShors(mostSat)} $ticker.';
+
+/// What the screen says of an amount more than the wallet's coins carry with
+/// the fee in a transaction of any weight: [mostSat], the most one send
+/// carries, in the network's [ticker].
+String overCoinsMessage(int mostSat, String ticker) =>
+    'Not enough for the amount plus the network fee. The most you can send '
+    'at once is ${formatShors(mostSat)} $ticker.';
+
+/// What the screen says when the most one send carries is under the least a
+/// send carries ([TxBuilder.softDustSat]), in the network's [ticker]: no
+/// figure, since any figure it named would be refused.
+String tooSmallForOneSendMessage(String ticker) =>
+    'The payments this wallet received are too small to send the smallest '
+    'amount (${formatShorsPlain(TxBuilder.softDustSat)} $ticker) in one '
+    'transaction.';
+
+/// What the screen says when the wallet holds shors it cannot spend now (a
+/// send's change before a block takes the send, a payment on its way in, or
+/// a coin the wallet has not read yet) and the coins it can spend do not
+/// cover the amount: no figure, and not that the wallet holds too little.
+String notSpendableYetMessage() =>
+    'Part of this balance cannot be spent yet, and the rest does not cover '
+    'this amount and the network fee. A payment can be spent once the '
+    'network confirms it. Try again in a few minutes.';
 
 class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     with TickerProviderStateMixin, InstrumentFigureMixin {
@@ -195,6 +296,10 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
   /// The recipient the broadcast transaction carried, for the SENT screen's
   /// offer to save it. Set beside the amount, from the same checked string.
   String _sentTo = '';
+
+  /// The shors the broadcast transaction carried, for the SENT screen's
+  /// figure: what the wallet was handed, whatever the field holds by then.
+  int _sentSat = 0;
 
   /// The fee rate the wallet fetched when this screen opened, in SOQ/kB.
   /// Null until it answers; the screen shows its standing figure meanwhile.
@@ -285,57 +390,59 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     }
   }
 
-  /// The wallet's quote for [amount] from the coins it holds, once this
+  /// The wallet's quote for [amountSat] from the coins it holds, once this
   /// screen's rate request has answered; null before, or when the coins do
   /// not cover the send.
-  FeeQuote? _quoteFor(double amount) => _feePerKb == null
+  FeeQuote? _quoteFor(int amountSat) => _feePerKb == null
       ? null
-      : ref.read(walletProvider.notifier).quoteFee(amount);
+      : ref.read(walletProvider.notifier).quoteFee(amountSat: amountSat);
 
   /// The fee this send pays, in SOQ: [quote], which is also the most the
   /// transaction may pay. With no quote, the standing two-input figure, so
   /// the balance check still has a fee to count.
   double _feeFor(FeeQuote? quote) {
     if (quote != null) return quote.feeSoq;
+    // The standing figure is the standard two-input, two-output transaction
+    // as the builder prices it: at the rate fetched, or at the least rate
+    // before one is.
     final rate = _feePerKb;
-    if (rate == null) return 0.005;
-    // FN-12: size the standing figure to the REAL TX tx_builder builds
-    // (~7.6 kB, 2-input Dilithium), not the old 4 kB.
-    final standardFee = rate * 7.6;
-    return standardFee > 0.0001 ? standardFee : 0.005;
+    final standingSat = rate == null
+        ? TxBuilder.defaultMaxFeeSat
+        : TxBuilder.feeSatFor(
+            feeRateSatPerKb: (rate * 100000000).round(),
+            inputCount: 2,
+            outputCount: 2,
+          );
+    return standingSat / 100000000;
   }
 
   String _formatFee(double fee, String ticker) {
-    final koinu = toKoinu(fee);
-    final places = koinu >= 100000000 ? 2 : (koinu >= 1000000 ? 4 : 6);
-    return '${formatKoinuUp(koinu, places)} $ticker';
+    final shors = toShors(fee);
+    final places = shors >= 100000000 ? 2 : (shors >= 1000000 ? 4 : 6);
+    return '${formatShorsUp(shors, places)} $ticker';
   }
-
-  /// Maximum sendable amount — the consensus MoneyRange cap (MAX_MONEY, a
-  /// per-transaction ceiling).
-  static const _maxAmount = 20000000000.0;
 
   Future<void> _startSigning() async {
     // SB-8: reject a second tap while a send is already in flight.
     if (_inFlight) return;
 
-    final refusal = amountRefusal(_amountCtrl.text);
-    if (refusal != null) {
-      _showError(refusal);
+    // ⛔ THE AMOUNT IS READ HERE, once, from the text on screen, to whole
+    // shors. Every use below, the quote, the balance check and the send,
+    // takes this number, and nothing reads the amount field again.
+    final reading = readAmount(_amountCtrl.text);
+    final amountSat = reading.shors;
+    if (amountSat == null) {
+      _showError(reading.refusal!);
       return;
     }
-    final amount = parseAmount(_amountCtrl.text) ?? 0;
     final wallet = ref.read(walletProvider);
+    // The least a send carries, refused here, before the credential. The
+    // builder holds the same limit for any other caller.
+    if (amountSat < TxBuilder.softDustSat) {
+      _showError(belowMinimumMessage(wallet.network.ticker));
+      return;
+    }
     final recipient = _recipientCtrl.text.trim();
-
-    if (amount <= 0) {
-      _showError('Enter an amount');
-      return;
-    }
-    if (amount > _maxAmount) {
-      _showError('Amount exceeds maximum supply');
-      return;
-    }
 
     // SB-8: claim the in-flight lock BEFORE the first await.
     setState(() => _inFlight = true);
@@ -354,7 +461,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     // rule, applied where it decides.
     if (wallet.balance <= 0) {
       setState(() => _inFlight = false);
-      _showError('Insufficient SOQ balance');
+      // Nothing confirmed, and something on its way in (the figure Home
+      // shows is above nothing): the wallet holds a balance it cannot spend
+      // yet, and is told that.
+      _showError(holdsMoreThan(wallet.displayBalance, 0)
+          ? notSpendableYetMessage()
+          : 'Insufficient SOQ balance');
       return;
     }
     // ⛔ THE APPROVAL IS TAKEN HERE, before the credential: the quote the
@@ -369,21 +481,86 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       return;
     }
     final quote = _drawnQuote;
-    if (!_sameQuote(quote, _quoteFor(amount))) {
+    if (!_sameQuote(quote, _quoteFor(amountSat))) {
       setState(() => _inFlight = false);
       _showError('The network fee changed. Check the new fee and tap Send '
           'again.');
       return;
     }
     final fee = _feeFor(quote);
-    if (quote == null || exceedsBalance(amount, fee, wallet.balance)) {
+    // ⛔ ONE TRANSACTION, AND NO HEAVIER THAN IT MAY BE. The wallet quotes no
+    // send that takes more coins than one transaction spends, and the
+    // builder refuses one. Said here, before the credential, with the most
+    // one send carries. The amount typed is never lowered to it: the person
+    // types the figure they choose, and the next tap quotes that. A most
+    // under the least a send carries is not named; an amount above what the
+    // coins carry at any weight is not enough, not too many coins.
+    final ceiling = quote == null
+        ? ref.read(walletProvider.notifier).sendCeiling()
+        : null;
+    if (quote == null) {
+      if (ceiling != null &&
+          ceiling.heldToWeight &&
+          amountSat > ceiling.mostSat) {
+        setState(() => _inFlight = false);
+        final ticker = wallet.network.ticker;
+        _showError(ceiling.mostSat < TxBuilder.softDustSat
+            ? tooSmallForOneSendMessage(ticker)
+            : amountSat <= ceiling.mostAtAnyWeightSat
+                ? overOneSendMessage(ceiling.mostSat, ticker)
+                : overCoinsMessage(ceiling.mostSat, ticker));
+        return;
+      }
+    }
+    if (quote == null || exceedsBalance(amountSat, fee, wallet.balance)) {
       setState(() => _inFlight = false);
-      final most = toKoinu(wallet.balance) - toKoinu(fee);
-      _showError(most > 0
+      final balanceMost = toShors(wallet.balance) - toShors(fee);
+      // With no quote, the most is what the coins carry in one send, read
+      // with the inputs it takes: the largest amount the next tap quotes.
+      // [fee] is then the standing two-input figure, and the balance less
+      // it can be an amount no quote covers.
+      final coinMost = ceiling?.mostSat;
+      // ⛔ WITH NO QUOTE, A FIGURE IS NAMED HERE ONLY WHEN THE NEXT TAP
+      // TAKES IT AS AN AMOUNT. What the coins carry is more than the balance
+      // covers when the tracker holds a coin the balance figure no longer
+      // counts: the balance less the standing fee is then tried, and named
+      // on the same condition. The balance less the fee is named without it
+      // for an amount its quote covers and the balance does not, or when
+      // the wallet reads no most.
+      final int? named = coinMost == null
+          ? (balanceMost >= TxBuilder.softDustSat ? balanceMost : null)
+          : _nextTapTakes(coinMost, wallet.balance)
+              ? coinMost
+              : _nextTapTakes(balanceMost, wallet.balance)
+                  ? balanceMost
+                  : null;
+      // With no figure to name, the least a send carries, quoted with the
+      // inputs it takes, may still fit: the wallet is then not said to hold
+      // too little or to miss the fee.
+      final leastFits = named == null &&
+          _nextTapTakes(TxBuilder.softDustSat, wallet.balance);
+      // The wallet holds the balance with what the mempool moves counted,
+      // the figure Home shows: after a send, the change, since the balance
+      // alone still counts the coins the send spent. Above what the
+      // spendable coins hold, it counts shors no send can take yet (a send's
+      // change, a payment on its way in, a coin not read yet), and the
+      // wallet is not said to miss the fee or to hold too little.
+      final notSpendableYet = ceiling != null &&
+          holdsMoreThan(wallet.displayBalance, ceiling.heldSat);
+      _showError(named != null
           ? 'Not enough for the amount plus the network fee. '
-              'The most you can send is ${formatKoinu(most)} '
+              'The most you can send is ${formatShors(named)} '
               '${wallet.network.ticker}.'
-          : 'Not enough to cover the network fee.');
+          : leastFits
+              ? 'Not enough for the amount plus the network fee. '
+                  'A smaller amount may fit.'
+          : notSpendableYet
+              ? notSpendableYetMessage()
+          : (coinMost ?? balanceMost) > 0
+              ? 'The wallet holds too little to send the smallest amount '
+                  '(${formatShorsPlain(TxBuilder.softDustSat)} '
+                  '${wallet.network.ticker}) and the network fee.'
+              : 'Not enough to cover the network fee.');
       return;
     }
     // No chain tip yet (the network has not answered since boot): a cached
@@ -429,7 +606,18 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     pulse.repeat();
 
     // CRITICAL: await so the build cycle runs between phase transitions.
-    await _broadcastTransaction(recipient, amount, quote);
+    await _broadcastTransaction(recipient, amountSat, quote);
+  }
+
+  /// Whether the next tap takes [amountSat] as an amount: it is no less
+  /// than the least a send carries, the wallet quotes it, and the balance
+  /// figure covers it with the quote's fee. The tap's other checks, a chain
+  /// tip and the credential, are not read here.
+  bool _nextTapTakes(int amountSat, double balance) {
+    if (amountSat < TxBuilder.softDustSat) return false;
+    final quote = _quoteFor(amountSat);
+    return quote != null &&
+        !exceedsBalance(amountSat, _feeFor(quote), balance);
   }
 
   /// Whether [a] and [b] hold the send to the same amount, rate and fee.
@@ -442,7 +630,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
           a.feeSat == b.feeSat);
 
   Future<void> _broadcastTransaction(
-      String recipient, double amount, FeeQuote quote) async {
+      String recipient, int amountSat, FeeQuote quote) async {
     // Pause session timeout during signing (Halborn FIND-021).
     final session = ref.read(sessionProvider.notifier);
     session.pauseForTransaction();
@@ -450,7 +638,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     try {
       final txid = await ref.read(walletProvider.notifier).sendTransaction(
             toAddress: recipient,
-            amount: amount,
+            amountSat: amountSat,
             feePerKb: quote.feePerKb,
             maxFeeSat: quote.feeSat,
           );
@@ -458,6 +646,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       if (!mounted) return;
       _txHash = txid;
       _sentTo = recipient;
+      _sentSat = amountSat;
       pulse.stop();
       setState(() => _phase = 2);
       HapticFeedback.heavyImpact();
@@ -492,6 +681,8 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('FeeAboveQuote')) {
         msg = 'The network fee would be above the figure shown. '
             'Check the fee and try again.';
+      } else if (raw.contains('AmountBelowMinimum')) {
+        msg = belowMinimumMessage(ref.read(walletProvider).network.ticker);
       } else if (raw.contains('InputValueMismatch')) {
         msg = 'A coin\'s value from the server does not match the chain. '
             'Nothing was sent.';
@@ -521,6 +712,12 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
       } else if (raw.contains('EarlierSendSettled')) {
         msg = 'The send you tried before went through. This one was not '
             'made; check Activity.';
+      } else if (raw.contains('TooManyInputs')) {
+        // The coins changed between the quote and the send: the screen
+        // refuses this before the credential when it can see it.
+        msg = 'This amount takes more of the payments this wallet received '
+            'than one transaction can spend. Nothing was sent. Send a '
+            'smaller amount.';
       } else if (raw.contains('Network error') ||
           raw.contains('TimeoutException')) {
         msg = 'Network error — check your connection and try again';
@@ -579,11 +776,13 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final balance = wallet.balance;
 
     // ── the transaction, live, for the anatomy figure ──
-    final amount = parseAmount(_amountCtrl.text) ?? 0;
-    final quote = _quoteFor(amount);
+    final amountSat = readAmount(_amountCtrl.text).shors ?? 0;
+    final quote = _quoteFor(amountSat);
     _drawnQuote = quote;
     final fee = _feeFor(quote);
-    final overspend = amount > 0 && exceedsBalance(amount, fee, balance);
+    final overspend = amountSat > 0 && exceedsBalance(amountSat, fee, balance);
+    // The rails are drawn to two decimals, from the shors.
+    final amount = amountSat / 100000000;
     final change = (balance - amount - fee).clamp(0.0, double.infinity);
     // Hidden balances stay hidden here too: the spendable rail is the
     // holdings, and the change rail is the holdings less this send. The
@@ -631,7 +830,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
                         ? (masked ? maskedAmount : change.toStringAsFixed(2))
                         : '—',
                     feeValue:
-                        _feeLoading ? '…' : '~${formatKoinuUp(toKoinu(fee), 4)}',
+                        _feeLoading ? '…' : '~${formatShorsUp(toShors(fee), 4)}',
                     feeSub: 'FEE',
                     sigLabel: 'ML-DSA-44 · 2,420 B',
                     overspend: overspend,
@@ -855,7 +1054,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
                 Text('SENT',
                     style: Instrument.eyebrow(size: 14)),
                 const SizedBox(height: 12),
-                Text('${_amountCtrl.text} ${wallet.network.ticker}',
+                Text('${formatShorsPlain(_sentSat)} ${wallet.network.ticker}',
                     style: const TextStyle(
                         color: Instrument.readout,
                         fontSize: 30,
@@ -1057,7 +1256,7 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
     final show = ref.watch(displayPrefsProvider.select((p) => p.showFiat));
     if (network != SoqNetwork.mainnet || !show) return const SizedBox.shrink();
 
-    final amount = parseAmount(_amountCtrl.text) ?? 0;
+    final amount = (readAmount(_amountCtrl.text).shors ?? 0) / 100000000;
     final currency = ref.watch(fiatCurrencyProvider);
     final price = ref.watch(livePriceProvider);
     final value = price?.valueOf(amount);

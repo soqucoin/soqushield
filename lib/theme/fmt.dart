@@ -63,7 +63,7 @@ String fmtMoney(num v, FiatCurrency currency, {bool compact = false}) {
   if (compact) return '<$sym${unit.toStringAsFixed(currency.minorDigits)}';
 
   // Two significant digits: for 0.0016 the first digit sits at 1e-3, so 4dp.
-  // No cap tied to the koinu: this is a FIAT amount, and a few koinu at a
+  // No cap tied to the shor: this is a FIAT amount, and a few shors at a
   // fraction-of-a-cent rate sit far below 1e-8 of a currency unit. Past
   // [_maxFixedDp] places the fixed form stops being readable, so the figure
   // goes to scientific notation, still two significant digits and still

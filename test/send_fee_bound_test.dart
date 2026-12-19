@@ -1,13 +1,13 @@
-// The fee a send pays, against the fee the send screen showed.
+// The fee a send pays, against the standing figure of the send screen.
 //
-// The send screen asks the gateway for a rate once, when it opens, and shows
-// rate x 7.6 kB as the network fee (send_pilot_screen.dart,
-// _fetchEstimatedFees). The provider then calls the builder with no rate
-// (wallet_provider.dart, _sendLocked), and the builder asks the gateway a
-// second time and prices the transaction's own size (tx_builder.dart,
-// _estimateFee and feeFor). These tests put one gateway in front of both
-// requests and compare the fee of the broadcast transaction with the figure
-// the screen showed.
+// The send screen asks the gateway for a rate once, when it opens. With no
+// quote it shows a standing figure: the two-input, two-output transaction
+// as the builder prices it at that rate, or at the least rate when the
+// request failed (send_pilot_screen.dart, _feeFor). A send that states no
+// rate and no bound asks the gateway itself and is held to
+// TxBuilder.defaultMaxFeeSat (tx_builder.dart, _estimateFee and
+// sendTransaction). These tests put one gateway in front of both requests
+// and compare the fee of the broadcast transaction with that figure.
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -25,7 +25,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// A gateway that gives each `estimatesmartfee` request the next entry of
 /// [answers] (the last entry repeats) and keeps what it is asked to broadcast.
@@ -67,24 +67,26 @@ class _Gateway {
       });
 }
 
-/// The fee the send screen shows, in koinu, as `_fetchEstimatedFees` computes
-/// it: rate x 7.6 kB, and 0.005 SOQ when that is 0.0001 SOQ or less or when
-/// the request fails.
+/// The standing fee the send screen shows, in shors, as `_feeFor` computes
+/// it: two inputs and two outputs at the rate, which is never priced under
+/// the least rate, and at the least rate when the request fails.
 Future<int> _screenQuote(http.Client gateway) async {
   final rpc = RpcService(client: gateway, network: SoqNetwork.mainnet);
-  var shown = 0.005;
   try {
-    final standardFee = await rpc.estimateSmartFee(6) * 7.6;
-    if (standardFee > 0.0001) shown = standardFee;
+    final rate = await rpc.estimateSmartFee(6);
+    return TxBuilder.feeSatFor(
+      feeRateSatPerKb: (rate * _shorsPerSoq).round(),
+      inputCount: 2,
+      outputCount: 2,
+    );
   } catch (_) {
-    // The screen keeps its 0.005 SOQ figure.
+    return TxBuilder.defaultMaxFeeSat;
   }
-  return (shown * _koinu).round();
 }
 
 /// Sends [amountSoq] from a wallet of [coins] confirmed coins of [coinSat]
 /// each, the way `_sendLocked` does, with no rate of its own. Returns the fee
-/// of the transaction the gateway was asked to broadcast, in koinu, or null
+/// of the transaction the gateway was asked to broadcast, in shors, or null
 /// when the builder refused and nothing was broadcast.
 Future<int?> _feeOfSend(
   _Gateway gateway, {
@@ -98,7 +100,7 @@ Future<int?> _feeOfSend(
     await utxos.addUtxo(Utxo(
       txid: gateway.parents.pay(coinSat, '5120${'bb' * 32}'),
       vout: 0,
-      value: coinSat / _koinu,
+      value: coinSat / _shorsPerSoq,
       valueSat: coinSat,
       scriptPubKey: '5120${'bb' * 32}',
       address: _address,
@@ -108,7 +110,7 @@ Future<int?> _feeOfSend(
   try {
     await TxBuilder(rpc, utxos).sendTransaction(
       toAddress: _address,
-      amountSoq: amountSoq,
+      amountSat: (amountSoq * _shorsPerSoq).round(),
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,
@@ -134,58 +136,58 @@ void main() {
     final gateway = _Gateway([0.001]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 1, coinSat: 10000 * _koinu, amountSoq: 1.0);
+        coins: 1, coinSat: 10000 * _shorsPerSoq, amountSoq: 1.0);
 
-    expect(quoted, 760000);
-    expect(paid, isNotNull);
+    expect(quoted, 2050000);
+    expect(paid, 1074000, reason: 'one input at the least rate');
     expect(paid, lessThanOrEqualTo(quoted));
   });
 
   test(
       'a higher rate on the second request does not raise the fee above '
       'the quote', () async {
-    // The screen's request gets the relay floor, the builder's gets
+    // The screen's request gets a rate under the least, the builder's gets
     // 2,600 SOQ/kB. The wallet holds one coin of 10,000 SOQ and sends 1 SOQ.
     final gateway = _Gateway([0.001, 2600.0]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 1, coinSat: 10000 * _koinu, amountSoq: 1.0);
+        coins: 1, coinSat: 10000 * _shorsPerSoq, amountSoq: 1.0);
 
-    expect(quoted, 760000);
+    expect(quoted, 2050000);
     expect(gateway.feeRequests, 2);
     expect(paid == null || paid <= quoted, isTrue,
-        reason: 'the screen showed a fee of $quoted koinu and the broadcast '
-            'transaction pays $paid koinu');
+        reason: 'the screen showed a fee of $quoted shors and the broadcast '
+            'transaction pays $paid shors');
   });
 
   test(
       'a rate given only to the second request does not raise the fee above '
       'the fallback quote', () async {
-    // The screen's request fails, so it shows its 0.005 SOQ figure; the
-    // builder's request then gets 2,600 SOQ/kB.
+    // The screen's request fails, so it shows the figure at the least rate;
+    // the builder's request then gets 2,600 SOQ/kB.
     final gateway = _Gateway([null, 2600.0]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 1, coinSat: 10000 * _koinu, amountSoq: 1.0);
+        coins: 1, coinSat: 10000 * _shorsPerSoq, amountSoq: 1.0);
 
-    expect(quoted, 500000);
+    expect(quoted, 2050000);
     expect(paid == null || paid <= quoted, isTrue,
-        reason: 'the screen showed a fee of $quoted koinu and the broadcast '
-            'transaction pays $paid koinu');
+        reason: 'the screen showed a fee of $quoted shors and the broadcast '
+            'transaction pays $paid shors');
   });
 
   test('ten inputs and one rate: the send pays no more than the quote',
       () async {
-    // Both requests get the relay floor. The wallet holds ten coins of
-    // 0.5 SOQ and sends 4.9 SOQ, which takes all ten.
+    // Both requests get a rate under the least. The wallet holds ten coins
+    // of 0.5 SOQ and sends 4.9 SOQ, which takes all ten.
     final gateway = _Gateway([0.001]);
     final quoted = await _screenQuote(gateway.client);
     final paid = await _feeOfSend(gateway,
-        coins: 10, coinSat: _koinu ~/ 2, amountSoq: 4.9);
+        coins: 10, coinSat: _shorsPerSoq ~/ 2, amountSoq: 4.9);
 
-    expect(quoted, 760000);
-    expect(paid == null || paid <= quoted, isTrue,
-        reason: 'the screen showed a fee of $quoted koinu and the broadcast '
-            'transaction pays $paid koinu');
+    expect(quoted, 2050000);
+    expect(paid, isNull,
+        reason: 'ten inputs are 9,860,000 shors, over the bound of a send '
+            'that states none');
   });
 }

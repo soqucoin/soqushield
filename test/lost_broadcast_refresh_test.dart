@@ -30,7 +30,7 @@ import 'package:soqushield/services/utxo_service.dart';
 
 import 'lite_test_support.dart';
 
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 const _mainnetKey = 'soq_pending_broadcast_mainnet';
 
 class _RefusingHttpClient implements HttpClient {
@@ -98,7 +98,7 @@ class _Gateway {
   final TestParents parents = TestParents();
   late final Map<String, int> coins = {
     for (var i = 1; i <= 3; i++)
-      '${parents.pay(100 * _koinu, '5120${'bb' * 32}')}:0': 100 * _koinu,
+      '${parents.pay(100 * _shorsPerSoq, '5120${'bb' * 32}')}:0': 100 * _shorsPerSoq,
   };
   final List<ParsedTx> relayed = [];
   final Set<String> relayedHex = {};
@@ -128,7 +128,7 @@ class _Gateway {
           if (p.startsWith('/api/v2/multi-balance/')) {
             return _ok({
               'soq': {
-                'confirmed': 300 * _koinu,
+                'confirmed': 300 * _shorsPerSoq,
                 'unconfirmed': 0,
                 'confirmed_soq': 300.0,
                 'unconfirmed_soq': 0.0,
@@ -145,7 +145,7 @@ class _Gateway {
                       'txid': c.key.split(':').first,
                       'vout': 0,
                       'value': c.value,
-                      'value_soq': c.value / _koinu,
+                      'value_soq': c.value / _shorsPerSoq,
                       'height': 100,
                     }
               ]
@@ -296,7 +296,7 @@ void main() {
 
     Object? first;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _shorsPerSoq);
     } catch (e) {
       first = e;
     }
@@ -315,12 +315,12 @@ void main() {
     // The person taps Send again, as the screen told them.
     Object? second;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _shorsPerSoq);
     } catch (e) {
       second = e;
     }
 
-    expect(paidTo(gw, recipient), 50 * _koinu,
+    expect(paidTo(gw, recipient), 50 * _shorsPerSoq,
         reason: 'second send returned ${second ?? 'success'}; the recipient '
             'is paid by ${gw.relayed.length} transactions');
   });
@@ -329,7 +329,7 @@ void main() {
       'leaves the stagenet record and the stagenet history alone', () async {
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     final gw = _Gateway(mainnetAddress);
-    final mainTx = _spending('c' * 64, 0, 80 * _koinu);
+    final mainTx = _spending('c' * 64, 0, 80 * _shorsPerSoq);
     final mainTxid = mainTx.txid;
     gw.byTxid[mainTxid] = mainTx.hex;
     secureStore[_mainnetKey] = jsonEncode({
@@ -381,7 +381,7 @@ void main() {
     final gw = _Gateway(mainnetAddress);
     // An earlier send whose reply was lost, on the network: the node knows
     // its bytes, and the indexer serves it once the held lookup is let go.
-    final oldTx = _spending('c' * 64, 0, 80 * _koinu);
+    final oldTx = _spending('c' * 64, 0, 80 * _shorsPerSoq);
     final oldTxid = oldTx.txid;
     gw.relayedHex.add(oldTx.hex);
     gw.byTxid[oldTxid] = oldTx.hex;
@@ -404,14 +404,14 @@ void main() {
     // made; the person sends again, and that reply is lost.
     Object? first;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _shorsPerSoq);
     } catch (e) {
       first = e;
     }
     expect('$first', contains('EarlierSendSettled'));
     Object? second;
     try {
-      await notifier.sendTransaction(toAddress: recipient, amount: 50);
+      await notifier.sendTransaction(toAddress: recipient, amountSat: 50 * _shorsPerSoq);
     } catch (e) {
       second = e;
     }
@@ -440,8 +440,8 @@ void main() {
       final coin = gw.coins.keys.first;
       final coinTxid = coin.split(':').first;
       gw.spent.add(coin);
-      record = _spending(coinTxid, 0, 50 * _koinu);
-      final other = _spending(coinTxid, 0, 99 * _koinu);
+      record = _spending(coinTxid, 0, 50 * _shorsPerSoq);
+      final other = _spending(coinTxid, 0, 99 * _shorsPerSoq);
       gw.byTxid[other.txid] = other.hex;
       gw.history.add({
         'txid': other.txid,
@@ -452,7 +452,7 @@ void main() {
         'hex': record.hex,
         'txid': record.txid,
         'toAddress': recipient,
-        'amountSat': 50 * _koinu,
+        'amountSat': 50 * _shorsPerSoq,
         'createdAt': '2026-12-03T10:00:00.000Z',
         'settled': false,
       });
@@ -472,7 +472,7 @@ void main() {
       gw = _Gateway(mainnetAddress)..tip = 1000;
       final coin = gw.coins.keys.first;
       gw.spent.add(coin);
-      record = _spending(coin.split(':').first, 0, 50 * _koinu);
+      record = _spending(coin.split(':').first, 0, 50 * _shorsPerSoq);
       // A deep history entry whose bytes are the record's own transaction.
       final id = 'e' * 64;
       gw.byTxid[id] = record.hex;
@@ -481,7 +481,7 @@ void main() {
         'hex': record.hex,
         'txid': record.txid,
         'toAddress': recipient,
-        'amountSat': 50 * _koinu,
+        'amountSat': 50 * _shorsPerSoq,
         'createdAt': '2026-12-03T10:00:00.000Z',
         'settled': false,
       });
@@ -498,7 +498,7 @@ void main() {
       final coin = gw.coins.keys.first;
       final coinTxid = coin.split(':').first;
       gw.spent.add(coin);
-      record = _spending(coinTxid, 0, 50 * _koinu);
+      record = _spending(coinTxid, 0, 50 * _shorsPerSoq);
       for (var i = 0; i < 10; i++) {
         gw.history.add({
           'txid': (i + 1).toRadixString(16).padLeft(64, 'f'),
@@ -506,7 +506,7 @@ void main() {
           'confirmed': true,
         });
       }
-      final other = _spending(coinTxid, 0, 99 * _koinu);
+      final other = _spending(coinTxid, 0, 99 * _shorsPerSoq);
       gw.byTxid[other.txid] = other.hex;
       gw.history.add({'txid': other.txid, 'height': 700, 'confirmed': true});
       // Already listed in Activity, so the history sync does not fetch it.
@@ -525,7 +525,7 @@ void main() {
         'hex': record.hex,
         'txid': record.txid,
         'toAddress': recipient,
-        'amountSat': 50 * _koinu,
+        'amountSat': 50 * _shorsPerSoq,
         'createdAt': '2026-12-03T10:00:00.000Z',
         'settled': false,
       });
@@ -548,13 +548,13 @@ void main() {
       'transaction leave the record unfound', () async {
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     final gw = _Gateway(mainnetAddress);
-    final record = _spending('c' * 64, 0, 80 * _koinu);
-    gw.byTxid[record.txid] = _spending('d' * 64, 0, 80 * _koinu).hex;
+    final record = _spending('c' * 64, 0, 80 * _shorsPerSoq);
+    gw.byTxid[record.txid] = _spending('d' * 64, 0, 80 * _shorsPerSoq).hex;
     secureStore[_mainnetKey] = jsonEncode({
       'hex': record.hex,
       'txid': record.txid,
       'toAddress': recipient,
-      'amountSat': 80 * _koinu,
+      'amountSat': 80 * _shorsPerSoq,
       'createdAt': '2026-12-03T10:00:00.000Z',
       'settled': false,
     });
@@ -572,14 +572,14 @@ void main() {
     final gw = _Gateway(mainnetAddress)..tip = 1000;
     final coin = gw.coins.keys.first;
     gw.spent.add(coin);
-    final record = _spending(coin.split(':').first, 0, 50 * _koinu);
+    final record = _spending(coin.split(':').first, 0, 50 * _shorsPerSoq);
     gw.byTxid[record.txid] = record.hex;
     gw.history.add({'txid': record.txid, 'height': 0, 'confirmed': false});
     secureStore[_mainnetKey] = jsonEncode({
       'hex': record.hex,
       'txid': record.txid,
       'toAddress': recipient,
-      'amountSat': 50 * _koinu,
+      'amountSat': 50 * _shorsPerSoq,
       'createdAt': '2026-12-03T10:00:00.000Z',
       'settled': false,
     });
@@ -595,13 +595,13 @@ void main() {
     storeWallet(SoqNetwork.mainnet, mainnetAddress);
     final gw = _Gateway(mainnetAddress);
     final coin = gw.coins.keys.first;
-    final record = _spending(coin.split(':').first, 0, 50 * _koinu);
+    final record = _spending(coin.split(':').first, 0, 50 * _shorsPerSoq);
     gw.refused[record.hex] = (-26, 'min relay fee not met');
     secureStore[_mainnetKey] = jsonEncode({
       'hex': record.hex,
       'txid': record.txid,
       'toAddress': recipient,
-      'amountSat': 50 * _koinu,
+      'amountSat': 50 * _shorsPerSoq,
       'createdAt': '2026-12-03T10:00:00.000Z',
       'settled': false,
     });
@@ -614,7 +614,7 @@ void main() {
         reason: 'no transaction spends its coins, so nothing rules it out');
 
     await expectLater(
-        notifier.sendTransaction(toAddress: recipient, amount: 10),
+        notifier.sendTransaction(toAddress: recipient, amountSat: 10 * _shorsPerSoq),
         throwsA(isA<BroadcastUnsettledException>()
             .having((e) => e.reason, 'reason', 'min relay fee not met')));
     expect(gw.relayed, isEmpty);

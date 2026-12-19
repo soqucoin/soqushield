@@ -580,7 +580,7 @@ void main() {
     testWidgets('an amount that fits the fee exactly passes the gate',
         (tester) async {
       // 0.1 + 0.005 is 0.10500000000000001 in binary floating point. The gate
-      // compares whole koinu, so an amount that exactly fits is not refused.
+      // compares whole shors, so an amount that exactly fits is not refused.
       final auth = FakeAuthService();
       await tester.pumpWidget(_scoped(
         _wallet(SoqNetwork.mainnet, _mainnetAddress)
@@ -603,7 +603,7 @@ void main() {
     testWidgets('the most-you-can-send figure is never rounded up',
         (tester) async {
       // 5.00006 - 0.005 = 4.99506. Four decimals would round that up to
-      // 4.9951, which this same gate refuses. The figure is exact to the koinu.
+      // 4.9951, which this same gate refuses. The figure is exact to the shor.
       final auth = FakeAuthService();
       await tester.pumpWidget(_scoped(
         _wallet(SoqNetwork.mainnet, _mainnetAddress)
@@ -620,7 +620,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.textContaining('most you can send is 4.99506 SOQ'),
           findsOneWidget);
-      expect(exceedsBalance(4.99506, 0.005, 5.00006), isFalse,
+      expect(exceedsBalance(499506000, 0.005, 5.00006), isFalse,
           reason: 'following the message does not produce another refusal');
       await _tearDownTree(tester);
     });
@@ -900,6 +900,26 @@ void main() {
       }
     });
 
+    test('the smallest unit is the shor: no file under lib/, test/ or '
+        'integration_test/, nor README.md or CLAUDE.md, names it any other way, in its text or its file name', () {
+      // The old name is built from two pieces so this file does not carry it.
+      final old = 'koi' 'nu';
+      final files = [
+        for (final d in ['lib', 'test', 'integration_test'])
+          if (Directory(d).existsSync()) ...Directory(d).listSync(recursive: true).whereType<File>(),
+        File('README.md'),
+        File('CLAUDE.md'),
+      ];
+      expect(files, isNotEmpty);
+      for (final f in files) {
+        expect(f.path.toLowerCase(), isNot(contains(old)),
+            reason: '${f.path} is named after another unit; the smallest unit is the shor');
+        final text = String.fromCharCodes(f.readAsBytesSync()).toLowerCase();
+        expect(text, isNot(contains(old)),
+            reason: '${f.path} names the unit another way; the smallest unit is the shor');
+      }
+    });
+
     test('ios/ and android/ carry none of the removed library, pods, scheme or plugins', () {
       const exts = {'xcconfig', 'plist', 'pbxproj', 'lock', 'kts', 'gradle', 'xml',
           'entitlements', 'json', 'swift', 'kt', 'properties', 'yaml', 'yml', 'rb', 'md',
@@ -988,8 +1008,8 @@ void main() {
   group('version', () {
     test('is the lite release', () {
       expect(kAppVersion, 'v2.8.0');
-      expect(RegExp(r'^version:\s*2\.8\.0\+39\s*$', multiLine: true).hasMatch(_read('pubspec.yaml')),
-          isTrue, reason: 'pubspec version must be 2.8.0+39, the build that carries the 2.7.0 set, the POOLS card on the Network tab, the Forged Q-Spur identity (the icon, the splash mark, the SOQ mark and the brand palette), the fixes of the December wallet review, and the native key clear and the lock past the grace with a prompt pending, which build 38 predates; Info.plist carries ITSAppUsesNonExemptEncryption false, so the upload answers export compliance as it lands');
+      expect(RegExp(r'^version:\s*2\.8\.0\+41\s*$', multiLine: true).hasMatch(_read('pubspec.yaml')),
+          isTrue, reason: 'pubspec version must be 2.8.0+41, the build that carries the 2.7.0 set, the POOLS card on the Network tab, the Forged Q-Spur identity (the icon, the splash mark, the SOQ mark and the brand palette), the fixes of the December wallet review, the native key clear and the lock past the grace with a prompt pending, the send, wallet-switch, wipe and balance fixes of #87 to #95, and the send minimum, the input cap, the most a send names and the fee on virtual size of #97 to #100, which build 40 predates; Info.plist carries ITSAppUsesNonExemptEncryption false, so the upload answers export compliance as it lands');
     });
   });
 }

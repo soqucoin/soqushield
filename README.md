@@ -29,7 +29,7 @@ address and no balance. Each figure is shown with its source and its age, so it
 reads as a rate somebody published and not as the wallet's own valuation.
 
 There is no change figure and no chart. Nothing the wallet does is derived from
-the rate. Amounts, fees and coin selection stay in koinu. A rate the app cannot
+the rate. Amounts, fees and coin selection stay in shors. A rate the app cannot
 read is not shown at all, rather than falling back to `0.00`.
 
 Stagenet shows no money figure and makes no request. tSOQ is a test coin with

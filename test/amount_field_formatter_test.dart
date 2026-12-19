@@ -55,11 +55,11 @@ void main() {
     for (final held in ['1.250.5', '1,250.5', '1.250,5', '12.5,', '1..5']) {
       expect(amountRefusal(held),
           'Write the amount with one decimal separator and no grouping');
-      expect(parseAmount(held), isNull);
+      expect(readAmount(held).shors, isNull);
     }
     expect(amountRefusal('12.5'), isNull);
-    expect(parseAmount('12.5'), 12.5);
-    expect(parseAmount(''), isNull);
+    expect(readAmount('12.5').shors, 1250000000);
+    expect(readAmount('').shors, isNull);
   });
 
   test('one separator with three digits after a group of one to three '
@@ -74,22 +74,24 @@ void main() {
     ]) {
       expect(amountRefusal(held),
           'Write the amount as $whole or as $decimal, without grouping');
-      expect(parseAmount(held), isNull);
-      expect(parseAmount(whole), double.parse(whole), reason: whole);
-      expect(parseAmount(decimal), double.parse(held.replaceAll(',', '.')),
+      expect(readAmount(held).shors, isNull);
+      // The same digits, as a whole number and with three of them decimals.
+      expect(readAmount(whole).shors, int.parse(whole) * 100000000,
+          reason: whole);
+      expect(readAmount(decimal).shors, int.parse(whole) * 100000,
           reason: decimal);
     }
-    for (final (held, amount) in [
-      ('1.25', 1.25),
-      ('1250', 1250.0),
-      ('0.500', 0.5),
-      ('.500', 0.5),
-      ('1.2505', 1.2505),
-      ('1234.567', 1234.567),
-      ('12.50', 12.5),
+    for (final (held, shors) in [
+      ('1.25', 125000000),
+      ('1250', 125000000000),
+      ('0.500', 50000000),
+      ('.500', 50000000),
+      ('1.2505', 125050000),
+      ('1234.567', 123456700000),
+      ('12.50', 1250000000),
     ]) {
       expect(amountRefusal(held), isNull, reason: held);
-      expect(parseAmount(held), amount);
+      expect(readAmount(held).shors, shors);
     }
   });
 
@@ -135,7 +137,7 @@ void main() {
       expect(amountRefusal(out.text),
           'Write the amount with the digits 0 to 9 and one point or comma',
           reason: reason);
-      expect(parseAmount(out.text), isNull, reason: reason);
+      expect(readAmount(out.text).shors, isNull, reason: reason);
     }
   });
 
@@ -147,7 +149,7 @@ void main() {
           held, _v(held.text + key, held.text.length + key.length));
     }
     expect(held.text, '12\u066B5');
-    expect(parseAmount(held.text), isNull);
+    expect(readAmount(held.text).shors, isNull);
   });
 
   test('whitespace is dropped', () {

@@ -31,7 +31,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 const _lostReply = 'The send may have gone through. The wallet checks it '
     'before any other send, and a retry sends the same transaction.';
@@ -114,7 +114,7 @@ void main() {
               hex: 'aa',
               txid: 'b' * 64,
               toAddress: _address,
-              amountSat: _koinu,
+              amountSat: _shorsPerSoq,
               createdAt: DateTime(2026, 12, 3),
             ),
             'Missing inputs')));
@@ -174,8 +174,8 @@ class _ThrowingWallet extends MockWalletNotifier {
   Future<double> refreshFeeRate() async => 0.002;
 
   @override
-  FeeQuote? quoteFee(double amount) => FeeQuote(
-        amountSat: (amount * 100000000).round(),
+  FeeQuote? quoteFee({required int amountSat}) => FeeQuote(
+        amountSat: amountSat,
         feePerKb: 0.002,
         inputCount: 1,
         feeSat: 1234567,
@@ -184,7 +184,7 @@ class _ThrowingWallet extends MockWalletNotifier {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async =>
@@ -201,12 +201,12 @@ class _BuilderWallet extends _ThrowingWallet {
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {
     final parents = TestParents();
-    final coin = parents.pay(100 * _koinu, '5120${'bb' * 32}');
+    final coin = parents.pay(100 * _shorsPerSoq, '5120${'bb' * 32}');
     final client = MockClient((req) => answerRpc(req, (body) async {
           switch (body['method']) {
             case 'getrawtransaction':
@@ -231,14 +231,14 @@ class _BuilderWallet extends _ThrowingWallet {
       txid: coin,
       vout: 0,
       value: 100.0,
-      valueSat: 100 * _koinu,
+      valueSat: 100 * _shorsPerSoq,
       scriptPubKey: '5120${'bb' * 32}',
       address: _address,
       confirmations: 6,
     ));
     return TxBuilder(rpc, utxos).sendTransaction(
       toAddress: toAddress,
-      amountSoq: amount,
+      amountSat: amountSat,
       secretKey: Uint8List(WalletKeys.secKeySize),
       publicKey: Uint8List(WalletKeys.pubKeySize),
       myAddress: _address,

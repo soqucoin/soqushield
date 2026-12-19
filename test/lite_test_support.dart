@@ -242,15 +242,14 @@ class MockWalletNotifier extends Notifier<WalletState> implements WalletNotifier
   @override
   Future<void> setNetwork(network) async => state = state.copyWith(network: network);
   /// The rate and the quote the send screen takes before it sends: the
-  /// relay floor, and the 0.005 SOQ figure the screen has always shown in
+  /// least rate, and the 0.005 SOQ figure the screen has always shown in
   /// these tests, so the gate tests keep their arithmetic.
   @override
-  Future<double> refreshFeeRate() async =>
-      TxBuilder.minRelayFeeSatPerKb / 100000000;
+  Future<double> refreshFeeRate() async => TxBuilder.minFeeRateSoqPerKb;
   @override
-  FeeQuote? quoteFee(double amount) => FeeQuote(
-        amountSat: (amount * 100000000).round(),
-        feePerKb: TxBuilder.minRelayFeeSatPerKb / 100000000,
+  FeeQuote? quoteFee({required int amountSat}) => FeeQuote(
+        amountSat: amountSat,
+        feePerKb: TxBuilder.minFeeRateSoqPerKb,
         inputCount: 2,
         feeSat: 500000,
       );

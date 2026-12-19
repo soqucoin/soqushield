@@ -16,6 +16,7 @@ import 'package:soqushield/services/address_book_service.dart';
 import 'package:soqushield/services/secure_storage_service.dart';
 
 import 'lite_test_support.dart';
+import 'witness_version_pin_test.dart' show craftAddress;
 
 const _mainnet =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
@@ -234,6 +235,40 @@ void main() {
       ]);
       final list = await book.list();
       expect(list.map((e) => e.name), ['Alice', 'Carol']);
+    });
+
+    test('refuses a mainnet address at witness version 5 or 7 and saves a '
+        'stagenet one', () async {
+      for (final v in [5, 7]) {
+        await expectLater(
+            book.add(name: 'Mainnet $v', address: craftAddress('sq', v)),
+            throwsA(isA<AddressBookRefusal>().having(
+                (e) => e.message, 'message', contains('witness v$v'))));
+        await book.add(name: 'Stagenet $v', address: craftAddress('ssq', v));
+      }
+      expect((await book.list()).map((e) => e.name),
+          ['Stagenet 5', 'Stagenet 7']);
+    });
+
+    test('a stored mainnet row at witness version 5 or 7 is not listed, and '
+        'the next write takes it out of storage', () async {
+      // An earlier build accepted these addresses, so a book can hold them.
+      final stagenet7 = craftAddress('ssq', 7);
+      secureStore[_key] = json.encode([
+        _row('a', 'Alice', _mainnet),
+        _row('f', 'Five', craftAddress('sq', 5)),
+        _row('s', 'Seven', craftAddress('sq', 7)),
+        _row('t', 'Stagenet seven', stagenet7),
+      ]);
+      final before = secureStore[_key];
+
+      final list = await book.list();
+      expect(list.map((e) => e.name), ['Alice', 'Stagenet seven']);
+      expect(secureStore[_key], before, reason: 'a read writes nothing');
+
+      await book.rename('a', 'Alice at work');
+      expect(_stored().map((row) => (row as Map)['address']),
+          [_mainnet, stagenet7]);
     });
 
     test('clear takes its turn behind a write in flight', () async {

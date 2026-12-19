@@ -26,7 +26,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 class _Gateway {
   _Gateway({required this.relayFirst});
@@ -35,7 +35,7 @@ class _Gateway {
   final TestParents parents = TestParents();
   late final Map<String, int> coins = {
     for (var i = 1; i <= 3; i++)
-      '${parents.pay(100 * _koinu, '5120${'bb' * 32}')}:0': 100 * _koinu,
+      '${parents.pay(100 * _shorsPerSoq, '5120${'bb' * 32}')}:0': 100 * _shorsPerSoq,
   };
   final List<ParsedTx> relayed = [];
   final Set<String> _relayedHex = {};
@@ -65,7 +65,7 @@ class _Gateway {
                         'txid': c.key.split(':').first,
                         'vout': 0,
                         'value': c.value,
-                        'value_soq': c.value / _koinu,
+                        'value_soq': c.value / _shorsPerSoq,
                         'height': 100,
                       },
                   if (caughtUp && firstTx != null)
@@ -76,7 +76,7 @@ class _Gateway {
                           'txid': firstTxid,
                           'vout': v,
                           'value': firstTx!.outputs[v].valueSat,
-                          'value_soq': firstTx!.outputs[v].valueSat / _koinu,
+                          'value_soq': firstTx!.outputs[v].valueSat / _shorsPerSoq,
                           'height': 0,
                         },
                 ],
@@ -168,7 +168,7 @@ class _Wallet {
     try {
       await builder.sendTransaction(
         toAddress: to,
-        amountSoq: amount,
+        amountSat: (amount * _shorsPerSoq).round(),
         secretKey: Uint8List(WalletKeys.secKeySize),
         publicKey: Uint8List(WalletKeys.pubKeySize),
         myAddress: _address,
@@ -223,7 +223,7 @@ void main() {
     final fourth =
         third == null ? null : await wallet.send(wallet.recipient, 50);
 
-    expect(wallet.paidTo(wallet.recipient), 50 * _koinu,
+    expect(wallet.paidTo(wallet.recipient), 50 * _shorsPerSoq,
         reason: 'third: ${third ?? 'success'}; fourth: '
             '${fourth ?? 'success'}; the recipient is paid by '
             '${wallet.gateway.relayed.length} transactions');
@@ -245,7 +245,7 @@ void main() {
     wallet.gateway.firstTxid = 'ab' * 32; // the change is unconfirmed, never chosen
 
     final second = await wallet.send(wallet.recipient, 50);
-    expect(wallet.paidTo(wallet.recipient), 50 * _koinu,
+    expect(wallet.paidTo(wallet.recipient), 50 * _shorsPerSoq,
         reason: 'first: $first; second: ${second ?? 'success'}; the '
             'recipient is paid by ${wallet.gateway.relayed.length} '
             'transactions');

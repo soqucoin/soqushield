@@ -23,7 +23,7 @@ const int kAssetTypeUsdsoq = 0x01;
 const int kOpWitnessV1 = 0x51; // Dilithium single-key
 const int kOpWitnessV7 = 0x57; // USDSOQ holding (0x50 + 7)
 
-/// Witness versions this wallet will send funds to.
+/// Witness versions this wallet will send funds to on [network].
 ///
 /// ⛔ WHY AN ALLOWLIST AND NOT JUST A LENGTH CHECK. Every Soqucoin witness
 /// version shares the same HRP (`sq` / `ssq`), so checking only the HRP and the
@@ -41,16 +41,33 @@ const int kOpWitnessV7 = 0x57; // USDSOQ holding (0x50 + 7)
 ///   v5 — USDSOQ authority marker.  } only usable where the USDSOQ
 ///   v7 — USDSOQ holding.           } deployment is active.
 ///
-/// ⛔ Do NOT widen this set because a version "exists" or because an opcode for
-/// it is active. Add one only when its consensus rule makes outputs of that
-/// version require a real authorization to spend. v2 (PAT attestation) must
-/// never be added: PAT commits to signatures rather than verifying them, so a
-/// v2 output authorizes nothing (bead pat-v2-anyone-can-spend-ae6u).
-const Set<int> kSupportedWitnessVersions = {1, 5, 7};
+/// The set is per network because those rules are. The USDSOQ deployment is
+/// active on stagenet and not on mainnet, so on mainnet nothing makes a v5 or
+/// v7 output require an authorization to spend and the set is v1 alone.
+///
+/// A set is a constant and follows no deployment. If the USDSOQ deployment is
+/// ever scheduled on mainnet, the mainnet set stays v1 alone until the rule is
+/// active there: between the schedule and the activation a v5 or v7 output is
+/// still anyone's to spend. 5 and 7 join the mainnet set in a release made
+/// after the activation, and the sets pinned in
+/// test/witness_version_pin_test.dart change with it. Nodes refuse to relay
+/// an output at a version with no active rule, but that is their policy and
+/// not consensus, so the wallet does not count on it.
+///
+/// ⛔ Do NOT widen a set because a version "exists" or because an opcode for
+/// it is active. Add one only when its consensus rule, on THAT network, makes
+/// outputs of that version require a real authorization to spend. v2 (PAT
+/// attestation) must never be added: PAT commits to signatures rather than
+/// verifying them, so a v2 output authorizes nothing (bead
+/// pat-v2-anyone-can-spend-ae6u).
+Set<int> supportedWitnessVersions(SoqNetwork network) => switch (network) {
+      SoqNetwork.mainnet => const {1},
+      SoqNetwork.stagenet => const {1, 5, 7},
+    };
 
-/// Whether this wallet will send funds to the given witness version.
-bool isSupportedWitnessVersion(int witnessVersion) =>
-    kSupportedWitnessVersions.contains(witnessVersion);
+/// Whether this wallet will send funds to [witnessVersion] on [network].
+bool isSupportedWitnessVersion(int witnessVersion, SoqNetwork network) =>
+    supportedWitnessVersions(network).contains(witnessVersion);
 
 /// Builds and signs Soqucoin transactions using ML-DSA-44 (Dilithium).
 ///
@@ -60,14 +77,10 @@ bool isSupportedWitnessVersion(int witnessVersion) =>
 ///   - CTxOut includes nVisibility and nAssetType (Soqucoin extension)
 ///   - ML-DSA-44 signatures are 2420 bytes (vs ECDSA ~72 bytes)
 ///
-/// The scriptSig for a PQ spend is:
-///   [2420-byte DilithiumSig] [1312-byte DilithiumPubKey]
-///
-/// The scriptPubKey for a PQ address is:
-///   OP_DUP OP_HASH160 [20-byte pubKeyHash] OP_EQUALVERIFY OP_CHECKSIG
-///
-/// Note: The node's PQ-aware OP_CHECKSIG validates ML-DSA-44 signatures.
-///
+/// The witness of a spend is two items, the signature with its hash type
+/// (2,421 bytes) and the public key with its prefix (1,313 bytes); the
+/// scriptSig is empty. The scriptPubKey of an address is its witness
+/// version and a 32-byte program.
 class TxBuilder {
   final RpcService _rpc;
   final UtxoService _utxoService;
@@ -80,49 +93,148 @@ class TxBuilder {
   TxBuilder(this._rpc, this._utxoService,
       {this.inputCheckDeadline = const Duration(seconds: 60)});
 
-  /// minrelaytxfee, in koinu per kB: 0.001 SOQ/kB.
-  static const int minRelayFeeSatPerKb = 100000;
+  /// The least rate a send is priced at, in shors per kB of virtual size:
+  /// 0.01 SOQ/kB, the node's -blockmintxfee (RECOMMENDED_MIN_TX_FEE in its
+  /// policy.h). It is the lowest rate a node's block assembly takes outside
+  /// the space it keeps for priority, the rate the node's own wallet pays,
+  /// and ten times the rate a node relays from. A rate under it, from a
+  /// node with no estimate or from any other answer, is priced as this one.
+  static const int minFeeRateSatPerKb = 1000000;
 
-  /// Change at or under this, in koinu, is not paid out: it stays in the
+  /// [minFeeRateSatPerKb] in SOQ/kB, as a rate is handed to a send.
+  static const double minFeeRateSoqPerKb = minFeeRateSatPerKb / 100000000;
+
+  /// The virtual byte added to a transaction's virtual size before its fee
+  /// is computed, so a rounding difference against a node's own size never
+  /// leaves a send one shor under a floor (the SDK's tx.FeeMarginVBytes).
+  static const int feeMarginVBytes = 1;
+
+  /// The most shors one transaction carries: 20 billion SOQ, the node's
+  /// MAX_MONEY. A fee is never priced above it.
+  static const int maxMoneySat = 2000000000000000000;
+
+  /// The node's soft dust limit, in shors: 0.01 SOQ. A node takes a
+  /// transaction from a peer only when its fee covers this much more for
+  /// each output under the limit, which the fee here is not priced for, and
+  /// it refuses an address output under 279,500 shors as non-standard.
+  /// Change under the limit is therefore not paid out: it stays in the
   /// transaction as fee. The quote counts it, as the builder's check of the
   /// fee paid does.
-  static const int dustSat = 100000;
+  ///
+  /// It is also the least a send carries: the wallet's own floor, set at the
+  /// node's soft dust limit (DEFAULT_DUST_LIMIT, COIN / 100, in the node's
+  /// policy.h). Under 279,500 shors the node refuses a payee output at
+  /// broadcast. From there to the limit a peer takes the transaction only
+  /// when its fee covers the limit once more: a send from one coin whose
+  /// change is paid out does not pay that at the least rate, and one whose
+  /// change under the limit is left as fee can (one coin of 2,100,000 shors
+  /// sending 900,000 pays 1,200,000, and peers relay it). The floor refuses
+  /// both, so it refuses some sends a peer would relay. A send of less is
+  /// refused with [AmountBelowMinimumException].
+  static const int softDustSat = 1000000;
 
-  /// The fee, in koinu, a transaction of [inputCount] inputs and
-  /// [outputCount] outputs pays at [feeRateSatPerKb], floored at
-  /// minrelaytxfee. The one function every fee figure comes from: the send
-  /// screen's quote, coin selection, the change arithmetic and the bound.
+  /// The fee, in shors, a transaction of [inputCount] inputs and
+  /// [outputCount] outputs pays at [feeRateSatPerKb], a rate per kB of
+  /// virtual size, and at no less than [minFeeRateSatPerKb]. The one
+  /// function every fee figure comes from: the send screen's quote, coin
+  /// selection, the change arithmetic and the bound.
+  ///
+  /// A node charges for the virtual size, a quarter of the weight, in which
+  /// the witness counts once and the rest four times. The size priced is
+  /// [virtualSizeFor] and [feeMarginVBytes], as the SDK prices a payment
+  /// (tx.Transaction.EstimateFee). An input signed with ML-DSA-44 is 3,782
+  /// bytes and about 976 virtual bytes, 976,000 shors of fee at the least
+  /// rate, which is why the count matters.
   static int feeSatFor({
     required int feeRateSatPerKb,
     required int inputCount,
     required int outputCount,
   }) {
-    // Base tx overhead: ~10 bytes (version + locktime + vin/vout counts)
-    // Each input: ~3,750 bytes (txid:32 + vout:4 + scriptSig:~3,734 + seq:4)
-    //   scriptSig = push(sig:2420) + push(pubkey:1312) + varint headers
-    // Each output: ~34 bytes (value:8 + scriptPubKey:~26)
-    // PQ transactions are far larger than ECDSA ones — an input costs about
-    // 375,000 koinu of fee at the floor, which is why the count matters.
-    final size = 10 + (inputCount * 3750) + (outputCount * 34);
-    final atRate = ((feeRateSatPerKb * size) / 1000).ceil();
-    final floor = ((minRelayFeeSatPerKb * size) / 1000).ceil();
-    return atRate < floor ? floor : atRate;
+    final priced =
+        virtualSizeFor(inputCount: inputCount, outputCount: outputCount) +
+            feeMarginVBytes;
+    final rate = feeRateSatPerKb < minFeeRateSatPerKb
+        ? minFeeRateSatPerKb
+        : feeRateSatPerKb;
+    // ⛔ NO PRODUCT THAT WRAPS. A gateway can answer any rate, and the rate
+    // times the size is past 64 bits long before the fee is. So the rate is
+    // taken in two parts, its whole shors a virtual byte and the thousandths
+    // left over, and neither product can wrap: the fee is exact, in whole
+    // shors rounded up, up to the most a transaction carries, and is held
+    // there. It never wraps into a figure that is small, or under nothing.
+    final wholeSat = rate ~/ 1000;
+    if (wholeSat > maxMoneySat ~/ priced) return maxMoneySat;
+    final feeSat =
+        wholeSat * priced + ((rate % 1000) * priced + 999) ~/ 1000;
+    return feeSat > maxMoneySat ? maxMoneySat : feeSat;
   }
 
   /// The most fee a send pays when its caller states no bound: the standard
-  /// two-input, two-output transaction at the relay floor, 757,800 koinu.
+  /// two-input, two-output transaction at the least rate, 2,050,000 shors.
   /// A send that would pay more has to carry the figure a screen showed for
   /// it, so no caller pays a fee nobody saw.
   static final int defaultMaxFeeSat = feeSatFor(
-    feeRateSatPerKb: minRelayFeeSatPerKb,
+    feeRateSatPerKb: minFeeRateSatPerKb,
     inputCount: 2,
     outputCount: 2,
   );
 
+  /// The heaviest transaction a send builds, in the weight a node's block
+  /// assembly counts in its standard lane: four times the virtual size.
+  ///
+  /// A node refuses at broadcast a transaction heavier than its lane that
+  /// pays less than its bulk rate, 10 SOQ/kB by default, which no fee here
+  /// is priced for. The default lane is 200,000. This is half of it: the
+  /// bound the node's own wallet holds (MAX_WALLET_TX_LANE_WEIGHT) and the
+  /// SDK's payment builder (tx.MaxTxLaneWeight), and the least lane a node
+  /// that runs a wallet starts with. A send whose coins would weigh more is
+  /// refused with [TooManyInputsException], and its amount is never lowered
+  /// to fit.
+  static const int maxTxLaneWeight = 100000;
+
+  /// The weight, as the standard lane counts it, of the transaction this
+  /// builder serializes for [inputCount] inputs and [outputCount] outputs,
+  /// while each count is under 253, which [maxTxLaneWeight] keeps them.
+  ///
+  /// Without the witness: the version (4), the two counts (1 each) and the
+  /// lock time (4); 41 an input (the outpoint 36, the empty scriptSig 1, the
+  /// sequence 4); 43 an output (the value 8, the script's length 1, the
+  /// script 34). The witness: the marker and the flag (2), and 3,741 an
+  /// input (the item count 1, the signature with its hash type 3 + 2,421,
+  /// the key with its prefix 3 + 1,313). The weight is four times the first
+  /// plus the second, and the lane rounds it up to whole virtual bytes.
+  static int laneWeightFor(
+      {required int inputCount, required int outputCount}) {
+    final withoutWitness = 10 + 41 * inputCount + 43 * outputCount;
+    final witness = 2 + 3741 * inputCount;
+    final weight = 4 * withoutWitness + witness;
+    return 4 * ((weight + 3) ~/ 4);
+  }
+
+  /// The virtual size of the transaction this builder serializes for
+  /// [inputCount] inputs and [outputCount] outputs, as a node sizes it for
+  /// its fee: a quarter of [laneWeightFor].
+  static int virtualSizeFor(
+          {required int inputCount, required int outputCount}) =>
+      laneWeightFor(inputCount: inputCount, outputCount: outputCount) ~/ 4;
+
+  /// The most inputs a transaction of [outputCount] outputs takes within
+  /// [maxTxLaneWeight]: 25 for the one to three outputs a send has.
+  static int maxInputsFor(int outputCount) {
+    var inputs = 0;
+    while (laneWeightFor(inputCount: inputs + 1, outputCount: outputCount) <=
+        maxTxLaneWeight) {
+      inputs++;
+    }
+    return inputs;
+  }
+
   /// The fee a SOQ send of [amountSat] pays at [feePerKb] from the coins the
   /// tracker holds now, with the inputs it takes. This is what the send
   /// screen shows, and the bound it then hands [sendTransaction] as
-  /// [maxFeeSat]. Null when the coins do not cover the amount and the fee.
+  /// [maxFeeSat]. Null when the coins do not cover the amount and the fee,
+  /// or cover it only in a transaction heavier than [maxTxLaneWeight], which
+  /// [sendTransaction] refuses: no quote, so no screen approves that send.
   FeeQuote? quoteSoqFee({required int amountSat, required double feePerKb}) {
     final feeRateSatPerKb = (feePerKb * 100000000).round();
     int feeFor(int inputCount) => feeSatFor(
@@ -136,11 +248,17 @@ class TxBuilder {
       assetType: AssetType.soq,
     );
     if (selected == null) return null;
+    // The largest coins were taken first, so no other choice of coins
+    // carries the amount in fewer inputs.
+    if (laneWeightFor(inputCount: selected.length, outputCount: 2) >
+        maxTxLaneWeight) {
+      return null;
+    }
     final feeSat = feeFor(selected.length);
     // Change under the dust threshold is dropped into the fee below, so the
     // quote counts it, as the builder's check of the fee paid does.
     final changeSat = Utxo.totalValueSat(selected) - amountSat - feeSat;
-    final droppedSat = changeSat > 0 && changeSat <= dustSat ? changeSat : 0;
+    final droppedSat = changeSat > 0 && changeSat < softDustSat ? changeSat : 0;
     return FeeQuote(
       amountSat: amountSat,
       feePerKb: feePerKb,
@@ -149,10 +267,44 @@ class TxBuilder {
     );
   }
 
+  /// The most one SOQ send carries at [feePerKb] from the coins the tracker
+  /// holds now: the largest amount [quoteSoqFee] quotes. It is the coins a
+  /// transaction within [maxTxLaneWeight] spends, the largest first, less
+  /// the fee of spending them; a coin worth less than the fee its input adds
+  /// is left out. Zero when no coin covers the fee of spending it.
+  SendCeiling soqSendCeiling({required double feePerKb}) {
+    final feeRateSatPerKb = (feePerKb * 100000000).round();
+    final coins = _utxoService.spendableSoq
+      ..sort((a, b) => b.valueSat.compareTo(a.valueSat));
+    final maxInputs = maxInputsFor(2);
+    var heldSat = 0;
+    var mostSat = 0;
+    var mostAtAnyWeightSat = 0;
+    for (var i = 0; i < coins.length; i++) {
+      heldSat += coins[i].valueSat;
+      final carriesSat = heldSat -
+          feeSatFor(
+            feeRateSatPerKb: feeRateSatPerKb,
+            inputCount: i + 1,
+            outputCount: 2, // recipient + change, as the quote prices
+          );
+      if (carriesSat > mostAtAnyWeightSat) mostAtAnyWeightSat = carriesSat;
+      if (i < maxInputs && carriesSat > mostSat) mostSat = carriesSat;
+    }
+    return SendCeiling(
+      mostSat: mostSat,
+      mostAtAnyWeightSat: mostAtAnyWeightSat,
+      heldSat: heldSat,
+    );
+  }
+
   /// Build, sign, and broadcast a transaction.
   ///
   /// Returns the transaction ID on success, or throws on failure.
   ///
+  /// [amountSat] is the amount in shors, a whole number of at least
+  /// [softDustSat]: it is the value of the recipient's output, as handed. No
+  /// amount reaches this method as a fraction of a coin.
   /// [feePerKb] is the rate the caller showed, so the fee is priced at the
   /// rate the person saw and the gateway is not asked a second time.
   /// [maxFeeSat] is the fee figure the caller showed: a selection that would
@@ -160,7 +312,7 @@ class TxBuilder {
   /// held to [defaultMaxFeeSat].
   Future<String> sendTransaction({
     required String toAddress,
-    required double amountSoq,
+    required int amountSat,
     required Uint8List secretKey,
     required Uint8List publicKey,
     required String myAddress,
@@ -169,7 +321,19 @@ class TxBuilder {
     AssetType assetType = AssetType.soq,
     bool confidential = false,
   }) async {
-    final amountSat = (amountSoq * 100000000).round();
+    // An output of zero shors or less pays nobody, whoever asks for it.
+    if (amountSat <= 0) {
+      throw ArgumentError.value(
+          amountSat, 'amountSat', 'A send carries at least one shor');
+    }
+    // ⛔ THE LEAST A SEND CARRIES, held here for every caller, before any
+    // request and before anything is signed. The amount is refused as it
+    // stands and never raised to the limit: the recipient's output below is
+    // [amountSat] or there is no transaction.
+    if (amountSat < softDustSat) {
+      throw AmountBelowMinimumException(
+          amountSat: amountSat, minimumSat: softDustSat);
+    }
 
     // 0. A broadcast whose reply was lost comes first. The network may hold
     // that transaction, and this send may well be the person trying it
@@ -201,8 +365,8 @@ class TxBuilder {
     // standard transaction at the floor when it showed none.
     final feeBoundSat = maxFeeSat ?? defaultMaxFeeSat;
 
-    /// The fee, in koinu, a transaction with [inputCount] inputs and
-    /// [outputCount] outputs would pay — floored at minrelaytxfee.
+    /// The fee, in shors, a transaction with [inputCount] inputs and
+    /// [outputCount] outputs would pay, at no less than the least rate.
     ///
     /// ⛔ THE SINGLE SOURCE OF FEE TRUTH for this send. Selection, the change
     /// arithmetic and the amount actually deducted all read THIS, so they
@@ -241,7 +405,8 @@ class TxBuilder {
           assetType: AssetType.usdsoq);
       if (u == null) {
         throw InsufficientFundsException(
-          available: _utxoService.usdsoqBalance, requested: amountSoq);
+          available: _utxoService.usdsoqBalance,
+          requested: amountSat / 100000000);
       }
       final s = _utxoService.selectUtxosForVariableFee(
         0,
@@ -274,10 +439,24 @@ class TxBuilder {
         // people hunting for funds that were never missing.
         throw InsufficientFundsException(
           available: _utxoService.soqBalanceSat / 100000000,
-          requested: amountSoq,
+          requested: amountSat / 100000000,
         );
       }
       selected = sel;
+    }
+
+    // ⛔ NO HEAVIER THAN ONE TRANSACTION MAY BE, held here for every caller,
+    // before a coin is reserved, a parent read or anything signed. Each
+    // selection above took the largest coins first, so no other choice of
+    // coins carries [amountSat] in fewer inputs. The send is refused as it
+    // stands: the amount is never lowered to what would fit, and no second
+    // transaction is made for the rest.
+    if (laneWeightFor(inputCount: selected.length, outputCount: outputCount) >
+        maxTxLaneWeight) {
+      throw TooManyInputsException(
+        inputCount: selected.length,
+        maxInputs: maxInputsFor(outputCount),
+      );
     }
 
     // SB-8: reserve the selected coins for the duration of this send so a
@@ -319,7 +498,8 @@ class TxBuilder {
         final soqChange = soqIn - actualFeeSat;
         if (usdsoqChange < 0) {
           throw InsufficientFundsException(
-            available: usdsoqIn / 100000000, requested: amountSoq);
+            available: usdsoqIn / 100000000,
+            requested: amountSat / 100000000);
         }
         if (soqChange < 0) {
           throw InsufficientFundsException(
@@ -344,7 +524,7 @@ class TxBuilder {
           ));
         }
         // SOQ fee change (subject to dust).
-        if (soqChange > dustSat) {
+        if (soqChange >= softDustSat) {
           outputs.add(_RawOutput(
             valueSat: soqChange,
             scriptPubKey: changeSpk,
@@ -358,7 +538,7 @@ class TxBuilder {
         if (changeSat < 0) {
           throw InsufficientFundsException(
             available: totalInputSat / 100000000,
-            requested: amountSoq + (actualFeeSat / 100000000),
+            requested: (amountSat + actualFeeSat) / 100000000,
           );
         }
         outputs.add(_RawOutput(
@@ -367,7 +547,7 @@ class TxBuilder {
           visibility: outputVisibility,
           assetType: kAssetTypeSoq,
         ));
-        if (changeSat > dustSat) {
+        if (changeSat >= softDustSat) {
           outputs.add(_RawOutput(
             valueSat: changeSat,
             scriptPubKey: changeSpk,
@@ -409,9 +589,14 @@ class TxBuilder {
       debugPrint('TxBuilder: Broadcasting ${signedTx.length ~/ 2} bytes');
       debugPrint('TxBuilder: Raw hex (first 200): ${signedTx.substring(0, signedTx.length.clamp(0, 200))}...');
 
-      // SB-6: once sendRawTransaction returns a txid, the funds have MOVED — the
-      // send has succeeded. Broadcast is its own try/catch; only a broadcast
-      // failure may propagate as a failed send.
+      // SB-6: once sendRawTransaction answers without an error, the funds have
+      // MOVED — the send has succeeded. Broadcast is its own try/catch; only a
+      // broadcast failure may propagate as a failed send.
+      //
+      // ⛔ The id is the builder's own, the hash of the bytes it signed. The
+      // reply's text is never the id: a gateway that answers with another
+      // transaction's id, or with any other string, cannot put it in the
+      // history or on the sent screen.
       //
       // ⛔ The signed bytes and their id are recorded BEFORE the request. A
       // reply that never arrives (a dropped connection, a proxy error, a
@@ -421,37 +606,35 @@ class TxBuilder {
       // ([refusedBytes]) means they did not enter the network, and the record
       // goes with it. The node already holding them (-27) is a send that went
       // through.
-      final pendingTxid = _txidFromUnsigned(unsignedTx);
+      final txid = _txidFromUnsigned(unsignedTx);
       await _utxoService.setPendingBroadcast(PendingBroadcast(
         hex: signedTx,
-        txid: pendingTxid,
+        txid: txid,
         toAddress: toAddress,
         amountSat: amountSat,
         createdAt: DateTime.now(),
       ));
-      String txid;
       try {
-        txid = await _rpc.sendRawTransaction(signedTx);
+        await _rpc.sendRawTransaction(signedTx);
         debugPrint('TxBuilder: Broadcast success — txid=$txid');
       } on RpcException catch (e) {
         debugPrint('TxBuilder: Broadcast FAILED — $e');
         debugPrint('TxBuilder: Full hex length=${signedTx.length ~/ 2}');
         if (e.code != -27) {
           if (!refusedBytes(e)) {
-            throw BroadcastReplyLostException(pendingTxid, e);
+            throw BroadcastReplyLostException(txid, e);
           }
-          await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+          await _utxoService.clearPendingBroadcast(txid, scope);
           rethrow;
         }
-        txid = pendingTxid;
         debugPrint('TxBuilder: the node already holds $txid; sent');
       } catch (e) {
         // A reply that came but cannot be read says nothing of the bytes.
         debugPrint('TxBuilder: Broadcast FAILED — $e');
-        throw BroadcastReplyLostException(pendingTxid,
+        throw BroadcastReplyLostException(txid,
             RpcException(code: -1, message: 'No usable reply: $e'));
       }
-      await _utxoService.clearPendingBroadcast(pendingTxid, scope);
+      await _utxoService.clearPendingBroadcast(txid, scope);
 
       // 7. Record in UTXO tracker — best-effort bookkeeping, in a SEPARATE
       // try/catch that can ONLY log. A decode/record error here must never flip
@@ -615,16 +798,15 @@ class TxBuilder {
   /// against it).
   Uint8List scriptPubKeyForAddress(String address) => _addressToScriptPubKey(address);
 
-  /// Estimate fee rate (SOQ/kB).
+  /// The fee rate (SOQ/kB) for a caller that states none: the node's
+  /// estimate, or the least rate when it does not answer. [feeSatFor]
+  /// prices no rate under the least, so a quote at the least rate and a
+  /// send that could not ask the node pay the same.
   Future<double> _estimateFee() async {
     try {
       return await _rpc.estimateSmartFee(6); // Target 6-block confirm
     } catch (_) {
-      // minrelaytxfee, the same floor estimateSmartFee itself falls back to
-      // when the node has no estimate. The old 0.01 SOQ/kB here was TEN TIMES
-      // that, so a transient RPC error quietly charged ten times the fee the
-      // Send screen had just quoted.
-      return 0.001;
+      return minFeeRateSoqPerKb;
     }
   }
 
@@ -634,6 +816,8 @@ class TxBuilder {
   ///   - v1 → OP_1 (0x51) — Dilithium single-key (SOQ or legacy USDSOQ)
   ///   - v5 → OP_5 (0x55) — USDSOQ authority marker
   ///   - v7 → OP_7 (0x57) — USDSOQ v7 holding
+  /// Only for a version in [supportedWitnessVersions] of the network this
+  /// builder sends on: v1 alone on mainnet.
   ///
   /// See: soqucoin-build/src/wallet/rpcwallet.cpp:145
   ///      WitnessV1ScriptHash dest(pubkeyHash);
@@ -653,12 +837,14 @@ class TxBuilder {
     // but this is the function that actually mints the scriptPubKey, so it
     // refuses too. Never build a script for a version this chain cannot spend.
     final witVer = decoded.witnessVersion;
-    if (!isSupportedWitnessVersion(witVer)) {
+    final network = _rpc.network;
+    if (!isSupportedWitnessVersion(witVer, network)) {
       throw ArgumentError(
         'Refusing to build a scriptPubKey for witness v$witVer: this chain does '
         'not spend that version, so the output would be anyone-can-spend '
-        '(bead pat-v2-anyone-can-spend-ae6u). Supported: '
-        '${kSupportedWitnessVersions.join(", ")}.',
+        '(bead pat-v2-anyone-can-spend-ae6u). Supported on '
+        '${network.displayName}: '
+        '${supportedWitnessVersions(network).join(", ")}.',
       );
     }
 
@@ -1125,12 +1311,13 @@ class TxBuilder {
       return 'Invalid witness program length: ${program.length} (expected 32)';
     }
 
-    // Reject witness versions this chain does not spend. A well-formed address
-    // at an unsupported version is NOT a valid Soqucoin destination: paying it
-    // creates an anyone-can-spend output whose funds any observer can sweep.
-    // Caught here, at validation time, so nothing reaches script construction.
+    // Reject witness versions this network does not spend. A well-formed
+    // address at an unsupported version is NOT a valid Soqucoin destination:
+    // paying it creates an anyone-can-spend output whose funds any observer
+    // can sweep. Caught here, at validation time, so nothing reaches script
+    // construction. The set is the network's: v5 and v7 pass on stagenet only.
     final witnessVersion = payload[0];
-    if (!isSupportedWitnessVersion(witnessVersion)) {
+    if (!isSupportedWitnessVersion(witnessVersion, network)) {
       return 'Unsupported address type (witness v$witnessVersion). '
           'Sending here would lose your funds. Soqucoin addresses are witness v1.';
     }
@@ -1443,6 +1630,35 @@ class FeeQuote {
   double get feeSoq => feeSat / 100000000;
 }
 
+/// The most one SOQ send carries from the coins held, as
+/// [TxBuilder.soqSendCeiling] reads it.
+class SendCeiling {
+  /// The largest amount one transaction sends, in shors; zero when no coin
+  /// covers the fee of spending it.
+  final int mostSat;
+
+  /// The largest amount the coins carry in one transaction of any weight,
+  /// in shors: the coins taken the largest first, less the fee of spending
+  /// them, leaving out a coin worth less than the fee its input adds. An
+  /// amount above it is more than the coins cover with the fee.
+  final int mostAtAnyWeightSat;
+
+  /// What the coins the wallet can spend now hold, in shors, before any
+  /// fee. What the wallet holds above it, with what the mempool moves
+  /// counted, no send can take yet.
+  final int heldSat;
+
+  /// Whether [TxBuilder.maxTxLaneWeight] is what holds [mostSat] down: the
+  /// wallet's coins would carry more in a heavier transaction.
+  bool get heldToWeight => mostAtAnyWeightSat > mostSat;
+
+  const SendCeiling({
+    required this.mostSat,
+    required this.mostAtAnyWeightSat,
+    required this.heldSat,
+  });
+}
+
 /// Thrown, before anything is signed, when the fee a send would pay is above
 /// the figure its caller showed (or above [TxBuilder.defaultMaxFeeSat] when
 /// it showed none).
@@ -1458,6 +1674,21 @@ class FeeAboveQuoteException implements Exception {
       'above the ${quotedSat / 100000000} SOQ shown';
 }
 
+/// Thrown, before any request and before anything is signed, when a send's
+/// amount is under the least a send carries ([TxBuilder.softDustSat]).
+class AmountBelowMinimumException implements Exception {
+  final int amountSat;
+  final int minimumSat;
+
+  const AmountBelowMinimumException(
+      {required this.amountSat, required this.minimumSat});
+
+  @override
+  String toString() =>
+      'AmountBelowMinimum: a send of $amountSat shors, and the least a send '
+      'carries is $minimumSat shors';
+}
+
 /// Thrown, before anything is signed, when a coin's reported value is not the
 /// value its parent transaction holds, or the parent cannot be read.
 class InputValueMismatchException implements Exception {
@@ -1470,6 +1701,22 @@ class InputValueMismatchException implements Exception {
   String toString() =>
       'InputValueMismatch: the value reported for coin $txid:$vout is not '
       'the value its parent transaction holds';
+}
+
+/// Thrown, before a coin is reserved, a parent read or anything signed, when
+/// the coins a send takes would make a transaction heavier than
+/// [TxBuilder.maxTxLaneWeight].
+class TooManyInputsException implements Exception {
+  final int inputCount;
+  final int maxInputs;
+
+  const TooManyInputsException(
+      {required this.inputCount, required this.maxInputs});
+
+  @override
+  String toString() =>
+      'TooManyInputs: the send takes $inputCount coins, and one transaction '
+      'spends $maxInputs at most';
 }
 
 /// Thrown when the wallet doesn't have enough UTXOs for a transaction.

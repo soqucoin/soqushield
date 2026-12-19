@@ -201,7 +201,7 @@ void main() {
       try {
         await TxBuilder(rpc, utxos).sendTransaction(
           toAddress: _address,
-          amountSoq: amount,
+          amountSat: (amount * _k).round(),
           secretKey: sk,
           publicKey: pk,
           myAddress: _address,

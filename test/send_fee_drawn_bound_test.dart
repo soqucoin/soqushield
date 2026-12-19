@@ -37,7 +37,7 @@ import 'lite_test_support.dart';
 
 const _address =
     'sq1p3j6nd46xrh8vl8ac86x8sm4dlynv95ckpyn5y4d46kte8js05k2qarf5vn';
-const _koinu = 100000000;
+const _shorsPerSoq = 100000000;
 
 /// A wallet that keeps one rate, written by each rate request when it
 /// answers, and prices every quote at it. A one-input send is 3.8 kB here.
@@ -72,21 +72,21 @@ class _OneRateWallet extends MockWalletNotifier {
   }
 
   @override
-  FeeQuote? quoteFee(double amount) {
+  FeeQuote? quoteFee({required int amountSat}) {
     final rate = _feePerKb;
     if (rate == null) return null;
     return FeeQuote(
-      amountSat: (amount * _koinu).round(),
+      amountSat: amountSat,
       feePerKb: rate,
       inputCount: 1,
-      feeSat: (rate * 3.8 * _koinu).round(),
+      feeSat: (rate * 3.8 * _shorsPerSoq).round(),
     );
   }
 
   @override
   Future<String> sendTransaction({
     required String toAddress,
-    required double amount,
+    required int amountSat,
     double? feePerKb,
     int? maxFeeSat,
   }) async {
@@ -210,7 +210,7 @@ void main() {
       isEmpty,
       reason:
           'the screen showed 0.0038 SOQ at the tap and the send was bound to '
-          '${wallet.approvals.isEmpty ? 'nothing' : wallet.approvals.single.$2 / _koinu} SOQ',
+          '${wallet.approvals.isEmpty ? 'nothing' : wallet.approvals.single.$2 / _shorsPerSoq} SOQ',
     );
     expect(
       find.textContaining('network fee changed'),
@@ -260,7 +260,7 @@ void main() {
     secureStore['soq_mainnet_switch_v1'] = 'kept';
 
     final parents = TestParents();
-    final coin = parents.pay(100 * _koinu, '5120${'bb' * 32}');
+    final coin = parents.pay(100 * _shorsPerSoq, '5120${'bb' * 32}');
     final rateReplies = <Completer<double>>[];
     http.Response ok(Object m) => http.Response(jsonEncode(m), 200);
     final client = MockClient((req) async {
@@ -269,7 +269,7 @@ void main() {
         if (p.startsWith('/api/v2/multi-balance/')) {
           return ok({
             'soq': {
-              'confirmed': 100 * _koinu,
+              'confirmed': 100 * _shorsPerSoq,
               'unconfirmed': 0,
               'confirmed_soq': 100.0,
               'unconfirmed_soq': 0.0,
@@ -283,7 +283,7 @@ void main() {
               {
                 'txid': coin,
                 'vout': 0,
-                'value': 100 * _koinu,
+                'value': 100 * _shorsPerSoq,
                 'value_soq': 100.0,
                 'height': 100,
               },
@@ -334,24 +334,24 @@ void main() {
     final up = notifier.refreshFeeRate();
     await _settle(2);
     expect(rateReplies, hasLength(2));
-    rateReplies[1].complete(0.001);
-    expect(await up, 0.001);
-    final shown = notifier.quoteFee(50)!;
+    rateReplies[1].complete(0.02);
+    expect(await up, 0.02);
+    final shown = notifier.quoteFee(amountSat: 50 * _shorsPerSoq)!;
 
     rateReplies[0].complete(1.0);
     final leftRate = await left;
-    final atTap = notifier.quoteFee(50)!;
+    final atTap = notifier.quoteFee(amountSat: 50 * _shorsPerSoq)!;
 
     expect(
       atTap.feeSat,
       shown.feeSat,
       reason:
-          'the quote drawn was ${shown.feeSat / _koinu} SOQ; the quote '
-          'the tap takes is ${atTap.feeSat / _koinu} SOQ',
+          'the quote drawn was ${shown.feeSat / _shorsPerSoq} SOQ; the quote '
+          'the tap takes is ${atTap.feeSat / _shorsPerSoq} SOQ',
     );
     expect(
       leftRate,
-      0.001,
+      0.02,
       reason: 'the earlier request returns the rate kept',
     );
   });
