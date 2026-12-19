@@ -50,9 +50,9 @@ class _MainnetSwitchNotice extends StatelessWidget {
       'Your pool pays the address saved in your pool settings, which may '
       'belong to a different wallet than this one. To receive payouts in '
       'this app, save this wallet\'s address in your pool settings. To use '
-      'the SOQUPOOL console wallet here instead, save this wallet\'s 24 words '
-      'first, then wipe it in Settings and restore the console wallet\'s '
-      'words. Stagenet is still available in Settings.';
+      'a wallet you made elsewhere, open Settings, then Wallets on this '
+      'device, and import it from its recovery phrase. This wallet stays on '
+      'the device. Stagenet is still available in Settings.';
 
   @override
   Widget build(BuildContext context) {
