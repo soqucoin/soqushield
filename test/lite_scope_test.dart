@@ -967,6 +967,24 @@ void main() {
       await _tearDownTree(tester);
     });
 
+    testWidgets('sends a wallet made elsewhere to the Wallets row of Settings, and names no wipe and no pool', (tester) async {
+      final n = _NoticeNotifier(_wallet(SoqNetwork.mainnet, _mainnetAddress).copyWith(mainnetSwitchNotice: true));
+      await tester.pumpWidget(_scopedNotice(n, const MaterialApp(home: HomePilotScreen())));
+      await settle(tester);
+      final text = tester
+          .widget<Text>(find.descendant(of: find.byKey(card), matching: find.textContaining('opens on Mainnet')))
+          .data!;
+      // The row the notice names is the row Settings shows.
+      const row = 'Wallets on this device';
+      expect(text, contains(row));
+      expect(_read('lib/screens/settings/settings_pilot_screen.dart'), contains("'$row'"));
+      // An import leaves the open wallet on the device, so the notice asks
+      // for no wipe. The pool it named closed on 20 November 2026.
+      expect(text.toLowerCase(), isNot(contains('wipe')));
+      expect(text.toLowerCase(), isNot(contains('soqupool')));
+      await _tearDownTree(tester);
+    });
+
     testWidgets('stays hidden on Stagenet even while the move is undismissed', (tester) async {
       final n = _NoticeNotifier(_wallet(SoqNetwork.stagenet, _stagenetAddress).copyWith(mainnetSwitchNotice: true));
       await tester.pumpWidget(_scopedNotice(n, const MaterialApp(home: HomePilotScreen())));
