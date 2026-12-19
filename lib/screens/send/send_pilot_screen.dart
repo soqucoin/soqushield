@@ -499,9 +499,16 @@ class _SendPilotScreenState extends ConsumerState<SendPilotScreen>
         ? ref.read(walletProvider.notifier).sendCeiling()
         : null;
     if (quote == null) {
+      // ⛔ THE MOST IS NAMED HERE ON THE CONDITION OF THE BRANCH BELOW: only
+      // when the next tap takes it as an amount. Over coins the balance
+      // figure no longer counts, the most one send carries is more than the
+      // balance covers, and the branch below answers with a figure it does
+      // cover, or with none.
       if (ceiling != null &&
           ceiling.heldToWeight &&
-          amountSat > ceiling.mostSat) {
+          amountSat > ceiling.mostSat &&
+          (ceiling.mostSat < TxBuilder.softDustSat ||
+              _nextTapTakes(ceiling.mostSat, wallet.balance))) {
         setState(() => _inFlight = false);
         final ticker = wallet.network.ticker;
         _showError(ceiling.mostSat < TxBuilder.softDustSat
