@@ -9,6 +9,11 @@
 // a real provider against a gateway that answers as the indexer and the node
 // do, and read the two figures after a send, across the refresh that follows
 // it, through the fast refresh, and after the node fallback.
+//
+// A refresh runs beside a send. The later cases hold the send at the point
+// where its transaction is on the network and the builder has not returned,
+// and let a refresh read the balance, the coins or the history there. The
+// last ones lose the reply to the broadcast, and send the payment again.
 
 import 'dart:async';
 import 'dart:convert';
@@ -23,6 +28,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:soqushield/models/wallet_keys.dart';
 import 'package:soqushield/providers/wallet_provider.dart';
+import 'package:soqushield/services/tx_builder.dart';
 import 'package:soqushield/services/tx_parser.dart';
 
 import 'lite_test_support.dart';
@@ -40,7 +46,7 @@ int _sat(double soq) => (soq * _shorsPerSoq).round();
 /// included. The unconfirmed figure is what the mempool moves: the change it
 /// pays [address] less the coins it spends. The unspent list drops a coin
 /// once a broadcast spends it and lists the change at height 0. The history
-/// stays empty: the cases read the two figures only.
+/// stays empty unless [historyListsMempool] is set.
 ///
 /// The node answers `gettxout` as a node does: a confirmed coin until the
 /// mempool spends it, and the change of a mempool transaction with no
@@ -83,6 +89,33 @@ class _Gateway {
   /// [tipHold].
   Completer<void>? tipHold;
   Completer<void>? tipAsked;
+
+  /// When set, the next `decoderawtransaction` completes [decodeAsked] and
+  /// waits for [decodeHold]: the broadcast is on the network and the builder
+  /// has not returned.
+  Completer<void>? decodeHold;
+  Completer<void>? decodeAsked;
+
+  /// When set, the next balance is read as the indexer holds it then,
+  /// completes [balanceAsked], and is answered once [balanceHold] completes.
+  Completer<void>? balanceHold;
+  Completer<void>? balanceAsked;
+
+  /// While true the bridge lists the mempool's transactions in the history
+  /// and hands back their bytes.
+  bool historyListsMempool = false;
+
+  /// The bytes of each broadcast, by txid.
+  final _broadcast = <String, String>{};
+
+  /// When set, the next broadcast enters the mempool, completes
+  /// [broadcastAsked] and is answered once [broadcastHold] completes.
+  Completer<void>? broadcastHold;
+  Completer<void>? broadcastAsked;
+
+  /// When true, the next broadcast enters the mempool and its reply never
+  /// arrives.
+  bool loseBroadcastReply = false;
 
   /// A block: every transaction in the mempool confirms.
   void mine() {
@@ -129,9 +162,43 @@ class _Gateway {
                 return _ok(parents.answer(params));
               case 'sendrawtransaction':
                 final tx = TxParser.parse(params.first as String);
-                mempool.add(tx);
+                // A node takes a transaction once, and answers -27 to bytes
+                // it holds already.
+                final held = _broadcast.containsKey(tx.txid);
+                if (!held) {
+                  mempool.add(tx);
+                  _broadcast[tx.txid] = params.first as String;
+                }
+                final broadcastHeld = broadcastHold;
+                if (broadcastHeld != null) {
+                  broadcastHold = null;
+                  broadcastAsked?.complete();
+                  await broadcastHeld.future;
+                }
+                if (loseBroadcastReply) {
+                  loseBroadcastReply = false;
+                  throw http.ClientException(
+                      'Connection closed before full header was received');
+                }
+                if (held) {
+                  return http.Response(
+                      jsonEncode({
+                        'result': null,
+                        'error': {
+                          'code': -27,
+                          'message': 'transaction already in mempool',
+                        },
+                      }),
+                      500);
+                }
                 return _result(tx.txid);
               case 'decoderawtransaction':
+                final decodeHeld = decodeHold;
+                if (decodeHeld != null) {
+                  decodeHold = null;
+                  decodeAsked?.complete();
+                  await decodeHeld.future;
+                }
                 final tx = TxParser.parse(params.first as String);
                 return _result({
                   'txid': tx.txid,
@@ -179,7 +246,7 @@ class _Gateway {
         final p = req.url.path;
         if (p == '/api/v2/multi-balance/$address') {
           final sat = confirmed.values.fold<int>(0, (s, v) => s + v);
-          return _ok({
+          final answer = _ok({
             'soq': {
               'confirmed': sat,
               'unconfirmed': _unconfirmed + incoming,
@@ -187,6 +254,13 @@ class _Gateway {
               'unconfirmed_soq': (_unconfirmed + incoming) / _shorsPerSoq,
             }
           });
+          final balanceHeld = balanceHold;
+          if (balanceHeld != null) {
+            balanceHold = null;
+            balanceAsked?.complete();
+            await balanceHeld.future;
+          }
+          return answer;
         }
         if (p == '/api/v2/tip') {
           final hold = tipHold;
@@ -223,7 +297,19 @@ class _Gateway {
             ]
           });
         }
+        if (p == '/api/v2/history/$address' && historyListsMempool) {
+          return _ok({
+            'transactions': [
+              for (final tx in mempool)
+                {'txid': tx.txid, 'height': 0, 'confirmed': false},
+            ]
+          });
+        }
         if (p.startsWith('/api/v2/history/')) return _ok({'transactions': []});
+        if (historyListsMempool && p.startsWith('/api/v2/tx/')) {
+          final raw = _broadcast[p.substring('/api/v2/tx/'.length)];
+          if (raw != null) return _ok({'data': raw});
+        }
         return http.Response('not found', 404);
       });
 }
@@ -518,5 +604,248 @@ void main() {
     expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
         reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
             'shows ${s.displayBalance}');
+  });
+
+  /// Starts a send of [amount] SOQ and returns once its transaction is on
+  /// the network and the builder waits for the decoder: the send, to await,
+  /// and what releases it.
+  Future<(Future<int>, Completer<void>)> sendHeldAfterBroadcast(
+      double amount) async {
+    final hold = gateway.decodeHold = Completer<void>();
+    final asked = gateway.decodeAsked = Completer<void>();
+    final sending = send(amount);
+    await asked.future;
+    expect(gateway.mempool, hasLength(1), reason: 'the broadcast is out');
+    return (sending, hold);
+  }
+
+  test('a refresh that reads the balance after the broadcast and before the '
+      'send returns leaves the send taken off once', () async {
+    await open([10 * _shorsPerSoq]);
+    final (sending, hold) = await sendHeldAfterBroadcast(1.0);
+
+    // The indexer holds the send in its mempool, and its pair has the send
+    // off already. The history does not list it, so the send, when it
+    // returns, takes itself off.
+    await wallet().refreshBalance();
+    hold.complete();
+    final out = await sending;
+
+    final s = state();
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+  });
+
+  test('with the balance service down, a refresh that falls back to the node '
+      'after the broadcast and before the send returns leaves the send '
+      'taken off once', () async {
+    await open([10 * _shorsPerSoq]);
+    final (sending, hold) = await sendHeldAfterBroadcast(1.0);
+
+    // The node holds the send in its mempool: the tracker drops the coin it
+    // spent, and the change is not recorded yet.
+    gateway.bridgeDown = true;
+    await wallet().refreshBalance();
+    hold.complete();
+    final out = await sending;
+
+    final s = state();
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+  });
+
+  test('a refresh that read the balance before the send and lists the send '
+      'in the history before the send returns leaves the send taken off '
+      'once, in one row', () async {
+    await open([10 * _shorsPerSoq]);
+    gateway.historyListsMempool = true;
+
+    // The refresh has the balance, from before the send, and waits for the
+    // tip.
+    final tipHold = gateway.tipHold = Completer<void>();
+    final tipAsked = gateway.tipAsked = Completer<void>();
+    final refresh = wallet().refreshBalance();
+    await tipAsked.future;
+
+    // The send is on the network. The refresh goes on, finds it in the
+    // history and lists it, and ends before the send returns.
+    final (sending, hold) = await sendHeldAfterBroadcast(1.0);
+    final txid = gateway.mempool.single.txid;
+    tipHold.complete();
+    await refresh;
+    expect(state().recentTransactions.map((t) => t.txid), contains(txid),
+        reason: 'the history sync listed the send');
+
+    hold.complete();
+    final out = await sending;
+
+    final s = state();
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+    final rows = s.recentTransactions.where((t) => t.txid == txid).toList();
+    expect(rows, hasLength(1));
+    expect(rows.single.type, TxType.sent);
+    expect(rows.single.amount, 1.0);
+  });
+
+  test('a balance asked before the send and answered after it leaves the '
+      'home figure where the send put it', () async {
+    await open([10 * _shorsPerSoq]);
+
+    // The indexer reads the balance before the send, and its answer is on
+    // its way while the send is made.
+    final hold = gateway.balanceHold = Completer<void>();
+    final asked = gateway.balanceAsked = Completer<void>();
+    final refresh = wallet().refreshBalance();
+    await asked.future;
+
+    final out = await send(1.0);
+    hold.complete();
+    await refresh;
+
+    final s = state();
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+  });
+
+  test('control: the refresh after such a send writes the indexer\'s pair '
+      'again', () async {
+    await open([10 * _shorsPerSoq]);
+    final (sending, hold) = await sendHeldAfterBroadcast(1.0);
+    await wallet().refreshBalance();
+    hold.complete();
+    final out = await sending;
+
+    // 5 SOQ on its way in, which only the indexer's pair counts.
+    gateway.incoming = 5 * _shorsPerSoq;
+    await wallet().refreshBalance();
+
+    final s = state();
+    expect(_sat(s.balance), 10 * _shorsPerSoq);
+    expect(_sat(s.pendingBalance), 5 * _shorsPerSoq - out);
+  });
+
+  /// What a send of [amount] SOQ takes, in shors, at the quote the screen
+  /// would draw now, and the send itself at that quote, to make and to make
+  /// again.
+  Future<(int, Future<String> Function())> quoted(double amount) async {
+    await wallet().refreshFeeRate();
+    final quote = wallet().quoteFee(amountSat: _sat(amount))!;
+    return (
+      _sat(amount) + quote.feeSat,
+      () => wallet().sendTransaction(
+            toAddress: recipient,
+            amountSat: _sat(amount),
+            feePerKb: quote.feePerKb,
+            maxFeeSat: quote.feeSat,
+          ),
+    );
+  }
+
+  /// Home shows [sat] shors, and the history holds [txid] once, as a send
+  /// of [amount] SOQ.
+  void expectOnce(int sat, String txid, double amount) {
+    final s = state();
+    expect(_sat(s.displayBalance), sat,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+    final rows = s.recentTransactions.where((t) => t.txid == txid).toList();
+    expect(rows, hasLength(1));
+    expect(rows.single.type, TxType.sent);
+    expect(rows.single.amount, amount);
+  }
+
+  test('a broadcast whose reply is lost, read and listed by a refresh while '
+      'its send was under way, is off the home figure once: after the send '
+      'that failed, and after the payment is sent again', () async {
+    await open([10 * _shorsPerSoq]);
+    gateway.historyListsMempool = true;
+    final (out, sendOnce) = await quoted(1.0);
+
+    // The transaction is on the network and the node has not answered. A
+    // refresh reads the balance, which counts it, and lists it.
+    gateway.loseBroadcastReply = true;
+    final hold = gateway.broadcastHold = Completer<void>();
+    final asked = gateway.broadcastAsked = Completer<void>();
+    final failed = expectLater(
+        sendOnce(), throwsA(isA<BroadcastReplyLostException>()));
+    await asked.future;
+    final txid = gateway.mempool.single.txid;
+    await wallet().refreshBalance();
+    expect(state().recentTransactions.map((t) => t.txid), contains(txid),
+        reason: 'the history sync listed the send');
+
+    // The reply is lost: the send fails and takes nothing off itself.
+    hold.complete();
+    await failed;
+    await settled();
+    expectOnce(10 * _shorsPerSoq - out, txid, 1.0);
+
+    // The same payment again: the builder hands back the broadcast on
+    // record, and nothing is sent or taken off a second time.
+    expect(await sendOnce(), txid);
+    await settled();
+    expect(gateway.mempool, hasLength(1));
+    expectOnce(10 * _shorsPerSoq - out, txid, 1.0);
+  });
+
+  test('a broadcast whose reply is lost, counted by a refresh before the '
+      'payment is sent again and listed while that send is under way, is '
+      'off the home figure once', () async {
+    await open([10 * _shorsPerSoq]);
+    final (out, sendOnce) = await quoted(1.0);
+
+    gateway.loseBroadcastReply = true;
+    await expectLater(
+        sendOnce(), throwsA(isA<BroadcastReplyLostException>()));
+    final txid = gateway.mempool.single.txid;
+
+    // A refresh reads the balance, which counts the transaction. The
+    // history does not list it yet.
+    await wallet().refreshBalance();
+    var s = state();
+    expect(_sat(s.displayBalance), 10 * _shorsPerSoq - out,
+        reason: 'balance ${s.balance}, pending ${s.pendingBalance}: Home '
+            'shows ${s.displayBalance}');
+    expect(s.recentTransactions.map((t) => t.txid), isNot(contains(txid)));
+
+    // The same payment again, held where the builder sends the bytes on
+    // record a second time. A refresh lists the transaction now.
+    gateway.historyListsMempool = true;
+    final hold = gateway.broadcastHold = Completer<void>();
+    final asked = gateway.broadcastAsked = Completer<void>();
+    final again = sendOnce();
+    await asked.future;
+    await wallet().refreshBalance();
+    s = state();
+    expect(s.recentTransactions.map((t) => t.txid), contains(txid),
+        reason: 'the history sync listed the send');
+
+    hold.complete();
+    expect(await again, txid);
+    await settled();
+    expect(gateway.mempool, hasLength(1));
+    expectOnce(10 * _shorsPerSoq - out, txid, 1.0);
+  });
+
+  test('control: a broadcast whose reply is lost, sent again before any '
+      'refresh, is off the home figure once', () async {
+    await open([10 * _shorsPerSoq]);
+    final (out, sendOnce) = await quoted(1.0);
+
+    gateway.loseBroadcastReply = true;
+    await expectLater(
+        sendOnce(), throwsA(isA<BroadcastReplyLostException>()));
+    final txid = gateway.mempool.single.txid;
+    expect(state().displayBalance, 10.0,
+        reason: 'a send whose reply is lost takes nothing off itself');
+
+    expect(await sendOnce(), txid);
+    expect(gateway.mempool, hasLength(1));
+    expectOnce(10 * _shorsPerSoq - out, txid, 1.0);
   });
 }
