@@ -1,3 +1,5 @@
 Diese Version ersetzt die Karte SOQUPOOL im Tab Network. Dieser Pool wurde am 20. November 2026 geschlossen. Die neue Karte POOLS zeigt jeden Pool, der in den letzten 1.440 Blöcken einen Block gefunden hat, mit seinem Anteil und seiner Blockzahl. Außerdem trägt die App das neue Soqucoin-Zeichen: im App-Symbol, auf dem Startbildschirm und neben SOQ auf Home, in den Farben der Marke.
 
 Du kannst eine Wallet jetzt aus der verschlüsselten Backup-Datei wiederherstellen, die Settings schreibt. Die App fragt nach dem Passwort des Backups. Ein Betrag mit Dezimalkomma, etwa 12,5, wird so gelesen, wie er geschrieben ist. Um die Wiederherstellungsphrase einer gespeicherten Wallet zu zeigen, fragt die App jetzt nach deinem Code oder deiner Biometrie. Außerdem behebt diese Version Fehler beim Senden, in Activity und bei der App-Sperre.
+
+Beim Senden fällt jetzt eine höhere Netzwerkgebühr an. Das Senden kostet mindestens etwa 0,01 SOQ.

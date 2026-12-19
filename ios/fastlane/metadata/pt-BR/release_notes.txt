@@ -1,3 +1,5 @@
 Esta versão substitui o cartão SOQUPOOL da aba Network. Esse pool fechou em 20 de novembro de 2026. O novo cartão POOLS mostra cada pool que encontrou um bloco nos últimos 1.440 blocos, com sua participação e seu número de blocos. O app também adota a nova marca da Soqucoin: no ícone do app, na tela de abertura e ao lado de SOQ na Home, nas cores da marca.
 
 Agora você pode restaurar uma carteira a partir do arquivo de backup criptografado que o Settings grava. O app pede a senha do backup. Um valor escrito com vírgula decimal, como 12,5, é lido como foi escrito. Para mostrar a frase de recuperação de uma carteira salva, o app agora pede seu código de acesso ou a biometria. Esta versão também corrige problemas no envio, em Activity e no bloqueio do app.
+
+Um envio agora paga uma taxa de rede mais alta. Um envio custa no mínimo cerca de 0,01 SOQ.
